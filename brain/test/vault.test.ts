@@ -129,13 +129,13 @@ test('sensitivityFor: Pillars/Social is local by default, and an override still 
   const levels = async () => [await v.sensitivityFor('Pillars/Social/open.md'), await v.sensitivityFor('Pillars/Social/bare.md')];
   assert.deepEqual(await levels(), ['local', 'local']);
   await v.write('System/Sensitivity.md', { ...fm, folders: { 'Pillars/Social': 'cloud' } }, '');
-  assert.deepEqual(await levels(), ['cloud', 'cloud']);
+  assert.deepEqual(await levels(), ['cloud', 'local'], 'a note with no level stays local');
 });
 
 test('sensitivityFor: a note with no level of its own is local, wherever it is', async () => {
-  const { v, root } = await setup();
-  await mkdir(join(root, 'Projects'), { recursive: true });
-  await writeFile(join(root, 'Projects/bare.md'), '---\nid: bare\ntype: note\n---\nhi');
+  const v = await mk();
+  await mkdir(join(v.root, 'Projects'), { recursive: true });
+  await writeFile(join(v.root, 'Projects/bare.md'), '---\nid: bare\ntype: note\n---\nhi');
   assert.equal(await v.sensitivityFor('Projects/bare.md'), 'local');
   assert.equal(await v.sensitivityFor('Projects/new.md'), 'cloud', 'a note not written yet takes its folder\'s level');
 });

@@ -274,7 +274,7 @@
         label: `Cumulative earnings, ${esc(p.span)}, ending at $${total.toLocaleString('en-US')}`,
         series: [{ cls: 'main', vals: c }],
         xlabels: xl, ends: [{ i: n - 1, v: total, t: '$' + total.toLocaleString('en-US'), cls: 'main' }],
-        under: `<div class="pj-months" style="--bw:${(100 / (n - 1)).toFixed(3)}%" aria-hidden="true">${p.monthly.map((v, i) => `<i style="height:${Math.max(1, v / best * 32).toFixed(2)}%"${v ? (i === bi ? ' class="b"' : '') : ' class="z"'}></i>`).join('')}</div>`
+        under: `<div class="pj-months" aria-hidden="true">${p.monthly.map((v, i) => `<i style="height:${Math.max(1, v / best * 32).toFixed(2)}%"${v ? (i === bi ? ' class="b"' : '') : ' class="z"'}></i>`).join('')}</div>`
       }) + `<div class="pj-legend"><span class="k main">Total earned</span><span class="k bars">Profit by month (scaled to the best month)</span><span class="pj-best">Best month <b class="num">$${best}</b>, ${new Date(y0, m0 + bi, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span></div>`,
       { cls: 'pj-hero pj-past-hero', status: 'off' });
 

@@ -114,7 +114,6 @@ export interface Deps {
   push?: Push;
   schedule?: () => unknown[];
   hub?: { sync: Hub; importAll(items?: string[]): Promise<object>; refresh(): Promise<void> };
-  skills?: { list(): Promise<{ name: string; description: string }[]>; load(name: string): Promise<string> };
   setupCode?: string; // required for the first passkey once the helios-agent user exists
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
@@ -711,18 +710,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         catch (e) { return json(res, 409, { error: (e as Error).message }); }
       }
       return json(res, 404, { error: 'Not found' });
-    }
-    if (path === '/api/skills') {
-      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-      if (!deps.skills) return json(res, 503, { error: 'Skills unavailable' });
-      return json(res, 200, { skills: await deps.skills.list() });
-    }
-    const skillMatch = /^\/api\/skills\/([A-Za-z0-9][\w.-]{0,60})$/.exec(path);
-    if (skillMatch) {
-      if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-      if (!deps.skills) return json(res, 503, { error: 'Skills unavailable' });
-      try { return json(res, 200, { name: skillMatch[1], body: await deps.skills.load(skillMatch[1]) }); }
-      catch (e) { return json(res, 404, { error: (e as Error).message }); }
     }
     if (path === '/api/push/key') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });

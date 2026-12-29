@@ -7,6 +7,8 @@ export const inside = (root: string, path: string) => {
  const r = relative(root, path);
  return r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r);
 };
+// macOS folders ignore case.
+export const contains = (root: string, path: string) => process.platform === 'darwin' ? inside(root.toLowerCase(), path.toLowerCase()) : inside(root, path);
 // A synthetic home may be injected by trusted tests; production never probes the
 // real home vault to build its lexical policy.
 export async function protection(ctx: ScopeContext) {

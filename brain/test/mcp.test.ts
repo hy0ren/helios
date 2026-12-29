@@ -67,6 +67,22 @@ test('outside its realm a read waits for Daniel, then reads; inside it reads and
   assert.ok(f.events.some(e => e.type === 'action' && e.agent === 'ledger' && e.action === 'read' && e.outcome === 'done'));
 });
 
+test('a note made private while its read waits for Daniel is still refused to a cloud agent', async t => {
+  const f = await setup(t);
+  const lab = (sensitivity: string) => f.vault.write('Knowledge/Lab.md', { id: 'k-lab', type: 'note', sensitivity, source: { kind: 'vault', ref: 'k' } } as never, 'Lab notes.\n');
+  await lab('cloud');
+  const token = f.job('scout', 'claude'), job = f.tokens.get(token)!;
+  job.agent = { ...job.agent, realm: { ...job.agent.realm, folders: ['Projects'] } };
+  const waiting = f.call('vault_read', { path: 'Knowledge/Lab.md' }, token);
+  for (let i = 0; i < 200 && !f.approvals.pending().length; i++) await new Promise(r => setTimeout(r, 5));
+  await lab('local');
+  await f.approvals.decide(f.approvals.pending()[0].id, { decision: 'approve' });
+  const { body } = await waiting;
+  assert.equal(body.status, 'denied'); assert.match(body.reason, /Local-only/); assert.equal(body.body, undefined);
+  const reads = f.events.filter(e => e.type === 'action' && e.agent === 'scout' && e.action === 'read');
+  assert.ok(reads.some(e => /local-only/.test(e.title ?? ''))); assert.ok(!reads.some(e => e.outcome === 'done'), 'never logged as read');
+});
+
 test('one approval is enough even when the agent\'s own limits also ask (no approval loop)', async t => {
   const f = await setup(t);
   await f.agents.patch('ledger', { limits: { read: 'ask' } });

@@ -10,7 +10,6 @@ import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { createPolicy } from '../src/policy.ts';
-import { ConnectorCache } from '../src/connector-cache.ts';
 import { createAgents } from '../src/agents.ts';
 import { toGoogle, patchFor, fromGoogle, eventRecord, eventsBetween, type CalendarEvent } from '../src/calendar.ts';
 import { mirror } from '../src/connectors/mirror.ts';
@@ -74,12 +73,12 @@ test('Todoist times in UTC become local dates', async t => {
 });
 
 async function mail(t: any) {
-  const f = await setup(t), index = new Index(join(f.dir, 'i.db')), cache = new ConnectorCache(join(f.dir, 'i.db')); t.after(() => cache.close());
+  const f = await setup(t), index = new Index(join(f.dir, 'i.db'));
   let messages: any[] = [], draft = 'Reply body'; const seen: string[] = [];
   const add = (from: string, at: string, body: Buffer | string, o: { charset?: string; references?: string } = {}) => messages.push({ id: `m${messages.length}`, internalDate: String(Date.parse(at)), payload: { mimeType: 'text/plain',
     headers: [{ name: 'From', value: from }, { name: 'Subject', value: 'Hi' }, { name: 'Message-ID', value: `<m${messages.length}@x.test>` }, ...(o.references ? [{ name: 'References', value: o.references }] : []), { name: 'Content-Type', value: `text/plain; charset=${o.charset ?? 'utf-8'}` }], body: { data: Buffer.from(body as string).toString('base64url') } } });
   const get = async (u: any) => { const p = new URL(String(u)).pathname; return Response.json(p.endsWith('/profile') ? { emailAddress: 'me@x.test' } : p.endsWith('/threads') ? { threads: [{ id: 'a' }] } : { id: 'a', messages }); };
-  const gmail = createGmail({ vault: f.vault, index, cache, policy: createPolicy(f.log), google: { googleToken: async () => 'tok', invalidate() {} }, fetch: get as never, models: { url: () => 'http://127.0.0.1:1' } as never,
+  const gmail = createGmail({ vault: f.vault, index, policy: createPolicy(f.log), google: { googleToken: async () => 'tok', invalidate() {} }, fetch: get as never, models: { url: () => 'http://127.0.0.1:1' } as never,
     local: async function* (_u: string, m: any[]) { seen.push(m[1].content); yield { kind: 'text', text: JSON.stringify({ sum: 'S', due: null, urgent: true, needsReply: !!draft, ...(draft ? { draft } : {}) }) }; yield { kind: 'done' }; } as never });
   const note = async () => (await f.vault.list('Mail'))[0];
   return { ...f, add, gmail, seen, note, setDraft: (v: string) => { draft = v; } };

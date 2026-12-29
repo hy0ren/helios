@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, chmod, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
@@ -8,7 +8,6 @@ import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { createPolicy } from '../src/policy.ts';
-import { ConnectorCache } from '../src/connector-cache.ts';
 import { createGmail } from '../src/connectors/gmail.ts';
 import { createConnectorRegistry, NeedsSignIn } from '../src/connectors/base.ts';
 import { startServer } from '../src/server.ts';
@@ -19,7 +18,7 @@ import { Authenticator, Client } from './helpers/authenticator.ts';
 async function fixture(t: any) {
   const dir = await mkdtemp(join(tmpdir(), 'helios-gmail-')); await chmod(dir, 0o700);
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
-  const index = new Index(join(dir, 'index.db')), cache = new ConnectorCache(join(dir, 'index.db')), log = new EventLog(vault);
+  const index = new Index(join(dir, 'index.db')), log = new EventLog(vault);
   const policy = createPolicy(log); let modelCalls = 0, sends = 0, account = 'owner@example.test', generation = 1, failSend = false, needsSignIn = false, badHeader = false, modelAvailable = true, replyTo = '', subject = 'Test subject', charset = '';
   let output = JSON.stringify({ sum: 'A task summary', due: null, urgent: true, needsReply: true, draft: 'Reply body' });
   const calls: string[] = [], sent: any[] = []; let unauthorized = 0, invalidations = 0;
@@ -36,11 +35,11 @@ async function fixture(t: any) {
     } }] });
   };
   const google = { googleToken: async () => { if (needsSignIn) throw new NeedsSignIn(); return 'fake-token'; }, invalidate: () => { invalidations++; } };
-  const gmail = createGmail({ vault, index, cache, policy, google, fetch: fetcher, models: { url: () => modelAvailable ? 'http://127.0.0.1:9999' : null }, local: async function* (_url, messages) {
+  const gmail = createGmail({ vault, index, policy, google, fetch: fetcher, models: { url: () => modelAvailable ? 'http://127.0.0.1:9999' : null }, local: async function* (_url, messages) {
     modelCalls++; assert.ok(messages[1].content.includes('PRIVATE RAW BODY')); yield { kind: 'text', text: output }; yield { kind: 'done' };
   } });
-  t.after(async () => { cache.close(); await rm(dir, { recursive: true, force: true }); });
-  return { dir, vault, index, cache, log, policy, google, gmail, calls, sent, modelCalls: () => modelCalls, sends: () => sends, invalidations: () => invalidations,
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  return { dir, vault, index, log, policy, google, gmail, calls, sent, modelCalls: () => modelCalls, sends: () => sends, invalidations: () => invalidations,
     modelUnavailable: () => { modelAvailable = false; }, needSignIn: () => { needsSignIn = true; }, badHeader: () => { badHeader = true; }, setOutput: (v: string) => { output = v; }, setAccount: (v: string) => { account = v; }, change: () => { generation++; }, setReplyTo: (v: string) => { replyTo = v; }, setSubject: (v: string) => { subject = v; }, setCharset: (v: string) => { charset = v; }, fail: () => { failSend = true; }, unauthorized: (n: number) => { unauthorized = n; } };
 }
 
@@ -111,11 +110,11 @@ test('without Gmail connected an agent email stops before asking Daniel', async 
   assert.equal((await f.send(await f.draft()))!.status, 'error'); assert.equal(f.approvals.pending().length, 0);
 });
 
-test('two threads summarize locally, raw cache stays out of records, durable unchanged versions survive cache deletion', async t => {
+test('two threads summarize locally, full email text is never stored, unchanged versions survive an index rebuild', async t => {
   const f = await fixture(t); await f.gmail.sync();
   const records = f.index.list('mail') as any[]; assert.equal(records.length, 2); assert.equal(records[0].sum, 'A task summary'); assert.equal(records[0].draft, 'Reply body');
-  assert.ok(!JSON.stringify(records).includes('PRIVATE RAW BODY')); assert.equal(f.cache.getMailRaw(records[0].id)?.messages[0].text, 'PRIVATE RAW BODY');
-  f.cache.clearMailRaw(); await f.index.rebuild(f.vault, f.log); await f.gmail.sync(); assert.equal(f.modelCalls(), 2); assert.equal(f.index.list('mail').length, 2);
+  assert.ok(!JSON.stringify(records).includes('PRIVATE RAW BODY')); for (const file of await readdir(f.dir)) if (file.startsWith('index.db')) assert.ok(!(await readFile(join(f.dir, file))).includes('PRIVATE RAW BODY'));
+  await f.index.rebuild(f.vault, f.log); await f.gmail.sync(); assert.equal(f.modelCalls(), 2); assert.equal(f.index.list('mail').length, 2);
   await f.vault.write('Mail/other.md', { id: 'other', type: 'other', sensitivity: 'local', source: { kind: 'user', ref: 'other' } }, '');
   await f.index.rebuild(f.vault, f.log); assert.equal(f.index.list('mail').length, 2);
   f.change(); await f.gmail.sync(); assert.notEqual((f.index.list('mail') as any[]).find(x => x.id === records[0].id).version, records[0].version); assert.equal(f.modelCalls(), 4); assert.equal((f.index.list('mail') as any[])[0].draft, 'Reply body');

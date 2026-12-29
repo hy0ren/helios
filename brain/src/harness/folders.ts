@@ -3,7 +3,7 @@ import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { inside } from './scope.ts';
+import { contains as within } from './scope.ts';
 import { deniedByPolicy, protectionPolicy } from './protected.ts';
 import { owned } from './tools/filesystem.ts';
 
@@ -33,7 +33,6 @@ export async function browseFolders(home: string, protectedPaths: string[], path
   const root = await realpath(home), homeLex = resolve(home);
   const blocked = await Promise.all(protectedPaths.map(p => realpath(p).catch(() => p)));
   const policy = protectionPolicy(root);
-  const within = (a: string, b: string) => process.platform === 'darwin' ? inside(a.toLowerCase(), b.toLowerCase()) : inside(a, b);
   const hidden = (p: string) => !within(root, p) || blocked.some(b => within(b, p)) || deniedByPolicy(p, policy);
 
   if (path !== undefined && path !== '' && (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || path.length > 4096)) throw Error('Enter an absolute folder path');

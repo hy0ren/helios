@@ -87,15 +87,24 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     },
     async vault_read(c, a) {
       if (!safePath(a?.path)) return { status: 'error', reason: 'Give a vault-relative path to a note, like Projects/VYCE.md' };
-      // Local-only data stays on the Studio: a Claude or Codex run is refused before any approval could send it out.
-      if (isCloud(c) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
+      // Local-only data stays on the Studio: a Claude or Codex run is refused before any approval could send it out,
+      // and again once the note is read, since it can turn private while Daniel is deciding.
+      const refuse = async (): Promise<Result | undefined> => {
+        if (!isCloud(c) || await d.vault.sensitivityFor(a.path) === 'cloud') return;
         // Logged by folder only: a note's name can be a person's.
         await d.log.append({ type: 'action', agent: c.agent.id, action: 'read', outcome: 'fail', tone: 'warn', title: `${c.agent.id} read: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
         return { status: 'denied', reason: `Local-only notes are never sent to ${WALLED.has(c.agent.tool) ? c.agent.tool === 'hermes' ? 'Hermes' : 'third-party agents' : 'Claude or Codex'}.` };
-      }
-      let approval: Approval | undefined;
+      };
+      let refused = await refuse(), approval: Approval | undefined;
+      if (refused) return refused;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}, outside its realm (${OUTSIDE})`); if (!isApproval(r)) return r; approval = r; }
-      return act(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}`, async () => { const n = await d.vault.read(a.path); return { title: n.fm.title ?? n.path, body: n.body }; }, approval);
+      try {
+        return await act(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}`, async () => {
+          const n = await d.vault.read(a.path);
+          if (refused = await refuse()) throw new Error('Local-only');   // thrown so the log never says it was read
+          return { title: n.fm.title ?? n.path, body: n.body };
+        }, approval);
+      } catch (e) { if (refused) return refused; throw e; }
     },
     // Only what vault_read would hand over without asking. The query can be private, so it is never logged.
     async vault_search(c, a) {

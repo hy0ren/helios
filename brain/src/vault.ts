@@ -152,7 +152,8 @@ export class Vault {
     for (const f of Object.keys(FOLDERS)) await mkdir(await this.resolve(f), { recursive: true });
   }
 
-  // Strictest of the note's own level and its folder level (local > summary > cloud).
+  // Strictest of the note's own level and its folder level (local > summary > cloud). A note with no level of its own is local;
+  // one that doesn't exist takes its folder's level.
   async sensitivityFor(rel: string): Promise<Sensitivity> {
     const canon = relative(this.root, await this.resolve(rel));
     const level = (v: unknown): Sensitivity | undefined => (LEVELS.includes(v as string) ? (v as Sensitivity) : undefined);
@@ -161,7 +162,7 @@ export class Vault {
       if (String(e.message).startsWith('Invalid frontmatter')) return { sensitivity: 'local', folders: {} } as Partial<Frontmatter>;
       throw e;
     });
-    const own = (await safe(canon))?.sensitivity;
+    const note = await safe(canon);
     const cfg = await safe('System/Sensitivity.md');
     if (cfg?.id === undefined && cfg?.sensitivity === 'local') return 'local'; // unparseable override file: fail protective
     const over = (cfg?.folders ?? {}) as Record<string, unknown>;
@@ -176,7 +177,7 @@ export class Vault {
       const l = level(overL[dir]) ?? defL[dir];
       if (l) { folder = l; break; }
     }
-    const ownL: Sensitivity | undefined = own === undefined ? undefined : (level(own) ?? 'local');
-    return LEVELS.indexOf(ownL ?? 'cloud') < LEVELS.indexOf(folder) ? ownL! : folder;
+    const own: Sensitivity = note ? level(note.sensitivity) ?? 'local' : folder;
+    return LEVELS.indexOf(own) < LEVELS.indexOf(folder) ? own : folder;
   }
 }

@@ -1,9 +1,8 @@
 import { lstat, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import { inside, protectedRoots, roots } from './scope.ts';
+import { contains, protectedRoots, roots } from './scope.ts';
 import { deniedByPolicy, protectionPolicy } from './protected.ts';
 
-const contains = (a: string, b: string) => process.platform === 'darwin' ? inside(a.toLowerCase(), b.toLowerCase()) : inside(a,b);
 
 export async function listLocalCheckouts(root: string | undefined, protectedPaths: string[]) {
   const checkouts: { name: string; path: string }[] = [];

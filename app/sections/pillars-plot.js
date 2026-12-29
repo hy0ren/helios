@@ -47,7 +47,7 @@
       ${!items.length ? `<p class="pillar-plot-empty">${esc(empty)}</p>` : `
       <div class="pillar-plot-scroll" data-dense="${dense}">
         ${total ? `<div class="pillar-allocation" aria-hidden="true" style="--pillar-alloc:conic-gradient(${stops.join(',')})"><span>${esc(format(total))}</span></div>` : ''}
-        <div class="pillar-plot-graphic" style="--plot-count:${items.length};--plot-base:${baseline}%">
+        <div class="pillar-plot-graphic" style="--plot-count:${items.length}">
         ${kind === 'line' ? `<svg class="pillar-plot-line" aria-hidden="true">${segments}</svg>` : ''}
         ${items.map((p, i) => {
           const value = Number.isFinite(p.value), amount = p.value || 0;
