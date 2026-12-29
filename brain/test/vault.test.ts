@@ -121,6 +121,25 @@ test('sensitivityFor: own, override, default, fallback', async () => {
   assert.equal(await v.sensitivityFor('Projects/y.md'), 'local');
 });
 
+test('sensitivityFor: Pillars/Social is local by default, and an override still wins', async () => {
+  const v = await mk(); await v.ensureLayout();
+  await v.write('Pillars/Social/open.md', fm, '');
+  await mkdir(join(v.root, 'Pillars/Social'), { recursive: true });
+  await writeFile(join(v.root, 'Pillars/Social/bare.md'), '---\nid: bare\ntype: note\n---\n');
+  const levels = async () => [await v.sensitivityFor('Pillars/Social/open.md'), await v.sensitivityFor('Pillars/Social/bare.md')];
+  assert.deepEqual(await levels(), ['local', 'local']);
+  await v.write('System/Sensitivity.md', { ...fm, folders: { 'Pillars/Social': 'cloud' } }, '');
+  assert.deepEqual(await levels(), ['cloud', 'cloud']);
+});
+
+test('sensitivityFor: a note with no level of its own is local, wherever it is', async () => {
+  const { v, root } = await setup();
+  await mkdir(join(root, 'Projects'), { recursive: true });
+  await writeFile(join(root, 'Projects/bare.md'), '---\nid: bare\ntype: note\n---\nhi');
+  assert.equal(await v.sensitivityFor('Projects/bare.md'), 'local');
+  assert.equal(await v.sensitivityFor('Projects/new.md'), 'cloud', 'a note not written yet takes its folder\'s level');
+});
+
 test('sensitivityFor: strictest of own and folder', async () => {
   const v = await mk();
   await v.write('People/p.md', { ...fm, sensitivity: 'cloud' }, '');

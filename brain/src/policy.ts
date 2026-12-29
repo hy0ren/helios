@@ -1,4 +1,5 @@
 import type { EventLog, HeliosEvent, Action } from './log.ts';
+import { localDay } from './dates.ts';
 
 export type Verdict = 'allow' | 'ask' | 'deny';
 export interface AgentPolicy { id: string; builtin: boolean; limits: Partial<Record<Action, Verdict>> }
@@ -72,11 +73,10 @@ export function createPolicy(log: EventLog, opts: { now?: () => number } = {}) {
     return { ok: true, value };
   }
 
-  async function replayUsed(days = 2): Promise<void> {
-    for (let i = 0; i < days; i++) {
+  async function replayUsed(): Promise<void> {
+    for (let i = 0; i < 2; i++) {
       const n = new Date(now()), d = new Date(n.getFullYear(), n.getMonth(), n.getDate() - i);
-      const p = (n: number) => String(n).padStart(2, '0');
-      const evs: HeliosEvent[] = await log.day(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`);
+      const evs: HeliosEvent[] = await log.day(localDay(d));
       for (const e of evs) if (e.type === 'approval' && e.detail) used.add(e.detail);
     }
   }

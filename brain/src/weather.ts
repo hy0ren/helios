@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import type { Secrets } from './secrets.ts';
+import { writeAtomic } from './write-atomic.ts';
 
 const API = 'https://api.openweathermap.org/data/2.5', ITEM = 'openweather', FRESH = 10 * 60_000, RETRY = 60_000;
 const SLOTS = 8; // 3-hour forecast slots, so hours and the low/high cover the next 24 hours
@@ -148,11 +148,7 @@ export function createWeather(o: { secrets: Secrets; envFile?: string; listFile?
       if (!key) throw new Error('Add OPENWEATHER_API_KEY to the .env file at the root of the Helios folder.');
       for (const c of clean.filter(c => !old.has(c.toLowerCase())))
         await read(key, named(c), cache).catch(e => { throw new Error(/find that city/.test(e.message) ? `OpenWeather couldn’t find "${c}". Try "Berlin, DE".` : e.message); });
-      const tmp = `${o.listFile}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(tmp, JSON.stringify({ cities: clean }), { flag: 'wx', mode: 0o600 });
-        await rename(tmp, o.listFile);
-      } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw e; }
+      await writeAtomic(o.listFile, JSON.stringify({ cities: clean }), 0o600);
       return { list: clean };
     },
     // Only the home city is saved, checked live first; the key never comes from a request.

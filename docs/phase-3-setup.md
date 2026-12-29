@@ -12,7 +12,7 @@ export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
 
 Enable Gmail and Calendar APIs in the Google project, configure consent/test users, and download OAuth Desktop client credentials. Helios requests Gmail readonly, Gmail send and Calendar events. It uses the external browser with PKCE and the Mac-local callback `http://127.0.0.1:4100/oauth/google/callback`. This is a same-Mac setup flow; it is not a phone callback.
 
-Store the downloaded client JSON under Keychain service `helios`, account `google-client`, using the repository helper. Supply the file over stdin to a static script, rather than putting its contents in arguments, environment, shell history, the repo or vault:
+Store the downloaded client JSON as the `google-client` secret (the `GOOGLE_CLIENT` line in the repo's `.env`), using the repository helper. Supply the file over stdin to a static script, rather than putting its contents in arguments, environment, shell history, tracked files or the vault:
 
 ```sh
 node --input-type=module -e '
@@ -21,14 +21,14 @@ let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const data = JSON.parse(input);
 const client = data.installed ?? data.web;
-await createSecrets().set("google-client", JSON.stringify({ installed: {
+await createSecrets({ file: ".env" }).set("google-client", JSON.stringify({ installed: {
   client_id: client.client_id,
   client_secret: client.client_secret
 }}));
 ' < /absolute/path/to/downloaded-client.json
 ```
 
-Run that command manually from the repository only when ready to write the Keychain. It is not part of a test or installation script. The helper sends one bounded command to `security` over stdin using a printable versioned envelope. It rejects oversized values before invoking the executable; the reduced client object avoids unnecessary downloaded metadata. Reads accept legacy printable values except ambiguous even-length hex; replace ambiguous legacy secrets through the helper rather than decoding them by guesswork.
+Run that command manually from the repository root. It is not part of a test or installation script.
 
 With the brain running, sign in through localhost using a passkey. The authenticated Connect action fetches `/api/google/connect` using the existing session header and opens the returned URL in the browser. Complete consent and check for the clean callback success response. The refresh token is stored as `google-refresh`; access tokens remain in memory. A callback must supply a fresh refresh grant, so an omitted grant requires consent again instead of reusing another account's token. Testing-mode Google consent can expire and require sign-in again. See Google's [Desktop OAuth protocol](https://developers.google.com/identity/protocols/oauth2/native-app).
 
@@ -54,7 +54,7 @@ calendars:
 
 ## Plaid (read-only)
 
-Store `{"client_id": "...", "secret": "...", "env": "production"}` (or `"sandbox"`) as Keychain account `plaid-client` with the same stdin helper pattern as `google-client`. Connect a bank from Connectors → Linked accounts: Plaid Link opens in its own window, and the brain keeps each item's access token as Keychain `plaid-<itemId>`. Only Balance, Transactions, Investments and Liabilities are ever requested; the connector's endpoint list has no payment or money-movement call, and a test fails if one appears. USD only: other currencies are skipped with a warning. Holdings show Plaid's reported aggregate cost basis (not invented lots); a `basisOverride` you enter in a holding note always wins. Transactions (24 months) live in the rebuildable cache and come back from Plaid. Real Link inside Electron and OAuth banks have not been tried yet.
+Store `{"client_id": "...", "secret": "...", "env": "production"}` (or `"sandbox"`) as the `plaid-client` secret with the same stdin helper pattern as `google-client`. Connect a bank from Connectors → Linked accounts: Plaid Link opens in its own window, and the brain keeps each item's access token as the `plaid-<itemId>` secret. Only Balance, Transactions, Investments and Liabilities are ever requested; the connector's endpoint list has no payment or money-movement call, and a test fails if one appears. USD only: other currencies are skipped with a warning. Holdings show Plaid's reported aggregate cost basis (not invented lots); a `basisOverride` you enter in a holding note always wins. Transactions (24 months) live in the rebuildable cache and come back from Plaid. Real Link inside Electron and OAuth banks have not been tried yet.
 
 ## Herald
 

@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
+import { createQueue } from './queue.ts';
 
 export interface Model {
   id: string; name: string; role: 'general' | 'coder'; repo: string; file: string;
@@ -73,7 +74,7 @@ function validate(models: unknown): asserts models is Model[] {
 export class ModelManager {
   #models: Model[]; #log: EventLog; #options: Options; #vault: Vault; #choices: ModelChoices; #codexUsed: string[];
   #downloads = new Map<string, { state: 'downloading' | 'failed'; error?: string }>();
-  #running = new Map<string, Running>(); #queue: Promise<unknown> = Promise.resolve(); #writes: Promise<unknown> = Promise.resolve(); #closed = false;
+  #running = new Map<string, Running>(); #queue: Promise<unknown> = Promise.resolve(); #write = createQueue(); #closed = false;
   private constructor(models: Model[], log: EventLog, options: Options, vault: Vault, choices: ModelChoices, codexUsed: string[]) {
     this.#models = models; this.#log = log; this.#options = options; this.#vault = vault; this.#choices = choices; this.#codexUsed = codexUsed;
   }
@@ -143,12 +144,11 @@ export class ModelManager {
   }
   // One writer for System/Models.md: the registry, the choices and the Codex names used.
   #save(): Promise<void> {
-    const next = this.#writes.then(async () => {
+    return this.#write(async () => {
       const prev = await this.#vault.read('System/Models.md').catch(() => null);
       await this.#vault.write('System/Models.md', { id: 'models', type: 'models', source: { kind: 'service', ref: 'helios:models' }, sensitivity: 'local', ...prev?.fm,
         models: this.#models, choices: this.#choices, codexUsed: this.#codexUsed } as never, prev?.body ?? '# Local models\n');
     });
-    this.#writes = next.catch(() => {}); return next;
   }
 
   status(): ModelStatus[] {

@@ -5,7 +5,7 @@ import type { Level } from '../capabilities.ts';
 import { stream, failure, count, type Delta, type Event, type RunOptions } from './stream.ts';
 export type { Delta } from './stream.ts';
 
-export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; image?: string; images?: string[] }): AsyncIterable<Delta> {
+export async function* runCodex(opts: RunOptions & { model?: string; effort?: Level; ultra?: boolean; fast?: boolean; images?: string[] }): AsyncIterable<Delta> {
   let sessionId: string | undefined, startupDiagnostic = false, textStarted = false;
   function parse(event: Event): Delta[] {
     if (event.type === 'thread.started' && typeof event.thread_id === 'string') sessionId = event.thread_id;
@@ -40,7 +40,7 @@ export async function* runCodex(opts: RunOptions & { model?: string; effort?: Le
     'features.tool_suggest=false', 'features.code_mode_host=false', 'features.hooks=false', 'features.remote_plugin=false', 'features.memories=false',
     'features.multi_agent=false', 'features.goals=false', 'features.code_mode.enabled=false', 'agents.enabled=false',
     'apps._default.enabled=false', 'analytics.enabled=false', 'web_search="disabled"', 'project_doc_max_bytes=0', 'history.persistence="none"'];
-  const images = opts.images ?? (opts.image ? [opts.image] : []);
+  const images = opts.images ?? [];
   const imagePaths = images.map(() => join(opts.cwd, `image-${randomUUID()}.jpg`));
   const args = ['--no-daemon', '-a', 'never', 'exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--ephemeral', '--sandbox', 'read-only', '--strict-config', '-C', opts.cwd, ...(opts.model ? ['-m', opts.model] : []),

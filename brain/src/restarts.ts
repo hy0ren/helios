@@ -1,11 +1,12 @@
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DAY } from './dates.ts';
+import { writeAtomic } from './write-atomic.ts';
 
 // launchd restarts a crashed brain silently. This keeps a small record in the data folder (a start with no clean stop
 // before it is a crash) so Studio health can show the last restart and how many crashes the last day held.
 export interface Restart { kind: 'first' | 'restart' | 'crash'; at: string; detail?: string }
 interface Saved { startedAt: string; clean: boolean; crashes: { at: string; detail?: string }[] }
-const DAY = 86_400_000;
 
 export async function startLifecycle(o: { dir: string; errLog?: string; now?: () => string }) {
   const file = join(o.dir, 'lifecycle.json'), at = (o.now ?? (() => new Date().toISOString()))();
@@ -24,11 +25,7 @@ export async function startLifecycle(o: { dir: string; errLog?: string; now?: ()
       crashes.push({ at, detail });
     }
   }
-  const save = async (clean: boolean) => {
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, JSON.stringify({ startedAt: at, clean, crashes: crashes.slice(-20) } satisfies Saved), { mode: 0o600 });
-    await rename(tmp, file);
-  };
+  const save = (clean: boolean) => writeAtomic(file, JSON.stringify({ startedAt: at, clean, crashes: crashes.slice(-20) } satisfies Saved), 0o600);
   await save(false).catch(() => {});   // health detail only: never stops the brain
   return {
     lastRestart,

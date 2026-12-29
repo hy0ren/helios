@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { lstat, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { owned } from './tools/filesystem.ts';
 import { profile } from './tools/sandbox.ts';
 
 const exec = promisify(execFile);
@@ -15,9 +16,7 @@ const packagedHelper = fileURLToPath(new URL('../../../tools/pdf-preview/bin/hel
 let activePreviews = 0;
 
 async function installedHelper(path: string) {
-  const info = await lstat(path).catch(() => null);
-  if(!info?.isFile() || (info.mode&0o022) || !(info.mode&0o100) || (process.getuid && info.uid!==process.getuid()))return undefined;
-  return realpath(path);
+  return await owned(path) && realpath(path);
 }
 
 export async function pdfPage(name: string, source: NodeJS.ReadableStream,

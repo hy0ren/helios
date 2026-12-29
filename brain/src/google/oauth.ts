@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Secrets } from '../secrets.ts';
 import { NeedsSignIn } from '../connectors/base.ts';
+import { readBounded } from '../read-bounded.ts';
 export { NeedsSignIn } from '../connectors/base.ts';
 
 export const GOOGLE_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/calendar.events'];
@@ -25,7 +26,7 @@ export function createGoogleOAuth(options: Options) {
   const redirect = new URL(redirectUri);
   if (redirect.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(redirect.hostname) || redirect.pathname !== '/oauth/google/callback' || redirect.search || redirect.hash || redirect.username || redirect.password) throw new OAuthError('Invalid Google redirect URI');
   const pending = new Map<string, Pending>();
-  const controllers = new Set<AbortController>();
+  const shutdown = new AbortController();
   let cached: { token: string; expires: number } | undefined;
   let refreshing: { generation: number; promise: Promise<void> } | undefined, generation = 0, closed = false;
   let mutations: Promise<unknown> = Promise.resolve();
@@ -41,21 +42,10 @@ export function createGoogleOAuth(options: Options) {
     } catch { throw new OAuthError('Google client configuration unavailable'); }
   };
   const exchange = async (body: URLSearchParams, requireScopes: boolean) => {
-    const controller = new AbortController(); controllers.add(controller);
-    const timeout = setTimeout(() => controller.abort(), 15_000); timeout.unref();
     try {
-      const response = await fetcher('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: controller.signal, redirect: 'error' });
-      let size = 0; const chunks: Uint8Array[] = [];
+      const response = await fetcher('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(15_000)]), redirect: 'error' });
       if (!response.body) throw unavailable();
-      const reader = response.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read(); if (done) break;
-          size += value.length; if (size > 65_536) { controller.abort(); void reader.cancel().catch(() => {}); throw unavailable(); }
-          chunks.push(value);
-        }
-      } finally { reader.releaseLock(); }
-      const json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const json = JSON.parse((await readBounded(response.body, 65_536, unavailable)).toString('utf8'));
       if (!response.ok) { if (json?.error === 'invalid_grant') throw new NeedsSignIn(); throw unavailable(); }
       if (!text(json.access_token) || json.token_type !== 'Bearer' || !Number.isFinite(json.expires_in) || json.expires_in <= 60 || json.expires_in > 31_536_000) throw unavailable();
       if (requireScopes || json.scope !== undefined) {
@@ -64,7 +54,6 @@ export function createGoogleOAuth(options: Options) {
       if (json.refresh_token !== undefined && !text(json.refresh_token)) throw unavailable();
       return { token: json.access_token as string, expires: now() + json.expires_in * 1000, refresh: json.refresh_token as string | undefined };
     } catch (e) { if (e instanceof OAuthError || e instanceof NeedsSignIn) throw e; throw unavailable(); }
-    finally { clearTimeout(timeout); controllers.delete(controller); }
   };
   const save = (result: Awaited<ReturnType<typeof exchange>>, refreshGeneration?: number, checkFlow?: () => void) => {
     const work = mutations.then(async () => {
@@ -129,7 +118,7 @@ export function createGoogleOAuth(options: Options) {
       }
     },
     invalidate() { generation++; cached = undefined; },
-    close() { closed = true; generation++; pending.clear(); cached = undefined; for (const controller of controllers) controller.abort(); },
+    close() { closed = true; generation++; pending.clear(); cached = undefined; shutdown.abort(); },
   };
 }
 export type GoogleOAuth = ReturnType<typeof createGoogleOAuth>;

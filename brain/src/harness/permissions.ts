@@ -1,4 +1,6 @@
-import {mkdtemp,mkdir,readFile,writeFile,rm,realpath,open,rename} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm,realpath,open} from 'node:fs/promises';
+import {createQueue} from '../queue.ts';
+import {writeAtomic} from '../write-atomic.ts';
 import {tmpdir} from 'node:os';
 import {join,relative,isAbsolute,dirname} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
@@ -82,7 +84,7 @@ async function bounded(path:string):Promise<string> {
   if(count>1_000_000)throw Error('Permission settings too large');return data.subarray(0,count).toString('utf8');}
  finally{await handle.close();}
 }
-let saves:Promise<unknown>=Promise.resolve();const exec=promisify(execFile);
+const saves=createQueue();const exec=promisify(execFile);
 export function createPermissions(options:{vault:{resolve(path:string):Promise<string>};protectedPaths?:string[];beforeIO?:()=>void|Promise<void>;grants?:{covers(cwd:string):Promise<boolean>};dataDir?:string}) {
  // A granted folder (and inside one) is written by helios-agent without prompts, so its .helios/ can only narrow: its allow
  // rules are ignored, and Always allow there is kept in brain data, one file per folder.
@@ -107,12 +109,11 @@ export function createPermissions(options:{vault:{resolve(path:string):Promise<s
    return parsed(JSON.parse(stdout));
   }finally{await rm(scratch,{recursive:true,force:true});}
  }
- async function invoke(config:Config,rule?:string):Promise<Rules> {return project(config,rule);}
  const service={
   async loadRules(config:Pick<Config,'cwd'>):Promise<Rules>{
    const global=await bounded(await options.vault.resolve('System/CLI.md').catch(e=>{if(e.code==='ENOENT')return '';throw e;}));
-   const json=/```json\s*([\s\S]*?)```/.exec(global)?.[1]??global.trim();const a=json?parsed(JSON.parse(json)):empty(),project=await invoke(config);
-   const b=await granted(config.cwd)?{allow:(await keptRules(config.cwd)).allow,deny:project.deny}:project;return {allow:[...a.allow,...b.allow],deny:[...a.deny,...b.deny]};
+   const json=/```json\s*([\s\S]*?)```/.exec(global)?.[1]??global.trim();const a=json?parsed(JSON.parse(json)):empty(),own=await project(config);
+   const b=await granted(config.cwd)?{allow:(await keptRules(config.cwd)).allow,deny:own.deny}:own;return {allow:[...a.allow,...b.allow],deny:[...a.deny,...b.deny]};
   },
   async check(tool:Tool,input:unknown,config:Config&{mode:Mode},rules?:Rules){
    const ctx:ToolContext={cwd:config.cwd,dirs:[...(config.dirs??[])],protectedPaths:[...(options.protectedPaths??[]),...(config.protectedPaths??[])],signal:new AbortController().signal};
@@ -123,17 +124,17 @@ export function createPermissions(options:{vault:{resolve(path:string):Promise<s
    return check(tool,normalized,{mode:config.mode,rules:rules??await service.loadRules(config)});
   },
   // Saves run one at a time in call order (a global queue taken before any await).
-  remember(call:Call,config:Config){const task=saves.then(()=>save(call,config));saves=task.catch(()=>{});return task;},
+  remember(call:Call,config:Config){return saves(()=>save(call,config));},
  };
  async function save(call:Call,config:Config){
    const ctx={cwd:config.cwd,dirs:[...(config.dirs??[])],protectedPaths:[...(options.protectedPaths??[]),...(config.protectedPaths??[])]};
    let normalized=call;
    if(['write_file','edit_file'].includes(call.name)){const path=await resolve((call.input as any)?.path,ctx,true);normalized={...call,input:{...(call.input as any),path:relative(await realpath(config.cwd),path)}};}
    const rule=rememberRule(normalized),cwd=await realpath(config.cwd);
-   if(!await granted(cwd))return void await invoke({...config,cwd},rule);
+   if(!await granted(cwd))return void await project({...config,cwd},rule);
    const file=await kept(cwd),allow=[...new Set([...(await keptRules(cwd)).allow,rule])];if(allow.length>1000)throw Error('Invalid permission rules');
-   await mkdir(dirname(file),{recursive:true,mode:0o700});const temp=`${file}.tmp-${randomUUID()}`;
-   try{await writeFile(temp,JSON.stringify({allow},null,2)+'\n',{flag:'wx',mode:0o600});await rename(temp,file);}catch(e){await rm(temp,{force:true});throw e;}
+   await mkdir(dirname(file),{recursive:true,mode:0o700});
+   await writeAtomic(file,JSON.stringify({allow},null,2)+'\n',0o600);
  }
  return service;
 }

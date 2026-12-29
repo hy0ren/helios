@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>Что умеет</b></a> &nbsp;
+<a href="#try"><b>Попробовать</b></a> &nbsp;
+<a href="#need"><b>Что нужно</b></a> &nbsp;
+<a href="#works"><b>С чем работает</b></a> &nbsp;
+<a href="#privacy"><b>Приватность</b></a> &nbsp;
+<a href="#questions"><b>Вопросы</b></a>
+</p>
+
 Helios собирает чаты, агентов для кода, заметки, календарь, почту и рынки в одном Brain, который живёт на вашем Mac. Откройте его в приложении для Mac, на телефоне или в терминале и продолжите тот же разговор. **[Попробовать за две минуты](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Стол с маленьким Mac: Helios открыт на мониторе и на телефоне"></picture>
 
 <p align="center"><sub>Стол создан с помощью ИИ. Приложение на экранах настоящее, с примерами данных.</sub></p>
+
+<a id="do"></a>
 
 ## Что можно поручить
 
@@ -55,6 +66,17 @@ Helios собирает чаты, агентов для кода, заметки
 Откройте папку, и чат проекта будет работать прямо в ней с Claude, Codex, локальной моделью или другим инструментом для кода. Есть контрольные точки, проверка Git, терминал и очередь сообщений. Если инструмент это умеет, курс можно поправить прямо по ходу работы.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Чат проекта: просьба, изменение в коде и следующий шаг"></picture>
+
+### Или оставайтесь в терминале
+
+Запустите `helios` в любой папке, и вы подключитесь к тому же Brain. Он спрашивает, прежде чем изменить файл или выполнить команду. С ключом `-p` его можно использовать в скриптах.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Терминальный клиент Helios: спрашивает перед правкой файла и запуском тестов, затем сообщает, что изменилось"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Herald нашёл место для субботних 19 миль до поез
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Все задачи: в работе и в ожидании"></picture><br>Все задачи: в работе и в ожидании</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Отклики на вакансии и сроки"></picture><br>Отклики на вакансии и сроки</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Знайте, что покидает ваш Mac
 
 Helios проверяет каждый запрос по этим правилам до его выполнения.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Когда приложение откроется, нажмите `⌘K` для поиска, загляните в город в разделе **Agents** и смените оформление в **Settings**.
+
 ## Запустите по-настоящему
 
 Запустите Brain, затем во втором терминале соберите и откройте приложение для Mac. Команды рассчитаны на `node@24` из Homebrew.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+Чтобы появилась команда `helios`, выполните это в клонированной папке. Каталог `~/.local/bin` должен быть в `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 Заметки лежат в `~/Helios/Vault`, если вы не задали `HELIOS_VAULT`. Brain не запустится, если эта папка находится внутри репозитория Git или папки, которая синхронизируется с облаком. Локальные модели, голос и подключённые сервисы необязательны и настраиваются отдельно. О доступе с телефона, резервных копиях и автозапуске читайте в [`ops/README.md`](../../ops/README.md).
+
+<a id="need"></a>
+
+## Добавляйте только нужное
+
+Не обязательно настраивать всё сразу. Каждая строка работает без тех, что ниже, если не указано иное.
+
+| Вы добавляете | Вы получаете |
+| --- | --- |
+| Ничего | Всё приложение с примерами данных |
+| Команду `claude` или `codex` с выполненным входом | Чат, чаты проектов, `/debate` и терминальный клиент |
+| `llama-server` и локальную модель | Личные заметки, утреннюю сводку, краткое содержание писем и ответы без интернета |
+| Вход через Google | Календарь и документы. Для почты нужна ещё и локальная модель |
+| Tailscale | Helios на телефоне с ключом доступа и уведомлениями |
+| Whisper и Kokoro или Voicebox | Диктовку и голосовые ответы с обработкой на вашем Mac |
+
+<a id="works"></a>
+
+## Работает с тем, что у вас уже есть
+
+| Для чего | С чем работает |
+| --- | --- |
+| Чат | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Код | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Проверка кода | GitHub, GitLab, Bitbucket |
+| Каждый день | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Здоровье | Apple Health, Strava, Garmin |
+| Деньги и проекты | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Голос | Whisper, Kokoro, Voicebox |
+
+Подключённые сервисы доступны только для чтения, кроме Google Календаря и Gmail. Туда Helios пишет, когда вы что-то изменили или одобрили.
+
+<a id="questions"></a>
+
+## Вопросы
+
+<details>
+<summary><b>Нужно ли платить?</b></summary>
+
+У Helios нет своей подписки. Он использует ваши тарифы Claude и ChatGPT через их инструменты командной строки, модели на вашем Mac или бесплатные лимиты Groq, Gemini и OpenRouter. Ключи API Anthropic и OpenAI он никогда не просит.
+
+</details>
+
+<details>
+<summary><b>Какой нужен Mac?</b></summary>
+
+Для облачных моделей подойдёт любой с macOS и Node.js 24. Локальной модели нужна память под её размер: модель по умолчанию занимает 111 ГБ при загрузке, но в приложении можно выбрать модель GGUF поменьше с Hugging Face.
+
+</details>
+
+<details>
+<summary><b>Что будет, когда закончится лимит тарифа?</b></summary>
+
+В режиме **Auto** Helios перейдёт на локальную модель, а если она не загружена, к бесплатному провайдеру. Если вы сами выбрали Claude или Codex, он дождётся сброса лимита.
+
+</details>
+
+<details>
+<summary><b>Работает ли он без интернета?</b></summary>
+
+Да, если загружена локальная модель. Чат, заметки и поиск продолжают работать, а сервисы обновятся, когда появится сеть.
+
+</details>
+
+<details>
+<summary><b>Может ли агент менять мои файлы без спроса?</b></summary>
+
+Проекты начинают в режиме, где правки и команды требуют подтверждения. Его можно изменить для каждого проекта. В папке, которую вы открыли через `ops/grant-folder.sh`, Cursor, OpenCode, Hermes и Antigravity работают без вопросов.
+
+</details>
+
+<details>
+<summary><b>Работает ли он в Windows или Linux?</b></summary>
+
+Нет. Brain использует песочницу macOS. Но Helios можно открыть в браузере на другом устройстве в вашей сети Tailscale.
+
+</details>
+
+<details>
+<summary><b>Brain не запускается. Что проверить?</b></summary>
+
+Убедитесь, что `node --version` показывает 24, а хранилище не лежит в репозитории Git или синхронизируемой папке. Причина выводится в терминале. Когда Brain работает, `curl -s 127.0.0.1:4100/api/health` отвечает.
+
+</details>
 
 ## Проверьте свои изменения
 

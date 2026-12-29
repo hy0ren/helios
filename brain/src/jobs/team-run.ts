@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { EventLog } from '../log.ts';
-import type { AgentDef, AgentTool } from '../agents.ts';
+import { WORKSPACES, type AgentDef, type AgentTool } from '../agents.ts';
 import type { JobContext } from '../agent-api.ts';
 import type { Runner } from './runner.ts';
 import { teamPrompt, type Team, type Teams } from '../harness/teams.ts';
@@ -15,7 +15,6 @@ import { teamPrompt, type Team, type Teams } from '../harness/teams.ts';
 //   read; the agent user unpacks it and commits it as the base;
 // - out: `git diff` of the workspace, run as the agent user and read by the brain, saved as a patch for Daniel to apply.
 // The orchestrator is a job; `delegate` (Helios MCP) starts a member as a child job in the same workspace.
-const WORKSPACES = '/Users/Shared/Helios/Workspaces';
 const TOOL: Record<Team['orchestrator']['model'], AgentTool> = { Claude: 'claude', Codex: 'codex', 'Local general': 'local-general', 'Local coder': 'local-coder', Auto: 'claude' };
 type Sensitivity = 'cloud' | 'summary' | 'local';
 interface Run { team: Team; short: string; ws: string; user: string; root: string }
@@ -54,7 +53,8 @@ export function createTeamRuns(d: {
     const stage = join(d.jobsDir, `team-${randomUUID()}`), tar = join(stage, 'project.tar');
     await mkdir(stage, { recursive: true, mode: 0o711 });
     try {
-      const files = await git(root, ['ls-files', '-co', '--exclude-standard', '-z']);
+      const gone = new Set((await git(root, ['ls-files', '-d', '-z'])).split('\0'));   // deleted but not committed: nothing to pack
+      const files = (await git(root, ['ls-files', '-co', '--exclude-standard', '-z'])).split('\0').filter(f => f && !gone.has(f)).map(f => f + '\0').join('');
       await new Promise<void>((ok, bad) => {
         const c = spawn('tar', ['-cf', tar, '--null', '-T', '-'], { cwd: root, stdio: ['pipe', 'ignore', 'ignore'] });
         c.on('error', bad); c.on('close', code => (code === 0 ? ok() : bad(new Error('Could not pack the project')))); c.stdin.end(files);
@@ -65,7 +65,7 @@ export function createTeamRuns(d: {
     } finally {
       await rm(stage, { recursive: true, force: true }).catch(() => {});
     }
-    for (const step of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=Helios', '-c', 'user.email=helios@localhost', 'commit', '-qm', 'Base', '--allow-empty']])
+    for (const step of [['init', '-q'], ['add', '-A', '-f'], ['-c', 'user.name=Helios', '-c', 'user.email=helios@localhost', 'commit', '-qm', 'Base', '--allow-empty']])
       await d.exec(as(user, '/usr/bin/git', '-C', ws, ...step));
     const brief = teamPrompt(team).replace('with the task tool', 'with the helios delegate tool (its role and a prompt)')
       + `\nYou and your members share the workspace ${ws}, a copy of Daniel's project. Leave your changes there: Helios turns them into a patch for Daniel.`;

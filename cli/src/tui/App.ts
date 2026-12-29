@@ -91,7 +91,7 @@ export function App(p: AppProps) {
 
   const say = (text: string, tone: 'info' | 'error' = 'info') => { if (currentSession()) setView(v => ({ ...v, items: [...v.items, { kind: 'note', text, tone, turnId: '' }] })); };
   const send = async (text: string) => { try { await p.api.send(id, text); } catch (e) { say((e as Error).message, 'error'); } };
-  const lastReply = () => [...view.items].reverse().find(i => i.kind === 'helios')?.text ?? '';
+  const lastReply = () => view.items.findLast(i => i.kind === 'helios')?.text ?? '';
   const configured = (s: { backend: string }) => {
     if (!currentSession()) return;
     setChosen({ backend: s.backend, seq: viewRef.current.seq });

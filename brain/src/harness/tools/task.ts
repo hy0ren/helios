@@ -1,6 +1,8 @@
 import type { Tool } from './types.ts';
 import type { Backend, HarnessConfig, HarnessContext, HistoryMessage, Subs } from '../session.ts';
 import type { Teams } from '../teams.ts';
+import { strictest as strictestLevel } from '../../router.ts';
+import type { Sensitivity } from '../../vault.ts';
 import { LINKED_PROJECT_HISTORY_TOOL, PROJECT_HISTORY_TOOL } from './history.ts';
 
 // Subagents: a child turn in the parent's folder, under the parent's rules. Tools and mode only narrow, sensitivity
@@ -82,12 +84,12 @@ export function createTaskTool(o: {
       const answers: string[] = [], touched = new Set<string>(), notes: string[] = [];
       for (;;) {
         // Each answer starts at the higher of its own level and the parent's now; mode and folders are the parent's, only narrowed.
-        const level = LEVELS[Math.max(LEVELS.indexOf(conv.level), LEVELS.indexOf(parent.getSensitivity()))];
+        const level = strictestLevel(conv.level as Sensitivity, parent.getSensitivity());
         guard(level, conv.backend); conv.level = level;
         // Fast and Ultra spend extra credits: Daniel turns them on per window, never for its subagents.
         const { fast: _f, ultra: _u, autoCompact: _a, ...own } = parent.session;
         const config: HarnessConfig = { ...own, backend: conv.backend, mode: strictest(parent.session.mode, conv.mode), sensitivity: level as HarnessConfig['sensitivity'] };
-        const ctx: TaskContext = { ...parent, depth: conv.depth, allowed: conv.allowed, session: config, history: [...conv.history], takeSteering: undefined, readProjectHistory: undefined, readLinkedProjectHistory: undefined, onModelCall: undefined, prepareProjectUploads: undefined, image: undefined, images: undefined,
+        const ctx: TaskContext = { ...parent, depth: conv.depth, allowed: conv.allowed, session: config, history: [...conv.history], takeSteering: undefined, readProjectHistory: undefined, readLinkedProjectHistory: undefined, onModelCall: undefined, prepareProjectUploads: undefined, images: undefined,
           getSensitivity: () => conv.level as HarnessConfig['sensitivity'],
           updateSensitivity: async l => { if (LEVELS.indexOf(l) > LEVELS.indexOf(conv.level)) conv.level = l; await parent.updateSensitivity(l); },
           emit: e => parent.emit({ ...e, sub: (e as { sub?: string }).sub ?? conv.role } as never),

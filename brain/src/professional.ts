@@ -1,4 +1,3 @@
-import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Note, Vault } from './vault.ts';
 import { DAY, localMidnight } from './dates.ts';
@@ -30,11 +29,8 @@ export function gpa(classes: Class[]): { projected: number; lowest: string } {
 }
 
 // Daniel's notes; one he broke in Obsidian is skipped, not fatal.
-async function notes(vault: Vault, folder: string, type: string): Promise<Note[]> {
-  const files = await readdir(await vault.resolve(`${ROOT}/${folder}`)).catch(() => [] as string[]);
-  const all = await Promise.all(files.filter(f => f.endsWith('.md')).sort().map(f => vault.read(`${ROOT}/${folder}/${f}`).catch(() => null)));
-  return all.filter((n): n is Note => n !== null && n.fm.type === type);
-}
+const notes = async (vault: Vault, folder: string, type: string): Promise<Note[]> =>
+  (await vault.list(`${ROOT}/${folder}`, () => {})).filter(n => n.fm.type === type);
 const nameOf = (n: Note) => typeof n.fm.title === 'string' ? n.fm.title : basename(n.path, '.md');
 const day = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '';
 const daysUntil = (date: string, now: Date) => Math.round((Date.parse(`${date}T00:00:00`) - localMidnight(now)) / DAY);

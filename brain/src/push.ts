@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import webpush from 'web-push';
 import type { Secrets } from './secrets.ts';
 import type { HeliosEvent } from './log.ts';
+import { createQueue } from './queue.ts';
+import { writeAtomic } from './write-atomic.ts';
 
 export interface PushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
 type Send = (sub: PushSubscription, payload: string, vapid: { publicKey: string; privateKey: string }) => Promise<number>;
@@ -24,8 +25,7 @@ function valid(s: any): s is PushSubscription {
 
 export function createPush(d: { secrets: Secrets; dataDir: string; subject?: string; send?: Send }) {
   const file = join(d.dataDir, 'push.json'), send = d.send ?? realSend(d.subject ?? 'mailto:helios@localhost');
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
+  const serial = createQueue();
 
   // VAPID keys live in the repo's .env (VAPID), made on first use.
   // Memoized so two first calls can't each generate and save a different pair.
@@ -39,13 +39,7 @@ export function createPush(d: { secrets: Secrets; dataDir: string; subject?: str
     return made;
   }
   const load = async (): Promise<PushSubscription[]> => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return []; } };
-  const save = async (subs: PushSubscription[]) => {
-    const tmp = `${file}.tmp-${randomUUID()}`;
-    try {
-      await writeFile(tmp, JSON.stringify(subs), { flag: 'wx', mode: 0o600 });
-      await rename(tmp, file);
-    } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
-  };
+  const save = (subs: PushSubscription[]) => writeAtomic(file, JSON.stringify(subs), 0o600);
 
   async function subscribe(s: unknown): Promise<void> {
     if (!valid(s)) throw new Error('Invalid push subscription');

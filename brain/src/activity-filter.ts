@@ -144,5 +144,3 @@ export async function filteredRows(paths: string[], mode: Mode, bin = binary): P
   }
   return rows;
 }
-
-export const activityRows = (file: string, bin = binary) => filteredRows([file], 'activity', bin);

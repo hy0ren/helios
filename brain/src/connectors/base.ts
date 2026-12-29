@@ -17,7 +17,6 @@ export interface ConnectorDef {
   tier: 'local' | 'summary' | 'cloud'; access: string; every: string;
   sync(context: ConnectorContext): Promise<void>;
 }
-export type ConnectorMetadata = Pick<ConnectorEntry, 'accountId' | 'itemId' | 'secretRef' | 'syncState' | 'expiry'>;
 // A string detail is never shown (it may hold a token); { need } is user-facing text shown instead of 'Sign in again'.
 export class NeedsSignIn extends Error {
   need?: string;
@@ -104,11 +103,6 @@ export async function createConnectorRegistry(options: Options) {
   }
   return {
     records,
-    getMetadata(id: string): ConnectorMetadata {
-      const entry = entries.get(id); if (!entry) throw new Error('Unknown connector');
-      const { accountId, itemId, secretRef, syncState, expiry } = entry;
-      return structuredClone({ accountId, itemId, secretRef, syncState, expiry });
-    },
     async register(def: ConnectorDef) {
       if (closed) throw new Error('Connector registry closed');
       if (!validId(def.id) || definitions.has(def.id) || !['local', 'summary', 'cloud'].includes(def.tier)) throw new Error('Invalid or duplicate connector');
@@ -131,20 +125,6 @@ export async function createConnectorRegistry(options: Options) {
       });
     },
     sync,
-    // Callers must pass only nonsecret identity/cursors; credentials belong in Secrets.
-    async updateMetadata(id: string, patch: ConnectorMetadata) {
-      if (closed) throw new Error('Connector registry closed');
-      if (!entries.has(id)) throw new Error('Unknown connector');
-      if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(k => !['accountId', 'itemId', 'secretRef', 'syncState', 'expiry'].includes(k))) throw new Error('Invalid connector metadata');
-      for (const [key, value] of Object.entries(patch)) {
-        if (key === 'syncState') {
-          if (!value || typeof value !== 'object' || Array.isArray(value) || Object.values(value).some(v => v !== null && typeof v !== 'string' && typeof v !== 'boolean' && !(typeof v === 'number' && Number.isFinite(v)))) throw new Error('Invalid connector metadata');
-        } else if (typeof value !== 'string' || value.length > 1024) throw new Error('Invalid connector metadata');
-      }
-      if (JSON.stringify(patch).length > 16384) throw new Error('Invalid connector metadata');
-      const copy = structuredClone(patch);
-      await change(async next => { Object.assign(next.get(id)!, copy); await persist(next); });
-    },
     async close() {
       closed = true;
       for (const { controller } of running.values()) controller.abort();

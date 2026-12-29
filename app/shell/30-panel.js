@@ -146,9 +146,11 @@
   };
 
   document.addEventListener('click', function (event) {
+    var note = event.target.closest('button[data-vault-source]');
+    if (note) { H.readNote({ path: note.dataset.vaultSource, title: note.dataset.title, snippet: note.dataset.s }); return; }
     var link = event.target.closest('a[data-chat-source]');
     if (!link) return;
-    event.preventDefault(); H.chat.readSource(link.getAttribute('href'), link.textContent);
+    event.preventDefault(); H.chat.readSource(link.getAttribute('href'), link.dataset.title);
   });
 
   /* One streaming transport and Markdown reply renderer (H.markdown) for all three chat surfaces. */
@@ -265,16 +267,27 @@
   }
 
   H.chat = {
+    noteChip: function (box, note, remove) {
+      box.replaceChildren();
+      if (!note) return;
+      var c = document.createElement('span'), x = document.createElement('button');
+      c.className = 'comp-chip ctx'; c.textContent = note.title;
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = remove;
+      c.appendChild(x); box.appendChild(c);
+    },
     header: function (meta, forceLocal) {
       var target = { 'local-general': 'Local model', 'local-coder': 'Local model', free: 'Free', claude: 'Claude', codex: 'Codex' }[meta.target] || meta.target || 'Helios';
       return target + (forceLocal ? ' · stays on the Studio' : meta.reason ? ' · ' + meta.reason : '');
     },
     sources: function (sources) {
-      return (sources || []).map(function (source) {
-        var ref = String(source.ref || ''), label = esc(source.t || source.lib || ref), url;
+      return (sources || []).map(function (source, i) {
+        var ref = String(source.ref || ''), title = esc(source.t || source.lib || ref), url;
+        /* the number matches the reply's [n]; it shows only under a reply, not on knowledge rows */
+        var label = '<span class="chat-n">[' + (i + 1) + '] </span>' + title;
+        if (source.lib === 'Vault' && ref && source.s) return '<button type="button" data-vault-source="' + esc(ref) + '" data-title="' + title + '" data-s="' + esc(source.s) + '">' + label + '</button> ';
         try { url = new URL(ref, 'https://helios.invalid'); } catch (_) {}
         var local = H.chat.sourcePath(ref);
-        if (local) return '<a href="' + esc(local) + '" data-chat-source="true">' + label + '</a> ';
+        if (local) return '<a href="' + esc(local) + '" data-chat-source="true" data-title="' + title + '">' + label + '</a> ';
         return url && url.protocol === 'https:' && !url.username && !url.password && /^https:\/\//i.test(ref) ? '<a href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a> ' : '<span>' + label + '</span> ';
       }).join('');
     },
@@ -301,9 +314,7 @@
     notes: async function (query) {
       if (H.live && query.trim().length >= 2) {
         try {
-          var response = await fetch('/api/search?q=' + encodeURIComponent(query.trim()), { credentials: 'same-origin', cache: 'no-store', headers: H.auth.headers() });
-          if (!response.ok) throw new Error('Notes unavailable');
-          var data = await response.json();
+          var data = await H.call('GET', '/api/search?q=' + encodeURIComponent(query.trim()));
           return (data.notes || []).map(function (note) { return { id: note.path, title: note.title, provenance: { kind: 'vault', ref: note.path } }; });
         } catch (_) { /* canonical notes remain available when search is offline */ }
       }
@@ -319,6 +330,7 @@
     /* What / offers in a chat box. act: model, effort, local, send, and newChat or project where a box can start one. */
     bindCommands: function (input, id, act) {
       var list = [['/model', 'Choose a model and how hard it thinks', act.model], ['/effort', 'Change how hard Helios thinks', act.effort], ['/local', 'Keep this chat on the Mac Studio', act.local]]
+        .concat([['/research', 'Search your notes in rounds and cite them', function () { input.value = '/research '; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }]])
         .concat([['/debate', 'Choose reviewers from your models', () => chooseReviewers(input, act.selection?.())]])
         .concat(act.newChat ? [['/new', 'Start a new chat', act.newChat]] : [])
         .concat(act.project ? [['/project', 'Start a project in a folder', act.project]] : [])
@@ -406,7 +418,13 @@
         reset: function () { el.hidden = true; el.open = false; el.classList.remove('live'); H.markdown(body, '', true); gist.textContent = ''; label.textContent = review ? 'Debating' : 'Thinking'; start = 0; }
       };
     },
-    reply: async function (state, body, host, scroll, onAnswer) {
+    reply: async function (state, body, host, scroll, onAnswer, again) {
+      /* Ask locally starts a turn below, so the first answer stays; a surface passes `again` to add it its own way */
+      again = again || function (next) {
+        var me = document.createElement('div'); me.className = 'entry me';
+        var p = me.appendChild(document.createElement('p')); p.style.whiteSpace = 'pre-wrap'; p.textContent = next.text; host.appendChild(me);
+        return H.chat.reply(state, next, host, scroll, onAnswer);
+      };
       var node = document.createElement('div'); node.className = 'entry ai chat-reply';
       var head = document.createElement('div'); head.className = 'who'; head.textContent = 'Helios · Working on it';
       var text = document.createElement('div'); text.className = 'md';   /* H.markdown paints here; node._md keeps the raw reply */
@@ -417,13 +435,13 @@
         if (state.busy) return;
         state.busy = true; state.controller = new AbortController();
         var controller = state.controller;
-        H.markdown(node, '', true); sources.replaceChildren(); node.querySelector(':scope > button')?.remove();
+        H.markdown(node, '', true); sources.replaceChildren(); node.querySelectorAll(':scope > button, :scope > .chat-private').forEach(function (x) { x.remove(); });
         thought.reset();
         if (scroll) scroll();
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
         if (request.invisible) { delete request.chatId; request.level = state.level; }
-        var failed;
+        var failed, hidden = 0;
         try {
           await H.chat.request(request, function (event, data) {
             if (event === 'meta') {
@@ -432,6 +450,7 @@
               head.textContent = H.chat.header(data, request.forceLocal);
               if (data.discussion) thought.think(data.discussion);
               sources.innerHTML = H.chat.sources(data.sources);
+              hidden = data.privateMatches || hidden;
             } else if (event === 'thinking') thought.think(data.t);
             else if (event === 'text') { thought.settle(); H.markdown(node, node._md + data.t); }
             else if (event === 'error') failed = data.message;
@@ -446,6 +465,15 @@
             var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
           }
         } else if (onAnswer && node._md.trim()) onAnswer(head);
+        /* never saved with the chat; a direct-child button also keeps a chat window from swapping this turn for the record */
+        if (hidden && !node.querySelector(':scope > button')) {   /* a failed turn offers Retry locally alone */
+          var note = document.createElement('p'); note.className = 'chat-private'; note.textContent = hidden + (hidden === 1 ? ' private note' : ' private notes') + ' also matched.';
+          var ask = document.createElement('button'); ask.type = 'button'; ask.className = 'btn sm'; ask.textContent = 'Ask locally'; ask.onclick = function () {
+            if (state.busy) return;
+            note.remove(); ask.remove(); again(Object.assign({}, body, { forceLocal: true }));
+          };
+          node.append(note, ask);
+        }
         if (scroll) scroll();
       }
       await run(false);
@@ -915,6 +943,13 @@
     return inline;
   }
 
+  function liveReply(t, request) {
+    pending++; setPill();
+    H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }, function (head) {
+      head.insertAdjacentHTML('beforeend', LIVE_ACTS_HTML);
+    }, function (next) { addMe(next.text, t); liveReply(t, next); }).finally(function () { pending--; setPill(); setStatus(t); });
+  }
+
   function reply(prompt, t) {
     t = t || active;
     if (H.live) {
@@ -923,11 +958,7 @@
       var job = /^ask\s+([a-z]+)\s+to\s+([\s\S]+)$/i.exec(prompt.trim());
       var agent = job && H.data.list('agents').filter(function (a) { return a.n.toLowerCase() === job[1].toLowerCase(); })[0];
       if (agent) { startJob(agent, job[2].trim(), t); return; }
-      var request = Object.assign(routing(t), { text: prompt, choice: model, effort: effort });
-      pending++; setPill();
-      H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }, function (head) {
-        head.insertAdjacentHTML('beforeend', LIVE_ACTS_HTML);
-      }).finally(function () { pending--; setPill(); setStatus(t); });
+      liveReply(t, Object.assign(routing(t), { text: prompt, choice: model, effort: effort }));
       return;
     }
     pending++;
@@ -946,8 +977,7 @@
   }
 
   function startJob(agent, task, t) {
-    fetch('/api/jobs', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify({ agent: agent.id, task: task }) })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; }); })
+    H.call('POST', '/api/jobs', { agent: agent.id, task: task })
       .then(function () { stream('Started a job for ' + agent.n + ': ' + task + '. Follow it in Jobs.', null, t, true); },
         function (e) { stream('Couldn’t start that job. ' + e.message, null, t, true); });
   }
@@ -1000,7 +1030,7 @@
       if (!top) return;
       for (var n = from.thread.firstElementChild; n; n = n.nextElementSibling) {
         var copy = n.cloneNode(true);
-        copy.querySelectorAll('.chat-thought').forEach(function (thought) { thought.remove(); });
+        copy.querySelectorAll('.chat-thought, .chat-private, .chat-reply > button').forEach(function (x) { x.remove(); });
         html += copy.outerHTML;
         if (n === top) break;
       }
@@ -1096,7 +1126,11 @@
       t.thread.innerHTML = rec.messages.map(function (m) { return entry(m.role === 'user') + '</div>'; }).join('');
       rec.messages.forEach(function (m, i) {
         var n = t.thread.children[i];
-        if (m.role !== 'user') { H.markdown(n, m.text, true); return; }
+        if (m.role !== 'user') {
+          H.markdown(n, m.text, true);
+          if (m.sources) { var src = n.appendChild(document.createElement('div')); src.className = 'chat-sources'; src.innerHTML = H.chat.sources(m.sources); }
+          return;
+        }
         var p = n.appendChild(document.createElement('p')); p.style.whiteSpace = 'pre-wrap'; p.textContent = m.text;
       });
     });
@@ -1286,7 +1320,6 @@
       w = Math.round(Math.max(232, Math.min(maxW(), w)));
       app.style.setProperty('--panel-w', w + 'px');
       g.setAttribute('aria-valuenow', String(w));
-      if (H.state) H.state.panelWidth = w;
     }
     function syncWidth() {
       g.setAttribute('aria-valuenow', String(parseInt(getComputedStyle(app).getPropertyValue('--panel-w'), 10)));

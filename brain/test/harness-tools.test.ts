@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, symlink, readFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, writeFile, symlink, readFile, rm, realpath, rename } from 'node:fs/promises';
 import { tmpdir as osTmp } from 'node:os';
 import { realpathSync } from 'node:fs';
 const tmpdir = () => realpathSync(osTmp()); // scope grants are canonical, as a session stores them
@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { createTools } from '../src/harness/tools/index.ts';
 import { projectFiles, previewProjectFile, saveProjectFile } from '../src/harness/tools/filesystem.ts';
 import { developerDir, runtimePaths } from '../src/harness/tools/sandbox.ts';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
 test('owned bash records scoped text patches even when a later command fails', {skip:process.platform!=='darwin'}, async t=>{
  const {mkdir}=await import('node:fs/promises');
  const cwd=await mkdtemp(join(tmpdir(),'helios-bash-changes-'));
@@ -368,7 +370,7 @@ test('validation rejects unsafe operands and configuration before permission, re
  }finally{await rm(root,{recursive:true,force:true});}
 });
 test('broker classifies all vault rows and persists sensitivity before returning private output',async()=>{
- const root=await mkdtemp(join(tmpdir(),'helios-broker-'));let marked=false;const tools=createTools({vault:{root,async resolve(p){return join(root,p);},async sensitivityFor(p){return p==='private'?'local':'cloud';}},index:{search(){return [{path:'public',snippet:'ok'},{path:'private',snippet:'PRIVATE'}];}},knowledge:{async search(){return {results:[{ref:'book',s:'public'}]};}}});
+ const root=await mkdtemp(join(tmpdir(),'helios-broker-'));let marked=false;const tools=createTools({vault:{root,async resolve(p){return join(root,p);},async sensitivityFor(p){return p==='private'?'local':'cloud';},async read(p){return {path:p,fm:{} as never,body:p==='private'?'PRIVATE':'ok'};}},index:{search(){return [{path:'public',snippet:'ok'},{path:'private',snippet:'PRIVATE'}];}},knowledge:{async search(){return {results:[{ref:'book',s:'public'}]};}}});
  try{const result=await tools.find(t=>t.name==='vault_search')!.run({q:'q'},{cwd:root,dirs:[],signal:new AbortController().signal,onSensitivity(level){assert.equal(level,'local');marked=true;}});assert.ok(marked);assert.equal(result.sensitivity,'local');assert.match(result.output,/PRIVATE/);assert.equal((result.sources![1] as any).sensitivity,'local');}finally{await rm(root,{recursive:true,force:true});}
 });
 test('sandbox denies TCP and Unix socket IPC using owned fixtures',{skip:process.platform!=='darwin'},async()=>{
@@ -447,4 +449,104 @@ test('a granted folder later replaced by a symlink grants nothing outside it',as
  assert.equal(await resolve('secret.txt',{cwd,dirs:[]}).catch(()=>'refused'),join(cwd,'secret.txt'));
  await rename(cwd,join(root,'old-project'));await symlink(outside,cwd);
  await assert.rejects(resolve('secret.txt',{cwd,dirs:[]}),/Outside the working folder/);
+});
+
+// vault_search: the index only says where to look, so its stale title and text must never reach the window.
+async function searchVault(t:import('node:test').TestContext,path:string,sensitivity:'local'|'cloud',body:string){
+ const work=await mkdtemp(join(tmpdir(),'helios-search-'));t.after(()=>rm(work,{recursive:true,force:true}));
+ const vault=new Vault(join(work,'vault'));await vault.ensureLayout();const index=new Index(':memory:');
+ const add=async(p:string,level:'local'|'cloud',text:string)=>{const note=await vault.write(p,{id:p,type:'note',title:level==='local'?'OLDTITLE':'Note',sensitivity:level,source:{kind:'user',ref:'test'}},text);index.upsertNote(note);};
+ await add(path,sensitivity,body);
+ const tool=createTools({vault,index}).find(x=>x.name==='vault_search')!;
+ const search=async(q='atlas')=>{const marked:string[]=[];const result=await tool.run({q},{cwd:work,dirs:[],signal:new AbortController().signal,onSensitivity(level){marked.push(level);}});assert.ok(result.ok,result.output);return {...result,marked,rows:result.sources as any[]};};
+ return {vault,add,search};
+}
+
+test('vault search gives nothing of a private note deleted since it was indexed',async t=>{
+ const {vault,search}=await searchVault(t,'Projects/Secret.md','local','atlas OLDSECRET');
+ await rm(join(vault.root,'Projects/Secret.md'));
+ const r=await search();
+ assert.deepEqual(r.rows,[]);assert.doesNotMatch(r.output,/OLDSECRET|OLDTITLE/);assert.deepEqual(r.marked,['cloud']);assert.equal(r.sensitivity,'cloud');
+});
+
+test('vault search gives nothing for the old path of a note moved to a private folder',async t=>{
+ const {vault,search}=await searchVault(t,'Projects/Secret.md','local','atlas OLDSECRET');
+ await rename(join(vault.root,'Projects/Secret.md'),join(vault.root,'Pillars/Financial/Secret.md'));
+ const r=await search();
+ assert.deepEqual(r.rows,[]);assert.doesNotMatch(r.output,/OLDSECRET|OLDTITLE/);
+});
+
+test('vault search returns the text on disk, not the indexed text',async t=>{
+ const {vault,search}=await searchVault(t,'Projects/Plan.md','cloud','atlas OLDSECRET');
+ await vault.write('Projects/Plan.md',{id:'p',type:'note',title:'Renamed',sensitivity:'cloud',source:{kind:'user',ref:'test'}},`${'filler '.repeat(100)}😀 atlas NEWTEXT ${'tail '.repeat(100)}`);
+ const [row]=(await search()).rows;
+ assert.equal(row.title,'Renamed');assert.match(row.snippet,/atlas NEWTEXT/);assert.doesNotMatch(row.snippet,/OLDSECRET/);assert.ok(row.snippet.length<=240);
+ assert.deepEqual([row.path,row.folder,row.sensitivity],['Projects/Plan.md','Projects','cloud']);
+});
+
+test('vault search raises the window for a note made private since it was indexed',async t=>{
+ const {vault,search}=await searchVault(t,'Projects/Plan.md','cloud','atlas plan');
+ await vault.write('Projects/Plan.md',{id:'p',type:'note',sensitivity:'local',source:{kind:'user',ref:'test'}},'atlas NOWPRIVATE');
+ const r=await search();
+ assert.deepEqual(r.marked,['local']);assert.equal(r.sensitivity,'local');assert.equal(r.rows[0].sensitivity,'local');
+});
+
+test("vault search keeps a note's own level when the level lookup no longer sees it",async()=>{
+ for(const [own,level] of [['local','local'],['summary','summary'],['secret','local'],[undefined,'local'],['cloud','cloud']] as const){
+  const tools=createTools({vault:{root:tmpdir(),async resolve(p){return join(tmpdir(),p);},async sensitivityFor(){return 'cloud';},async read(p){return {path:p,fm:{sensitivity:own} as never,body:'atlas'};}},index:{search(){return [{path:'gone.md'}];}}});
+  const result=await tools.find(x=>x.name==='vault_search')!.run({q:'atlas'},{cwd:tmpdir(),dirs:[],signal:new AbortController().signal});
+  assert.equal(result.sensitivity,level,String(own));
+ }
+});
+
+test('one note with broken frontmatter does not fail vault search or leak its text',async t=>{
+ const {vault,add,search}=await searchVault(t,'Projects/Broken.md','cloud','atlas OLDSECRET');
+ await add('Projects/Good.md','cloud','atlas GOODTEXT');
+ await writeFile(join(vault.root,'Projects/Broken.md'),'---\n: [\n---\natlas BROKENTEXT');
+ const r=await search();
+ assert.deepEqual(r.rows.map(x=>x.path),['Projects/Good.md']);assert.match(r.output,/GOODTEXT/);assert.doesNotMatch(r.output,/OLDSECRET|BROKENTEXT/);assert.equal(r.sensitivity,'cloud');
+});
+
+test('a row that fails to open is skipped without its path or error reaching the window',async t=>{
+ const {vault,add,search}=await searchVault(t,'Projects/Good.md','cloud','atlas GOODTEXT');
+ await add('Pillars/Financial/Debt/Bankruptcy filing.md','local','atlas OLDSECRET');
+ await rm(join(vault.root,'Pillars/Financial/Debt'),{recursive:true});await writeFile(join(vault.root,'Pillars/Financial/Debt'),'');
+ const r=await search();
+ assert.deepEqual(r.rows.map(x=>x.path),['Projects/Good.md']);assert.match(r.output,/GOODTEXT/);assert.doesNotMatch(r.output,/Bankruptcy|Debt|ENOTDIR/);assert.equal(r.sensitivity,'cloud');
+});
+
+test('a failing level lookup or resolve skips the row and keeps its error to itself',async()=>{
+ const fail=(p:string):never=>{throw new Error(`EACCES: '/vault/${p}'`);};
+ const tools=createTools({vault:{root:tmpdir(),async resolve(p){return p==='Outside.md'?fail(p):join(tmpdir(),p);},async sensitivityFor(p){return p==='Bankruptcy.md'?fail(p):'cloud';},async read(p){return {path:p,fm:{} as never,body:'atlas'};}},index:{search(){return [{path:'Outside.md'},{path:'Bankruptcy.md'},{path:'Good.md'}];}}});
+ const result=await tools.find(x=>x.name==='vault_search')!.run({q:'atlas'},{cwd:tmpdir(),dirs:[],signal:new AbortController().signal});
+ assert.ok(result.ok,result.output);assert.deepEqual((result.sources as any[]).map(x=>x.path),['Good.md']);assert.doesNotMatch(result.output,/Bankruptcy|Outside|EACCES/);
+});
+
+test('vault search snippets start at a whole word, not inside another one',async t=>{
+ const {search}=await searchVault(t,'Projects/Art.md','cloud',`we started late. ${'filler '.repeat(60)}the art budget is forty`);
+ const [row]=(await search('art budget')).rows;
+ assert.match(row.snippet,/art budget/);assert.doesNotMatch(row.snippet,/started/);
+});
+
+test('vault search snippets never cut a surrogate pair at either edge',async t=>{
+ // The emoji straddles the end of one snippet (240) and the start of the other (80 before the word).
+ for(const body of [`atlas ${'x'.repeat(233)}😀 tail`,`😀${'x'.repeat(78)} atlas tail`]){
+  const {search}=await searchVault(t,'Projects/Emoji.md','cloud',body);
+  const [row]=(await search()).rows;
+  assert.match(row.snippet,/atlas/);assert.ok(row.snippet.isWellFormed(),row.snippet);
+ }
+});
+
+test('vault search raises the window for a note with no level, and for one under Pillars/Social',async t=>{
+ const {vault,add,search}=await searchVault(t,'Projects/Plan.md','cloud','atlas plan');
+ assert.equal((await search()).sensitivity,'cloud');
+ await writeFile(join(vault.root,'Projects/Plan.md'),'---\nid: p\ntype: note\n---\natlas UNMARKED');
+ let r=await search();
+ assert.deepEqual(r.marked,['local']);assert.equal(r.sensitivity,'local');assert.equal(r.rows[0].sensitivity,'local');
+ await rm(join(vault.root,'Projects/Plan.md'));
+ for(const path of ['Pillars/Social/Party.md','Social/Party.md']){
+  await add(path,'cloud','atlas party');r=await search();
+  assert.deepEqual(r.marked,['local'],path);assert.equal(r.rows[0].sensitivity,'local',path);
+  await rm(join(vault.root,path));
+ }
 });

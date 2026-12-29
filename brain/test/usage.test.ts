@@ -27,11 +27,7 @@ test('Cursor is reported honestly: signed out, or signed in with nothing to read
   const in_ = parseCursor('User Email          someone@example.com'); assert.equal(in_.status, 'unavailable'); assert.ok(!JSON.stringify(in_).includes('someone'));
 });
 
-test('Antigravity is reported honestly: live snapshot, signed out, app-only, or CLI installed', () => {
-  const now = Date.parse('2026-11-09T12:00:00Z'), soon = now / 1000 + 3600;
-  const snap = parseAntigravity({ at: now / 1000, rate_limits: { five_hour: { used_percentage: 25, resets_at: soon } } }, now);
-  assert.equal(snap.status, 'ok');
-  assert.deepEqual(snap.windows.map(w => [w.label, w.usedPct]), [['5 hours', 25]]);
+test('Antigravity is reported honestly: signed out, app-only, or CLI installed', () => {
   assert.equal(parseAntigravity('Not logged in').status, 'signed-out');
   assert.equal(parseAntigravity('app-installed').status, 'unavailable');
   assert.match(parseAntigravity('app-installed').note ?? '', /Check usage in Antigravity/);

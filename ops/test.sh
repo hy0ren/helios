@@ -7,8 +7,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # Never the real home or vault: backup.sh --dry-run reads the vault's Chats frontmatter to build off-site excludes.
 mkdir -p "$T/home"; export HOME="$T/home" HELIOS_VAULT="$T/vault"
 
-for f in install.sh backup.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
-if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
+for f in install.sh backup.sh restic-env.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh; do bash -n "$f" || fail "syntax $f"; done
+if command -v shellcheck >/dev/null; then shellcheck install.sh backup.sh restic-env.sh restore-drill.sh test.sh hermes.sh cursor-agent.sh claude-usage-link.sh unsync-github.sh ../tools/models/download.sh ../tools/secret-exec/helios-secret-exec.sh ../tools/knowledge/build-places.sh || fail shellcheck; else echo "skip shellcheck"; fi
 
 # Agent users (Phase 5 Task 1): only syntax, the rendered sudoers and argument checks here; ops/test-agent-user.sh is the
 # Studio part. Nothing below runs as root or creates a user.

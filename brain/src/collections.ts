@@ -38,7 +38,6 @@ export function chatRecord(n: Note): object {
 
 export interface ConnectorEntry {
   id: string; name: string; logo: string; what: string; pillars: string[]; tier: 'local'|'summary'|'cloud'; access: string;
-  accountId?: string; itemId?: string; secretRef?: string; syncState?: Record<string, string | number | boolean | null>;
   err?: number[]; every: string; last?: string; next?: string; expiry?: string; need?: string; needKey?: string; errors?: Record<string, number>;
 }
 export function connectorRecord(entry: ConnectorEntry, note?: Note, now = new Date()) {

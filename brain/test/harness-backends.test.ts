@@ -414,6 +414,17 @@ test('@note: on a Financial note flips the session to local before any cloud cal
   assert.match(seen[0].messages[0].content, /BALANCE 1234/); assert.equal(f.harness.get(id).sensitivity, 'local');
 });
 
+test('@note: on a note with no level flips the session to local before any cloud call', async t => {
+  const prompts: string[] = []; const claude = provider(['{"final":"cloud"}'], prompts);
+  const url = await fakeModel(t, [[sse([delta({ content: 'local' })])]], []);
+  const f = await fixture(t, { url, tools: [], claude, context: true });
+  await mkdir(join(f.vault.root, 'Projects'), { recursive: true });
+  await writeFile(join(f.vault.root, 'Projects/bare.md'), '---\nid: bare\ntype: note\n---\nUNMARKED');
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Claude', mode: 'default' }); await f.harness.send(id, 'summarize @note:bare');
+  await settle(f.harness, id);
+  assert.equal(prompts.length, 0); assert.equal(f.harness.get(id).sensitivity, 'local');
+});
+
 test('a batched reply runs every call in one model round; older tool output is trimmed in later prompts', async t => {
   const prompts: string[] = [], calls: unknown[] = [];
   const big = 'x'.repeat(5000);
@@ -697,15 +708,15 @@ test('a Free window stops waiting on a provider when Free gives up on it', async
 test('screenshots stay with each cloud call and never fall back after sensitivity rises', async () => {
   const seen: unknown[] = []; let level = 'cloud'; let calls = 0;
   const model = async function* (opts: any) {
-    seen.push(opts.images ?? opts.image); calls++;
+    seen.push(opts.images); calls++;
     yield { kind:'text' as const, text: calls === 1 ? '{"tools":[{"name":"read_file","input":{}}]}' : '{"final":"done"}' };
     yield { kind:'done' as const };
   };
   const make = (backend: string) => createBackendFactory({ models:{ url: () => 'http://127.0.0.1' }, caps:{ capped:() => false, hit() {} }, tools:[fakeTool('read_file','read')], internet:async () => true, claude:model, codex:model })({ id:'test', cwd:'/tmp', dirs:[], backend, mode:'default', sensitivity:'cloud' } as any);
-  const ctx: any = { image:'fixture', history:[], signal:new AbortController().signal, getSensitivity:() => level, runTool:async () => ({ ok:true, output:'ok' }), emit:async () => {} };
+  const ctx: any = { images:['fixture'], history:[], signal:new AbortController().signal, getSensitivity:() => level, runTool:async () => ({ ok:true, output:'ok' }), emit:async () => {} };
   await Array.fromAsync(make('Claude').turn([], 'look', ctx));
-  assert.deepEqual(seen, ['fixture', 'fixture']);
-  calls = 0; seen.length = 0; delete ctx.image;
+  assert.deepEqual(seen, [['fixture'], ['fixture']]);
+  calls = 0; seen.length = 0;
   const images = ctx.images = ['first screenshot','second screenshot'];
   ctx.runTool = async () => { level = 'local'; return { ok:true, output:'private' }; };
   await assert.rejects(Array.fromAsync(make('Codex').turn([], 'look', ctx)), /sensitivity increased/);

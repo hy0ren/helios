@@ -1,5 +1,6 @@
 import { createStudio, pipePlayer } from './voice/studio.ts';
 import { createMemory } from './memory.ts';
+import { createNoteSearch } from './note-search.ts';
 import { createSpeech } from './voice/speech.ts';
 import { createRestart } from './restart.ts';
 import { createVoiceTurn } from './voice/turn.ts';
@@ -109,6 +110,7 @@ import { createGithubPush } from './harness/github-push.ts';
 import { createGithubPublish } from './harness/github-publish.ts';
 import { importLinkedIn } from './connectors/linkedin.ts';
 import { localDay } from './dates.ts';
+import { createQueue } from './queue.ts';
 import { startLifecycle } from './restarts.ts';
 
 const config = loadConfig(process.env);
@@ -156,7 +158,8 @@ const instructions = createInstructions(vault);
 const memory = createMemory(vault);
 const skills = createSkills({ vault });
 const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
-const chat = createChatService({ vault, slides: google && (async (content, signal) => createDeck(content, await google.googleToken(), signal)), index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, memory, skills });
+const notes = createNoteSearch({ index, vault });
+const chat = createChatService({ vault, slides: google && (async (content, signal) => createDeck(content, await google.googleToken(), signal)), index, models, caps, capabilities, free, geminiKey: () => secrets.get('GEMINI_API_KEY'), dataDir: config.dataDir, ground: createGround(knowledge), instructions: instructions.text, memory, notes, skills });
 // Brain data (sessions, passkeys, socket) is never inside a harness tool's reach.
 const protectedPaths = [config.dataDir];
 // "Helios, brief me": today's Herald briefing, read by the local TTS.
@@ -250,8 +253,7 @@ if (gmail) await connectors.register(gmail.definition);
 if (google) await connectors.register(createYoutube({ token: () => google.googleToken() }).definition);
 if (google) await connectors.register(createGdrive({ token: () => google.googleToken() }).definition);
 // People notes have one writer at a time: the Contacts and iMessage syncs, calendar hangouts and Daniel's edits.
-let peopleChain: Promise<unknown> = Promise.resolve();
-const peopleQueue = <T>(fn: () => Promise<T>): Promise<T> => { const p = peopleChain.then(fn); peopleChain = p.catch(() => {}); return p; };
+const peopleQueue = createQueue();
 const gcal = google ? createGcal({ vault, index, log, policy, google }) : undefined;
 // R14: hangout failures are logged without names, handles or dates.
 if (gcal) await connectors.register({ ...gcal.definition, sync: async c => {
@@ -272,14 +274,19 @@ if (connectorsEnabled) await connectors.register(createGithub().definition);
 if (connectorsEnabled) await connectors.register(createTodoist().definition);
 // Read-only copies in the vault: Reminders/ (summary) and Apple Notes/ (local only).
 if (connectorsEnabled) { await connectors.register(createReminders().definition); await connectors.register(createAppleNotes().definition); }
+// A derived collection rebuilt whole: rows no longer there are removed.
+const replaceRows = (type: string, rows: { id: string }[]) => {
+  const ids = new Set(rows.map(r => r.id));
+  for (const old of index.list(type) as { id: string }[]) if (!ids.has(old.id)) index.remove(type, old.id);
+  for (const r of rows) index.upsert(type, r);
+};
 // Training: Strava activities and Garmin's (metrics, HRV, sleep, body battery), merged by time into the `training`
 // records the Wellness pages read; refreshed after either sync and when the plan note changes.
 const refreshTraining = async () => {
   try {
     const plan = readPlan(await vault.read('Pillars/Wellness/Training/Plan.md').catch(() => null)), all = connectorCache.activities();
     const rows = trainingRecords(plan, mergeActivities(all.filter(a => a.source === 'strava'), all.filter(a => a.source === 'garmin')), new Date()) as { id: string }[];
-    for (const old of index.list('training') as { id: string }[]) if (!rows.some(r => r.id === old.id)) index.remove('training', old.id);
-    for (const r of rows) index.upsert('training', r);
+    replaceRows('training', rows);
   } catch (e) { console.error('helios: training', (e as Error).message); }
 };
 await refreshTraining();
@@ -288,9 +295,7 @@ await refreshTraining();
 await seedProjects(vault);
 const refreshProjects = async () => {
   try {
-    const rows = await projectRecords(vault) as { id: string }[];
-    for (const old of index.list('projects') as { id: string }[]) if (!rows.some(r => r.id === old.id)) index.remove('projects', old.id);
-    for (const r of rows) index.upsert('projects', r);
+    replaceRows('projects', await projectRecords(vault) as { id: string }[]);
   } catch (e) { console.error('helios: projects', (e as Error).message); }
 };
 await refreshProjects();
@@ -305,8 +310,8 @@ if (garmin) await connectors.register({ ...garmin.definition, sync: async c => {
 await seedProfessional(vault);
 const plaid = connectorsEnabled ? createPlaid({ vault, index, log, secrets, cache: connectorCache }) : undefined;
 if (plaid) await connectors.register(plaid.definition);
-const markets = createMarkets({ secrets, cache: connectorCache, envFile: connectorsEnabled ? fileURLToPath(new URL('../../.env', import.meta.url)) : undefined });
-const weather = connectorsEnabled ? createWeather({ secrets, envFile: fileURLToPath(new URL('../../.env', import.meta.url)), listFile: join(config.dataDir, 'weather.json') }) : undefined;
+const markets = createMarkets({ secrets, cache: connectorCache, envFile: connectorsEnabled ? repoEnv : undefined });
+const weather = connectorsEnabled ? createWeather({ secrets, envFile: repoEnv, listFile: join(config.dataDir, 'weather.json') }) : undefined;
 const live = connectorsEnabled ? createLive() : undefined;
 const research = connectorsEnabled ? createResearch({ coin: id => live!.view(id, '90d') }) : undefined;
 const marketMood = connectorsEnabled ? createMarketMood() : undefined;
@@ -363,9 +368,7 @@ const mcpTools = createMcpTools({ servers: async () => (await hubMaster.read()).
 void mcpTools.refresh(tools).then(problems => Promise.all(problems.map(detail => log.append({ type: 'warn', title: 'An MCP server didn’t start for the CLI', detail }))), e => console.error('helios: mcp', (e as Error).message));
 const refreshTools = async () => {
   try {
-    const rows = await hubSync.records(), ids = new Set(rows.map(r => r.id));
-    for (const old of index.list('tools') as { id: string }[]) if (!ids.has(old.id)) index.remove('tools', old.id);
-    for (const r of rows) index.upsert('tools', r);
+    replaceRows('tools', await hubSync.records());
   } catch (e) { console.error('helios: tool hub', (e as Error).message); } // a malformed tool config must not stop the brain
 };
 await refreshTools();
@@ -421,7 +424,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ overnight, config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub, skills,
+try { server = await startServer({ overnight, config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, notes, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub, skills,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }

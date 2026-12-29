@@ -5,7 +5,7 @@ out="${HELIOS_BIN_DIR:-$HOME/Helios/bin}"
 mkdir -p "$out"
 plist="$(mktemp -t helios-reminders-plist)"
 trap 'rm -f "$plist"' EXIT
-# Embedded so TCC can name the helper and show why it wants Contacts.
+# Embedded so TCC can name the helper and show why it wants Reminders.
 cat > "$plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

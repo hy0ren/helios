@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import type { Vault } from './vault.ts';
@@ -8,6 +8,8 @@ import type { Runner, JobEnd } from './jobs/runner.ts';
 import type { EventLog } from './log.ts';
 import { NEXT, LIMITS, createSlots, crewProblem, crewTasks, startRank, trimAnswer, type CrewTask, type Rank, type Tree } from './crew.ts';
 import { createOutsideState, type Outside } from './outside.ts';
+import { createQueue } from './queue.ts';
+import { writeAtomic } from './write-atomic.ts';
 
 // Comms (spec 2026-11-22-comms-design.md): Slack for Daniel and his agents. Channels and DMs live in the vault under
 // System/Comms; a DM or an @mention starts a job for that agent and its answer posts back. Agents post and spawn
@@ -18,8 +20,6 @@ export interface Message { id: string; ts: string; channel: string; from: string
 interface Work { job: string; agent: AgentDef; channel: string; thread?: string; hop: number; sub: boolean; subs: number; since: string; parent?: string;
   // A crew job (crew.ts): its rank, the request it belongs to, whether it holds one of the running places, and how many hand-offs it waits on.
   rank?: Rank; tree?: Tree; held?: boolean; waits?: number; stop?: AbortController }
-// What Daniel's messages can wake: an agent on this Mac, or an assistant outside it.
-type Target = { agent: AgentDef } | { outside: Outside };
 
 export const MAX_HOPS = 3, MAX_SUBS = 4, CONTEXT = 20;
 const DIR = 'System/Comms', CHANNELS = `${DIR}/channels.json`;
@@ -35,8 +35,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   // An agent of Daniel's with the same id wins.
   const outsiders = () => (d.outside ?? []).filter(o => !d.agents.get(o.id));
   const work = new Map<string, Work>(), subDefs = new Map<string, AgentDef>(), listeners: (() => void)[] = [];
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
+  const serial = createQueue();
   // Routing and posting already under way (a job still running is not waited for); idle() settles on it.
   const pending = new Set<Promise<unknown>>();
   const track = (p: Promise<unknown>) => { const q: Promise<unknown> = p.catch(() => {}).finally(() => pending.delete(q)); pending.add(q); };
@@ -53,10 +52,9 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     return [...saved, ...want.filter(w => !saved.some(s => s.id === w.id))];
   }
   async function writeChannels(list: Channel[]) {
-    const file = await d.vault.resolve(CHANNELS), tmp = `${file}.tmp-${randomUUID()}`;
+    const file = await d.vault.resolve(CHANNELS);
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(tmp, JSON.stringify(list, null, 2), { flag: 'wx' });
-    await rename(tmp, file);
+    await writeAtomic(file, JSON.stringify(list, null, 2));
   }
   // Edits keep every saved channel; a seeded one (#general) is saved the first time it changes.
   async function editChannels(fn: (list: Channel[]) => Channel) {
@@ -72,6 +70,11 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     const c = ID.test(id) ? (await readChannels()).find(x => x.id === id) : undefined;
     if (!c) throw new Error('No such channel');
     return c;
+  }
+  // Agents know channels by name. A live one wins over an archived one that had the name before.
+  async function named(v: unknown): Promise<Channel> {
+    const list = (await readChannels()).filter(c => !c.archived);
+    return list.find(c => c.id === v) ?? list.find(c => c.kind === 'channel' && c.name === v) ?? channel(String(v ?? ''));
   }
   // ponytail: reads the whole channel file on every call; a per-channel cache when channels reach tens of thousands of lines.
   async function messages(id: string): Promise<Message[]> {
@@ -98,9 +101,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       const list = await messages(channelId), m = list.find(x => x.id === id);
       if (!m) throw new Error('No such message');
       fn(m);
-      const file = await d.vault.resolve(`${DIR}/${channelId}.jsonl`), tmp = `${file}.tmp-${randomUUID()}`;
-      await writeFile(tmp, list.map(x => JSON.stringify(x) + '\n').join(''), { flag: 'wx' });
-      await rename(tmp, file);
+      await writeAtomic(await d.vault.resolve(`${DIR}/${channelId}.jsonl`), list.map(x => JSON.stringify(x) + '\n').join(''));
       return m;
     });
     changed();
@@ -291,8 +292,11 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       const topic = typeof input.topic === 'string' ? input.topic.trim().slice(0, 200) : '';
       return serial(async () => {
         const list = await readChannels();
-        if (list.some(c => c.id === name)) throw new Error(`#${name} already exists`);
-        const c: Channel = { id: name, name, topic, kind: 'channel', created: now().toISOString() };
+        if (list.some(c => !c.archived && (c.id === name || c.name === name))) throw new Error(`#${name} already exists`);
+        // An archived channel keeps its id and its messages, so a new one with its name gets another id.
+        let id = name;
+        for (let n = 2; list.some(c => c.id === id); n++) id = `${name.slice(0, 36)}-${n}`;
+        const c: Channel = { id, name, topic, kind: 'channel', created: now().toISOString() };
         const members = input.members === undefined ? undefined : memberIds(input.members);
         if (members) c.members = members;
         await writeChannels([...list.filter(x => x.created), c]);
@@ -399,6 +403,8 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       if (!w) return refuse('comms_crew works only in a Comms conversation');
       const next = w.rank && NEXT[w.rank];
       if (!next) return refuse(w.rank === 'helper' ? 'A subagent can\'t start its own subagents' : 'Only Hermes, the orchestrator, the lead and its agents can use comms_crew. Use comms_spawn');
+      // It may have read local-only notes, and a task carries its words to a cloud model.
+      if (isLocal(w.agent)) return refuse(`${w.agent.n} runs on a local model, so it can't hand work to a crew`);
       const tasks = crewTasks(a?.tasks);
       if (typeof tasks === 'string') return refuse(tasks);
       w.tree ??= { jobs: 0, agents: 0 };
@@ -423,7 +429,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       try {
         const w = work.get(c.jobId);
         if (w?.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t post in Comms' };
-        const ch = await channel(String(a?.channel ?? w?.channel ?? ''));
+        const ch = await named(a?.channel ?? w?.channel);
         if (ch.archived) return { status: 'error', reason: 'This channel is archived' };
         if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
         const m = await append({ channel: ch.id, from: c.agent.id, name: c.agent.n, text: text(a?.text), thread: await threadOf(ch.id, a?.thread), hop: (w?.hop ?? 0) + 1, level: isLocal(c.agent) ? 'local' : 'cloud', job: c.jobId });
@@ -435,7 +441,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       try {
         const w = work.get(c.jobId);
         if (w?.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t read Comms' };
-        const ch = await channel(String(a?.channel ?? ''));
+        const ch = await named(a?.channel);
         if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
         return { status: 'ok', messages: readable(c.agent, await messages(ch.id)).slice(-30).map(m => ({ id: m.id, from: who(m), text: m.text, thread: m.thread })) };
       }

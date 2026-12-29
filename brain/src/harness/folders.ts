@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { inside } from './scope.ts';
 import { deniedByPolicy, protectionPolicy } from './protected.ts';
+import { owned } from './tools/filesystem.ts';
 
 type Entry = { name: string; path: string; real: string };
 export type FolderIndex = ReturnType<typeof createFolderIndex>;
@@ -17,8 +18,7 @@ const packagedIndexer = fileURLToPath(new URL('../../../tools/folder-index/bin/h
 export function createFolderIndex(home: string, protectedPaths: string[], bin = packagedIndexer) {
   let current: { folders: [string, string][]; at: number } | null = null, building: Promise<void> | null = null;
   const build = () => building ??= (async () => {
-    const info = await lstat(bin).catch(() => null);
-    if (!info?.isFile() || info.mode & 0o022 || !(info.mode & 0o100) || process.getuid && info.uid !== process.getuid()) return;
+    if (!await owned(bin)) return;
     const { stdout } = await exec(bin, [resolve(home), ...protectedPaths.flatMap(p => ['--skip', p]), '--limit', '300000'],
       { env: { PATH: '/usr/bin:/bin' }, timeout: 120_000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024 * 1024 });
     current = { folders: JSON.parse(stdout).folders, at: Date.now() };

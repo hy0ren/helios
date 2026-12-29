@@ -63,10 +63,11 @@ export async function vsBenchmark(holdings: { t: string; sh: number }[], days = 
     return then ? [then[1], close] : null;
   };
   const pct = (a: number, b: number) => Math.round((b / a - 1) * 10000) / 100;
-  const spx = pair(await closes('^spx'));
+  const held = holdings.filter(h => /^[A-Za-z.\-]{1,10}$/.test(h.t) && h.sh > 0);
+  const [spx, ...pairs] = await Promise.all(['^spx', ...held.map(h => `${h.t.toLowerCase()}.us`)].map(async s => pair(await closes(s))));
   let was = 0, is = 0;
-  for (const h of holdings.filter(h => /^[A-Za-z.\-]{1,10}$/.test(h.t) && h.sh > 0)) {
-    const p = pair(await closes(`${h.t.toLowerCase()}.us`));
+  for (const [i, h] of held.entries()) {
+    const p = pairs[i];
     if (p) { was += h.sh * p[0]; is += h.sh * p[1]; }
   }
   return { portfolioPct: was ? pct(was, is) : null, spxPct: spx ? pct(spx[0], spx[1]) : null };
@@ -98,14 +99,14 @@ export async function setBasis(vault: Vault, index: Pick<Index, 'upsert'>, id: s
 }
 
 // Everything the Financial pages compute, from the Plaid notes and cached transactions. The benchmark (network) is
-// fetched at most every 6 hours, and only when connectors are on.
+// fetched at most every 6 hours (10 minutes after a failure), and only when connectors are on.
 export function createFinance(d: { vault: Vault; index: Pick<Index, 'list'>; transactions: () => Tx[]; benchmark: boolean; fetch?: typeof fetch; now?: () => Date }) {
   let bench: { at: number; v: Awaited<ReturnType<typeof vsBenchmark>> } | null = null;
   async function view() {
     const now = d.now?.() ?? new Date(), txs = d.transactions();
     const savings = (await d.vault.list('Pillars/Financial/Accounts', () => {})).filter(n => n.fm.type === 'account' && n.fm.sub === 'savings' && !n.fm.gone);
     const hysa = savings.reduce((s, n) => s + (Number(n.fm.current ?? n.fm.cash) || 0), 0), spend = monthlySpend(txs, now);
-    if (d.benchmark && (!bench || +now - bench.at > 6 * 3_600_000)) {
+    if (d.benchmark && (!bench || +now - bench.at > (bench.v.spxPct === null ? 10 * 60_000 : 6 * 3_600_000))) {
       const holdings = (d.index.list('holdings') as { t: string; sh: number }[]);
       bench = { at: +now, v: await vsBenchmark(holdings, 365, { fetch: d.fetch, now }) };
     }

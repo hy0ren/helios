@@ -18,9 +18,11 @@ const chromium = await loadChromium();
 assert.equal(spawnSync('python3', ['app/assemble.py', '--out', 'app/dist/index.html']).status, 0);
 const work = await mkdtemp(join(tmpdir(), 'helios-invisible-chat-'));
 const vault = new Vault(join(work, 'vault')); await vault.ensureLayout();
-const index = new Index(':memory:'), log = new EventLog(vault), prompts = [];
+const index = new Index(':memory:'), log = new EventLog(vault), prompts = [], locals = [];
 let hold = null, stopped = false;
-const chat = createChatService({ dataDir: work, vault, index, caps: new Caps(work), models: { url: () => null }, internet: async () => true,
+const chat = createChatService({ dataDir: work, vault, index, caps: new Caps(work), models: { url: () => 'http://127.0.0.1:1' }, internet: async () => true,
+  notes: async (q, o) => /BLUEJAY/.test(q) ? o.local ? { passages: [{ lib: 'Vault', t: 'Private note', ref: 'Pillars/Financial/p.md', s: 'private words', sensitivity: 'local' }], private: 0 } : { passages: [], private: 1 } : { passages: [], private: 0 },
+  local: async function* (_url, messages) { locals.push(JSON.stringify(messages)); yield { kind: 'text', text: 'Local reply ' + locals.length }; yield { kind: 'done' }; },
   claude: async function* (o) {
     prompts.push(o.prompt);
     yield { kind: 'text', text: 'Reply ' + prompts.length };
@@ -75,6 +77,18 @@ try {
   assert.equal(stopped, true, 'closing the window stops its reply');
   assert.equal(await page.evaluate(() => Helios.workspace.canReopenTab()), false, 'a closed invisible chat can’t be reopened');
   hold = null;
+
+  // Ask locally adds a turn; the window remembers its answer and stays on local models from then on.
+  await page.evaluate(() => Helios.commands.runMenu('new-invisible-chat')); await pane.waitFor();
+  const cloudTurns = prompts.length;
+  await send('ZEBRA BLUEJAY'); await pane.getByText('1 private note also matched.').waitFor();
+  await pane.getByRole('button', { name: 'Ask locally' }).click(); await pane.getByText('Local reply 1', { exact: true }).waitFor();
+  assert.equal(await pane.locator('.entry.me').count(), 2, 'the first answer stays');
+  await pane.locator('.composer:not(.thinking)').waitFor();
+  await send('ZEBRA follow up'); await pane.getByText('Local reply 2', { exact: true }).waitFor();
+  assert.match(locals[1], /Local reply 1[\s\S]*ZEBRA follow up/, 'the local answer is part of the conversation');
+  assert.equal(prompts.length, cloudTurns + 1, 'nothing after the private answer goes to the cloud');
+  await page.evaluate(() => Helios.workspace.closeActiveTab()); await page.locator('.ws-invisible').waitFor({ state: 'detached' });
 
   // A reload doesn't bring one back, and an ordinary chat is still saved.
   await page.locator('#tree [data-add="ws-invisible"]').click(); await page.locator('.ws-invisible').waitFor();

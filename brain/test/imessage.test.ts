@@ -42,12 +42,10 @@ async function fixture(t: any, now = Date.now()) {
 test('latest one-to-one message per handle wins; group chats ignored; handles normalized', async t => {
   const now = Date.parse('2026-10-28T12:00:00Z');
   const { path } = await fixture(t, now);
-  const got = lastContacts(path, now);
+  const got = lastContacts(path);
   assert.deepEqual([...got.keys()].sort(), ['+15125550100', 'sam@example.com']);
   const alex = got.get('+15125550100')!;
-  assert.equal(alex.at, localNoon(2026, 10, 20)); assert.equal(alex.fromMe, true);
-  assert.equal(alex.count90, 2);
-  assert.equal(got.get('sam@example.com')!.fromMe, false);
+  assert.equal(alex.at, localNoon(2026, 10, 20));
   assert.equal(got.get('+15125550199'), undefined);
   assert.ok(!JSON.stringify([...got]).includes('secret words'));
 });
@@ -85,16 +83,5 @@ test('a seconds-since-2001 date (older Messages rows) reads as the same moment a
   db.prepare('INSERT INTO message VALUES (7, 4, ?, 0, ?, NULL)').run(BigInt((Date.parse(iso) - EPOCH) / 1000), 'old');
   db.prepare('INSERT INTO chat_message_join VALUES (4, 7)').run();
   db.close();
-  assert.equal(lastContacts(path, now).get('+15125550123')!.at, iso);
-});
-
-test('the 90-day count uses calendar days, so a DST change does not move the window edge', async t => {
-  const now = new Date(2026, 2, 9, 0, 30).getTime(); // just after spring-forward
-  const { path } = await fixture(t, now);
-  const db = new DatabaseSync(path);
-  db.exec(`INSERT INTO handle VALUES (9, '+15125550177'); INSERT INTO chat VALUES (9); INSERT INTO chat_handle_join VALUES (9, 9);`);
-  db.prepare('INSERT INTO message VALUES (9, 9, ?, 0, ?, NULL)').run(apple(new Date(2025, 11, 8, 23, 45).toISOString()), 'edge');
-  db.prepare('INSERT INTO chat_message_join VALUES (9, 9)').run();
-  db.close();
-  assert.equal(lastContacts(path, now).get('+15125550177')!.count90, 0);
+  assert.equal(lastContacts(path).get('+15125550123')!.at, iso);
 });

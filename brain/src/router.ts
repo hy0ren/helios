@@ -38,15 +38,15 @@ for (const name of ['People', 'Social', 'Romantic', 'Financial', 'Wellness']) {
   folderLevels[`Pillars/${name}`] = 'local';
 }
 const folders = Object.entries(folderLevels).map(([path, level]) => [path.toLowerCase(), level] as const);
-const rank: Record<Sensitivity, number> = { cloud: 0, summary: 1, local: 2 };
-function strictest(a: Sensitivity, b: Sensitivity): Sensitivity { return rank[a] >= rank[b] ? a : b; }
+/** The strictest of these levels. One that isn't known counts as local. */
+export function strictest(...levels: Sensitivity[]): Sensitivity {
+  return levels.every(l => l === 'cloud') ? 'cloud' : levels.every(l => l === 'cloud' || l === 'summary') ? 'summary' : 'local';
+}
 
-export function sensitivityOf(contextNotes: Note[], forceLocal: boolean): Sensitivity {
-  if (forceLocal) return 'local';
+export function sensitivityOf(contextNotes: Note[]): Sensitivity {
   let level: Sensitivity = 'cloud';
   for (const note of contextNotes) {
-    const own = note.fm.sensitivity;
-    level = strictest(level, own === 'cloud' || own === 'summary' || own === 'local' ? own : 'local');
+    level = strictest(level, note.fm.sensitivity as Sensitivity);
     const path = note.path.toLowerCase();
     for (const [folder, sensitivity] of folders) {
       if (path.startsWith(`${folder}/`)) level = strictest(level, sensitivity);

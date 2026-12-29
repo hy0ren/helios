@@ -9,10 +9,15 @@ import { Vault } from '../src/vault.ts';
 import { EventLog } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { Scheduler } from '../src/scheduler.ts';
-import { connectorRecords } from '../src/collections.ts';
+import { connectorRecords, type ConnectorEntry } from '../src/collections.ts';
 
 const fakeSecrets = { get: async () => null, set: async () => {}, del: async () => {} };
 const def = (id: string, sync: ConnectorDef['sync']): ConnectorDef => ({ id, name: id, logo: id, what: 'Test data', pillars: ['briefing'], tier: 'local', access: 'Read-only', every: 'every 15m', sync });
+// Rewrites one saved connector the way an older build may have left it.
+async function patchSaved(vault: Vault, patch: Partial<ConnectorEntry> & Record<string, unknown>) {
+  const note = await vault.read('System/Connectors.md'), [first, ...rest] = note.fm.connectors as ConnectorEntry[];
+  await vault.write(note.path, { ...note.fm, connectors: [{ ...first, ...patch }, ...rest] }, note.body);
+}
 async function fixture(t: any) {
   const dir = await mkdtemp(join(tmpdir(), 'connectors-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -107,15 +112,15 @@ test('seven-day error window ages by date and shutdown aborts work', async t => 
   await assert.rejects(f.registry.sync('one'), /Connector registry closed/);
 });
 
-test('nonsecret identity/cursor metadata survives restart but never enters generic wire records', async t => {
+test('extra fields saved on a connector survive restart and writes but never enter generic wire records', async t => {
   const f = await fixture(t); await f.registry.register(def('one', async () => {}));
-  await f.registry.updateMetadata('one', { accountId: 'account-1', itemId: 'item-1', secretRef: 'google.refresh', syncState: { cursor: 'opaque-cursor' }, expiry: '2026-11-01' });
-  const stored = (await f.vault.read('System/Connectors.md')).fm.connectors as any[];
-  assert.equal(stored[0].accountId, 'account-1'); assert.equal(stored[0].syncState.cursor, 'opaque-cursor');
+  await patchSaved(f.vault, { secretRef: 'google.refresh', syncState: { cursor: 'opaque-cursor' }, expiry: '2026-11-01' });
   const registry = await createConnectorRegistry({ ...f.deps, scheduler: new Scheduler(f.log) }); t.after(() => registry.close());
   const record = registry.records()[0]; assert.equal(record.expiry, '2026-11-01');
   assert.ok(!JSON.stringify(record).includes('opaque-cursor')); assert.ok(!JSON.stringify(record).includes('google.refresh'));
-  await assert.rejects(registry.updateMetadata('one', { accessToken: 'no' } as any), /Invalid connector metadata/);
+  await registry.register(def('one', async () => {}));
+  const stored = (await f.vault.read('System/Connectors.md')).fm.connectors as any[];
+  assert.equal(stored[0].syncState.cursor, 'opaque-cursor'); assert.equal(stored[0].expiry, '2026-11-01');
 });
 
 test('scheduled callback coalesces with a manual sync and failure remains visible to scheduler', async t => {
@@ -152,22 +157,19 @@ test('disabled registry schedules and performs no connector or secret operations
   assert.equal(schedules, 0); assert.equal(calls, 0);
 });
 
-test('uncommitted health and metadata remain invisible while pending and after failed vault writes', async t => {
+test('uncommitted health and registrations remain invisible while pending and after failed vault writes', async t => {
   const f = await fixture(t); let need = true;
   await f.registry.register(def('one', async () => { if (need) throw new NeedsSignIn(); }));
   await assert.rejects(f.registry.sync('one'));
-  await f.registry.updateMetadata('one', { syncState: { cursor: 'committed' } });
-  const before = f.registry.records(), beforeMetadata = f.registry.getMetadata('one');
+  const before = f.registry.records();
   const write = f.vault.write.bind(f.vault); let rejectWrite!: (e: Error) => void; let pending!: () => void;
   f.vault.write = async () => { pending(); return await new Promise((_, reject) => { rejectWrite = reject; }); };
   let entered = new Promise<void>(r => { pending = r; });
-  const metadata = f.registry.updateMetadata('one', { syncState: { cursor: 'uncommitted' }, expiry: 'new expiry' });
+  const registering = f.registry.register(def('two', async () => {}));
   await entered;
-  const pendingMetadata = f.registry.records(), pendingCursor = f.registry.getMetadata('one');
-  rejectWrite(Error('write failed')); await assert.rejects(metadata, /Connector state unavailable/);
-  assert.deepEqual(pendingMetadata, before);
-  assert.deepEqual(pendingCursor, beforeMetadata);
-  assert.deepEqual(f.registry.getMetadata('one'), beforeMetadata);
+  const pendingRegister = f.registry.records();
+  rejectWrite(Error('write failed')); await assert.rejects(registering, /Connector state unavailable/);
+  assert.deepEqual(pendingRegister, before);
   assert.deepEqual(f.registry.records(), before);
   entered = new Promise<void>(r => { pending = r; }); need = false;
   const health = f.registry.sync('one'); await entered;
@@ -178,7 +180,7 @@ test('uncommitted health and metadata remain invisible while pending and after f
   f.vault.write = write;
   await f.registry.register(def('two', async () => {}));
   const durable = (await f.vault.read('System/Connectors.md')).fm.connectors as any[];
-  assert.equal(durable[0].syncState.cursor, 'committed'); assert.equal(durable[0].need, 'Sign in again');
+  assert.equal(durable[0].last, ''); assert.equal(durable[0].need, 'Sign in again');
   assert.equal((await f.log.all()).filter(e => e.type === 'notify').length, 1);
   await f.registry.sync('one'); assert.equal(f.registry.records()[0].need, undefined);
 });
@@ -195,7 +197,7 @@ test('failed registration exposes neither health nor callback and can retry', as
   assert.equal(calls, 1);
 });
 
-test('post-write cache failures preserve committed metadata and published definition', async t => {
+test('post-write cache failures preserve committed health and published definition', async t => {
   const f = await fixture(t); const upsert = f.index.upsert.bind(f.index);
   f.index.upsert = () => { throw Error('RAW SECRET'); };
   await assert.rejects(f.registry.register(def('one', async () => {})), /Connector state saved; cache unavailable/);
@@ -203,20 +205,18 @@ test('post-write cache failures preserve committed metadata and published defini
   f.index.upsert = upsert;
   await f.registry.sync('one');
   f.index.upsert = () => { throw Error('RAW SECRET'); };
-  await assert.rejects(f.registry.updateMetadata('one', { syncState: { cursor: 'durable' } }), /Connector state saved; cache unavailable/);
-  assert.equal(f.registry.getMetadata('one').syncState?.cursor, 'durable');
-  assert.equal(((await f.vault.read('System/Connectors.md')).fm.connectors as any[])[0].syncState.cursor, 'durable');
+  f.advance(3_600_000);
+  await assert.rejects(f.registry.sync('one'), /Connector state saved; cache unavailable/);
+  assert.equal(f.registry.records()[0].last, '2026-10-27T10:00:00.000Z');
+  assert.equal(((await f.vault.read('System/Connectors.md')).fm.connectors as any[])[0].last, '2026-10-27T10:00:00.000Z');
   f.index.upsert = upsert;
-  await f.registry.updateMetadata('one', { expiry: 'retry cache update' });
-  assert.equal((f.index.list('connectors')[0] as any).expiry, 'retry cache update');
+  f.advance(3_600_000); await f.registry.sync('one');
+  assert.equal((f.index.list('connectors')[0] as any).last, '2026-10-27T11:00:00.000Z');
 });
 
-test('health snapshots and metadata accessors do not expose mutable registry objects', async t => {
+test('health snapshots do not expose mutable registry objects', async t => {
   const f = await fixture(t); await f.registry.register(def('one', async () => {}));
-  await f.registry.updateMetadata('one', { syncState: { cursor: 'committed' } });
-  f.registry.getMetadata('one').syncState!.cursor = 'changed';
   f.registry.records()[0].pillars.push('changed');
-  assert.equal(f.registry.getMetadata('one').syncState?.cursor, 'committed');
   assert.deepEqual(f.registry.records()[0].pillars, ['briefing']);
 });
 

@@ -32,10 +32,6 @@ async function running() {
   const { stdout } = await run('/bin/ps', ['-axo', 'comm=']);
   return stdout.split('\n').some(command => command.trim() === executable);
 }
-async function plist(path, key, type, value) {
-  try { await run('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, path]); }
-  catch { await run('/usr/libexec/PlistBuddy', ['-c', `Add :${key} ${type} ${value}`, path]); }
-}
 
 await mkdir(dist, { recursive: true });
 if (!(await lstat(dist)).isDirectory() || (await lstat(dist)).isSymbolicLink()) throw Error('Refusing a symlink or non-directory ~/Applications.');
@@ -75,7 +71,7 @@ try {
     }
     await cp(join(repo, 'app/brand'), join(app, 'app/brand'), { recursive: true });
     await mkdir(join(app, 'app/shell'), { recursive: true });
-    for (const name of ['20-orb.js', '29-composer-keys.js', '43-remote-brains.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
+    for (const name of ['20-orb.js', '29-composer-keys.js', '41-tab-order.js', '43-remote-brains.js', '06-themes.css']) await cp(join(repo, 'app/shell', name), join(app, 'app/shell', name));
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'helios-desktop-app', version: '0.0.0', type: 'module', main: 'desktop/main.mjs', heliosBuild: true }, null, 2) + '\n');
     const helper = join(repo, 'tools/desktop/bin/helios-context');
     const helperStat = await exists(helper);
@@ -95,17 +91,10 @@ try {
       ['NSMicrophoneUsageDescription', 'string', 'Helios uses the microphone only when you start dictation.'],
       ['NSLocationUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
       ['NSLocationWhenInUseUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
-    ]) await plist(info, key, type, value);
-    await plist(info,'CFBundleDocumentTypes','array','');
-    await plist(info,'CFBundleDocumentTypes:0','dict','');
-    await plist(info,'CFBundleDocumentTypes:0:CFBundleTypeName','string','Project folder');
-    await plist(info,'CFBundleDocumentTypes:0:CFBundleTypeRole','string','Viewer');
-    await plist(info,'CFBundleDocumentTypes:0:LSHandlerRank','string','Alternate');
-    await plist(info,'CFBundleDocumentTypes:0:LSItemContentTypes','array','');
-    await plist(info,'CFBundleDocumentTypes:0:LSItemContentTypes:0','string','public.folder');
+      ['CFBundleDocumentTypes', 'json', JSON.stringify([{ CFBundleTypeName: 'Project folder', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.folder'] }])],
+    ]) await run('/usr/bin/plutil', ['-replace', key, '-' + type, value, info]);
     await cp(join(repo, 'app/brand/helios.icns'), join(resources, 'helios.icns'));
     for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-r', '-d', name, bundle]).catch(() => {});
-    for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-d', name, bundle]).catch(() => {});
     await run('/usr/bin/codesign', ['--force', '--deep', '--strip-disallowed-xattrs', '--sign', '-', bundle]);
     for (const name of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) await run('/usr/bin/xattr', ['-d', name, bundle]).catch(() => {});
     await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);

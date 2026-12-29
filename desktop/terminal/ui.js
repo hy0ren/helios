@@ -2,7 +2,7 @@
   'use strict';
   const terminal = window.heliosTerminal, get = id => document.getElementById(id);
   const tabs = get('tabs'), tabNew = get('tab-new'), tabClose = get('tab-close'), preferences = new Map();
-  const tabMoveStatus = get('tab-move-status'), tabDragType = 'application/x-helios-terminal-tab';
+  const tabMoveStatus = get('tab-move-status'), tabItems = [];
   const tabRename = get('tab-rename'), nameDialog = get('tab-name-dialog'), tabName = get('tab-name');
   const nameSave = get('tab-name-save'), nameError = get('tab-name-error');
   const splitRight = get('split-right'), splitDown = get('split-down'), unsplit = get('unsplit');
@@ -19,7 +19,7 @@
   layout.append(secondary);
   const panes = [primary,secondary].map(element => window.createTerminalPane(element,preferences,select,reportError));
   const updateActions = window.createProjectActions(get, terminal.control, tab => get('tab-'+tab)?.focus());
-  let current, renameBinding, splitDrag, tabDrag, dropTarget, attaching=false;
+  let current, renameBinding, splitDrag, attaching=false;
   const focused = () => panes.find(pane=>pane.tab()===current?.tab);
   const find = window.createTerminalFind(get,focused,terminal.control);
   function setRatio(direction, value) {
@@ -59,14 +59,14 @@
       }
       if (button.textContent!==tab.name) button.textContent=tab.name;
       button.title=tab.name+', '+tab.status;
-      button.draggable=state.tabs.length>1;
-      if (button.draggable) button.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
-      else button.removeAttribute('aria-keyshortcuts');
       button.dataset.running=String(tab.status==='Shell running');
       button.setAttribute('aria-selected',String(state.tab===tab.id));
       button.tabIndex=state.tab===tab.id?0:-1;
       if (tabs.children[index]!==button) tabs.insertBefore(button,tabs.children[index]??null);
     }
+    // Keep each item's identity across renders, so output arriving mid-drag doesn't end the drag.
+    tabItems.splice(0,Infinity,...Array.from(tabs.children,button=>tabItems.find(item=>item.button===button) ?? {button}));
+    tabOrder.refresh();
     if (focusedTab?.parentElement===tabs && document.activeElement!==focusedTab) focusedTab.focus({preventScroll:true});
     layout.setAttribute('aria-labelledby','tab-'+state.tab);
     tabNew.disabled=!state.canAdd;
@@ -89,7 +89,7 @@
     const layoutChanged=rebound||direction!==current?.split?.direction;
     if(rebound) {
       Object.assign(ratios,state.splitRatios);
-      endTabDrag();
+      tabItems.length=0; // a new handle ends any drag
       tabMoveStatus.textContent='';
     }
     const layoutActionFocused=[splitRight,splitDown,unsplit].includes(document.activeElement);
@@ -162,59 +162,12 @@
     const {tabs,tab}=current, index=tabs.findIndex(item=>item.id===tab);
     if (index>=0) void select(tabs[(index+delta+tabs.length)%tabs.length].id);
   });
-  async function moveTab(id,target,side) {
-    const {tabs:items,handle} = current;
-    const from = items.findIndex(tab=>tab.id===id), anchor = items.findIndex(tab=>tab.id===target);
-    if (from<0 || anchor<0 || from===anchor) return;
-    const edge = anchor+(side==='after' ? 1 : 0);
-    const to = edge-(from<edge ? 1 : 0);
-    if (to===from) return;
-    if (await control('tab-move',{id,target,side}) && current?.handle===handle) {
-      tabMoveStatus.textContent = items[from].name+' moved to position '+(to+1)+' of '+items.length;
+  const tabOrder = window.Helios.bindTabOrder(tabs,tabItems,{async onMove({button},index,from) {
+    const {tabs:items,handle} = current, target = items[index].id, side = index>from ? 'after' : 'before';
+    if (await control('tab-move',{id:button.dataset.id,target,side}) && current?.handle===handle) {
+      tabMoveStatus.textContent = items[from].name+' moved to position '+(index+1)+' of '+items.length;
     }
-  }
-  function markTabDrop(button,side) {
-    if (dropTarget && dropTarget!==button) delete dropTarget.dataset.drop;
-    dropTarget=button;
-    if (button) button.dataset.drop=side;
-  }
-  function endTabDrag() {
-    tabDrag=undefined;
-    markTabDrop(null);
-  }
-  function tabDrop(event) {
-    const button=event.target.closest('[role="tab"]');
-    if (!button || tabDrag?.handle!==current?.handle || !tabDrag ||
-        !event.dataTransfer?.types.includes(tabDragType) || button.dataset.id===tabDrag.id) return;
-    const rect=button.getBoundingClientRect();
-    const after=event.clientX>=(rect.left+rect.right)/2;
-    return {button,side:after?'after':'before'};
-  }
-  tabs.addEventListener('dragstart',event=>{
-    const button=event.target.closest('[role="tab"]');
-    if (!button?.draggable || !current || !event.dataTransfer) return;
-    tabDrag={id:button.dataset.id,handle:current.handle};
-    event.dataTransfer.effectAllowed='move';
-    event.dataTransfer.setData(tabDragType,'1');
-  });
-  tabs.addEventListener('dragend',endTabDrag);
-  tabs.addEventListener('dragover',event=>{
-    const target=tabDrop(event);
-    if (!target) { markTabDrop(null); return; }
-    event.preventDefault();
-    event.dataTransfer.dropEffect='move';
-    markTabDrop(target.button,target.side);
-  });
-  tabs.addEventListener('dragleave',event=>{
-    if (dropTarget && !dropTarget.contains(event.relatedTarget)) markTabDrop(null);
-  });
-  tabs.addEventListener('drop',event=>{
-    const target=tabDrop(event), id=tabDrag?.id;
-    endTabDrag();
-    if (!target) return;
-    event.preventDefault();
-    void moveTab(id,target.button.dataset.id,target.side);
-  });
+  }});
   const sameRenameTarget = target => target && target.tab===current?.tab && target.handle===current?.handle;
   function renameTab() {
     const tab = current?.tabs.find(item=>item.id===current.tab);
@@ -324,12 +277,6 @@
     if(!items||!event.target.matches('[role="tab"]'))return;
     const index=items.findIndex(tab=>tab.id===event.target.dataset.id);
     if(index<0)return;
-    if(event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && ['ArrowLeft','ArrowRight'].includes(event.key)){
-      const right=event.key==='ArrowRight', target=items[index+(right ? 1 : -1)];
-      event.preventDefault();
-      if (target) void moveTab(items[index].id,target.id,right?'after':'before');
-      return;
-    }
     if(event.key==='F2' && items[index]?.id===current.tab){event.preventDefault();renameTab();return;}
     let next;
     if(event.key==='ArrowLeft')next=(index-1+items.length)%items.length;

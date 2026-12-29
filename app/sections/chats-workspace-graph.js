@@ -135,13 +135,7 @@
   }
 
   H.workspace.renderGitGraph = async function renderGitGraph(container, ctx = {}) {
-    const esc = H.h.esc;
-    const make = (tag, cls, text) => {
-      const node = document.createElement(tag);
-      if (cls) node.className = cls;
-      if (text !== undefined) node.textContent = text;
-      return node;
-    };
+    const esc = H.h.esc, make = H.h.el;
 
     container.classList.add('ws-gg-root');
     if (!ctx.folder) {

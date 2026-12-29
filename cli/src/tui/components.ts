@@ -16,7 +16,7 @@ export function row(left: string, options: string[][], width: number): string {
   const right = options.at(-1)!.filter(Boolean).join('  ');
   return right ? fit(left, width - right.length - 2) + '  ' + right : fit(left, width);
 }
-const glyph = (theme: Theme, c: Core) => h(Text, { color: c.color, dimColor: c.dim }, CORE_GLYPH);
+const glyph = (c: Core) => h(Text, { color: c.color, dimColor: c.dim }, CORE_GLYPH);
 // Tool steps hang off a hairline rail at the start of the text column.
 const RAIL = ' '.repeat(GUTTER);
 const rail = (theme: Theme, color: 'tick' | 'arc' = 'tick') => h(Text, { color: tint(theme, color) }, theme.plain ? RAIL + '  ' : RAIL + '│ ');
@@ -58,7 +58,7 @@ function Markdown(p: { text: string; theme: Theme; width: number }) {
 }
 
 // Unified diff with new-file line numbers; additions in go and removals in stop, at reduced brightness.
-export function Diff(p: { diff: string; theme: Theme; width: number; full?: boolean }) {
+export function Diff(p: { diff: string; theme: Theme; width: number }) {
   const rows: { n: string; sign: string; text: string }[] = [];
   let oldN = 0, newN = 0;
   for (const l of p.diff.split('\n')) {
@@ -69,7 +69,7 @@ export function Diff(p: { diff: string; theme: Theme; width: number; full?: bool
     else if (l.startsWith('-')) rows.push({ n: String(oldN++), sign: '-', text: l.slice(1) });
     else { rows.push({ n: String(newN++), sign: ' ', text: l.slice(1) }); oldN++; }
   }
-  const shown = p.full ? rows : rows.slice(0, 20), w = Math.max(3, ...shown.map(r => r.n.length));
+  const shown = rows.slice(0, 20), w = Math.max(3, ...shown.map(r => r.n.length));
   const room = p.width - INDENT - w - 3;
   return h(Box, { flexDirection: 'column' }, ...shown.map((r, i) => h(Text, { key: i },
     rail(p.theme), h(Text, { color: tint(p.theme, 'tick') }, r.n.padStart(w) + ' '),
@@ -106,14 +106,14 @@ export function Transcript(p: { items: Item[]; theme: Theme; width: number; core
   p.items.forEach((item, i) => {
     const latest = i === p.items.length - 1;
     if (item.kind === 'you') speaker(i, h(Text, { color: tint(p.theme, 'ink2') }, ' you'), h(Text, { color: tint(p.theme, 'ink'), wrap: 'wrap' }, item.text));
-    else if (item.kind === 'helios') speaker(i, p.theme.plain ? h(Text, {}, ' helios') : h(Text, {}, ' ', i === lastHelios && p.busy ? glyph(p.theme, p.core) : glyph(p.theme, { color: tint(p.theme, 'tick'), dim: false })), h(Markdown, { text: item.text, theme: p.theme, width: p.width - gut }));
+    else if (item.kind === 'helios') speaker(i, p.theme.plain ? h(Text, {}, ' helios') : h(Text, {}, ' ', i === lastHelios && p.busy ? glyph(p.core) : glyph({ color: tint(p.theme, 'tick'), dim: false })), h(Markdown, { text: item.text, theme: p.theme, width: p.width - gut }));
     else if (item.kind === 'tool') out.push(h(ToolBlock, { key: i, item, theme: p.theme, width: p.width, latest, now: p.now }));
     else out.push(h(Box, { key: i, marginTop: 1, paddingLeft: gut }, h(Text, { color: item.tone === 'error' ? tint(p.theme, 'stop') : tint(p.theme, 'ink2'), wrap: 'wrap' }, item.text)));
   });
   // Working but nothing to show yet: the core gets its own line, with the model it runs on.
   const last = p.items.at(-1);
   if (p.thinking && last?.kind !== 'helios') out.push(h(Box, { key: 'core', marginTop: last?.kind === 'tool' ? 0 : 1 },
-    h(Box, { width: gut, flexShrink: 0 }, h(Text, {}, ' ', p.theme.plain ? '' : glyph(p.theme, p.core))),
+    h(Box, { width: gut, flexShrink: 0 }, h(Text, {}, ' ', p.theme.plain ? '' : glyph(p.core))),
     h(Text, { color: tint(p.theme, 'ink2') }, p.on ? `thinking on ${p.on}` : 'thinking')));
   return h(Box, { flexDirection: 'column' }, ...out);
 }

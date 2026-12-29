@@ -154,8 +154,7 @@
     listen: function (on) {
       listening = !!on;
       if (orb.state !== 'talking' || talking <= now()) setState(listening ? 'listening' : 'idle');
-    },
-    isListening: function () { return listening; }
+    }
   };
 
   if (!reduced) requestAnimationFrame(loop);

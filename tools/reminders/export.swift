@@ -7,8 +7,7 @@ import Foundation
 let store = EKEventStore()
 let wait = DispatchSemaphore(value: 0)
 var granted = false
-if #available(macOS 14.0, *) { store.requestFullAccessToReminders { ok, _ in granted = ok; wait.signal() } }
-else { store.requestAccess(to: .reminder) { ok, _ in granted = ok; wait.signal() } }
+store.requestFullAccessToReminders { ok, _ in granted = ok; wait.signal() }
 wait.wait()
 guard granted else {
   FileHandle.standardError.write("Reminders access denied\n".data(using: .utf8)!)

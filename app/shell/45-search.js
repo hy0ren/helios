@@ -85,8 +85,14 @@
     const d=document.createElement('dialog');d.className='dlg search-note-reader';d.setAttribute('aria-label','Vault note');
     const title=document.createElement('h2'),path=document.createElement('p'),body=document.createElement('p'),close=document.createElement('button');
     title.textContent=note.title;path.textContent=note.path;body.textContent=note.snippet;body.style.whiteSpace='pre-wrap';close.textContent='Close';close.type='button';close.className='btn btn-ghost';
-    close.onclick=()=>d.close();d.addEventListener('close',()=>d.remove());d.append(title,path,body,close);document.body.appendChild(d);d.showModal();close.focus();
+    const gone=document.createElement('p');gone.className='note-gone';gone.setAttribute('role','status');
+    close.onclick=()=>d.close();d.addEventListener('close',()=>d.remove());d.append(title,path,gone,body,close);document.body.appendChild(d);d.showModal();close.focus();
+    // ponytail: no read-one-note route, so ask search for the title. A full page (8) that misses the path proves nothing.
+    if(H.live && /[\p{L}\p{N}]{2}/u.test(note.title)) H.call('GET','/api/search?q='+encodeURIComponent(note.title.slice(0,2000))).then(found=>{
+      if(found.notes.length<8 && !found.notes.some(n=>n.path===note.path)) gone.textContent='Search can’t find this note. It may have been moved, renamed or deleted.';
+    }).catch(()=>{});
   }
+  H.readNote=readNote;
   let dialog=null, closeCurrent=null;
   function open(initial='', onlyConversations = false) {
     if(dialog?.open && dialog.classList.contains('conversation-search')===onlyConversations){const input=dialog.querySelector('input');input.value=initial;input.dispatchEvent(new Event('input'));input.focus();return;}

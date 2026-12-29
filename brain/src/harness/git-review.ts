@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, resolve as absolutePath } from 'node:path';
 import { promisify } from 'node:util';
 import { deniedByPolicy } from './protected.ts';
-import { canonical, inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
+import { canonical, inside, lstatIfExists, protection, protectedRoots, resolve, touchesProtected, type ScopeContext } from './scope.ts';
 import { developerDir, profile } from './tools/sandbox.ts';
 import { readShellFile, shellPatch } from './tools/shell-changes.ts';
 import type { ToolContext, ToolFileChange } from './tools/types.ts';
@@ -59,6 +59,10 @@ const statusArgs = ['status', '--porcelain=v1', '-z', '--ignore-submodules=all',
 const binaryPatchArgs = ['--binary', '--src-prefix=a/', '--dst-prefix=b/'];
 const branchRef = /^refs\/(?:heads|remotes)\/[^\s\0]+$/;
 export const isGitBranchRef = (value: unknown): value is string => typeof value==='string' && branchRef.test(value);
+const validFolderName = (name: unknown): name is string => typeof name === 'string' && !!name && name.length <= 100 && name.trim() === name && basename(name) === name
+  && name !== '.' && name !== '..' && name.toLowerCase() !== '.git' && !/[\\\r\n\0]/.test(name);
+const validBranchName = (name: unknown): name is string => typeof name === 'string' && !!name && name.length <= 120 && !name.startsWith('-')
+  && name !== 'HEAD' && validPath(name) && !/[\x00-\x20\x7f\\]/.test(name);
 const validPath = (p: string) => !!p && p !== '.' && !isAbsolute(p) && !p.includes('\0') && normalize(p) === p
   && !p.split('/').some(part => part === '..' || part.toLowerCase() === '.git');
 const hostedCommits = new Map([
@@ -84,16 +88,13 @@ export async function prepareGitInit(scope: ScopeContext) {
   if (protectedPaths.some(root => inside(path, root)) || deniedByPolicy(path, policy, true)) {
     throw Error('Choose a folder outside protected Helios data');
   }
-  const exists = (file: string) => lstat(file).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  });
   async function checkRepository() {
     for (let folder = path; ; folder = dirname(folder)) {
-      if (await exists(join(folder,'.git'))) throw Error('This folder is already a Git repository or inside one');
+      if (await lstatIfExists(join(folder,'.git'))) throw Error('This folder is already a Git repository or inside one');
       if (folder === dirname(folder)) break;
     }
-    if ((await exists(join(path,'HEAD')))?.isFile() && (await exists(join(path,'objects')))?.isDirectory()
-        && (await exists(join(path,'refs')))?.isDirectory()) throw Error('This folder is already a bare Git repository');
+    if ((await lstatIfExists(join(path,'HEAD')))?.isFile() && (await lstatIfExists(join(path,'objects')))?.isDirectory()
+        && (await lstatIfExists(join(path,'refs')))?.isDirectory()) throw Error('This folder is already a bare Git repository');
   }
   await checkRepository();
   const folder = await lstat(path,{bigint:true});
@@ -153,9 +154,7 @@ export async function stagedGitCommit(scope: ScopeContext, input: string | null,
       if (await canonical(hooksDir)!==hooksDir) throw Error('This repository uses a linked Git hooks directory. Commit in the terminal to run those hooks.');
       const hooks = ['pre-commit','prepare-commit-msg','commit-msg','post-commit','reference-transaction'];
       for (const name of hooks) {
-        const entry = await lstat(join(hooksDir,name)).catch(error=>{
-          if(error.code!=='ENOENT')throw error;
-        });
+        const entry = await lstatIfExists(join(hooksDir,name));
         if (entry?.isSymbolicLink() || entry && (entry.mode & 0o111)) {
           throw Error('This repository uses Git commit hooks. Commit in the terminal to run those hooks.');
         }
@@ -213,9 +212,7 @@ export async function updateGitIndex(scope: ScopeContext, path: string, action: 
   }
   const status = (await target.run([...statusArgs,'--',path])).split('\0').find(row=>row.slice(3)===path);
   if (action==='stage') {
-    const entry = await lstat(absolute).catch(error=>{
-      if(error.code!=='ENOENT')throw error;
-    });
+    const entry = await lstatIfExists(absolute);
     if (!status || status[1]===' ') throw Error('Choose an individual Git file with working changes to stage.');
     if (entry?.isDirectory() && status[1]==='D') {
       await target.updateIndex(['--force-remove','--',path],false);
@@ -315,7 +312,7 @@ export async function prepareWorktreeGroupRemoval(scope: ScopeContext, allowMiss
     throw Error('Choose worktrees in one canonical group folder');
   }
   const protectedPaths = await protectedRoots(scope), policy = await protection(scope);
-  if (deniedByPolicy(parent, policy, true) || protectedPaths.some(root => inside(root, parent) || inside(parent, root))) {
+  if (touchesProtected(parent, policy, protectedPaths)) {
     throw Error('The group contains protected Helios data');
   }
   const readGroup = () => lstat(parent,{bigint:true}).catch(error=>{
@@ -346,10 +343,9 @@ export async function prepareWorktreeGroupRemoval(scope: ScopeContext, allowMiss
     await checkContainer();
     const members: ({path:string; branch?:string; revision:string; remove:(confirmed:string)=>Promise<void>} | {path:string; revision:null})[] = [];
     for (const path of paths) {
-      const entry = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      const entry = await lstatIfExists(path);
       if (!entry) { members.push({path,revision:null}); continue; }
-      if (!entry.isDirectory() || await realpath(path) !== path || deniedByPolicy(path,policy,true) ||
-        protectedPaths.some(root => inside(root,path) || inside(path,root))) throw Error('The worktree folder changed or is protected');
+      if (!entry.isDirectory() || await realpath(path) !== path || touchesProtected(path, policy, protectedPaths)) throw Error('The worktree folder changed or is protected');
       const memberScope = {...scope,cwd:path,dirs:[],protectedPaths};
       await resolve('.',memberScope);
       const linked = await openCheckout(memberScope,true);
@@ -400,8 +396,7 @@ async function newFileEdits(checkout: NonNullable<Awaited<ReturnType<typeof open
   let bytes = 0, sourceBytes = 0;
   for (const path of utf8.decode(listed).split('\0').filter(Boolean)) {
     const absolute = join(cwd, path);
-    if (!validPath(path) || deniedByPolicy(absolute, policy, true)
-      || protectedPaths.some(root => inside(root, absolute) || inside(absolute, root))) continue;
+    if (!validPath(path) || touchesProtected(absolute, policy, protectedPaths)) continue;
     const before = await lstat(absolute, { bigint:true }).catch(() => { throw changed(); });
     // Project links, nested repositories, and special files are not captured.
     if (!before.isFile() || before.nlink !== 1n || await resolve('./' + path, scope, true).catch(() => null) !== absolute) continue;
@@ -445,8 +440,7 @@ async function checkoutEdits(checkout: NonNullable<Awaited<ReturnType<typeof ope
       const path = rows[i + 1];
       const entry = /^:[0-7]{6} (000000|100644|100755|120000) [a-f0-9]+ ([a-f0-9]+) [AMDT]$/.exec(rows[i]);
       if (!entry || !commitId.test(entry[2])) throw Error('Resolve unmerged or unsupported changes before copying edits');
-      if (!path || !validPath(path) || deniedByPolicy(join(cwd, path), policy, true)
-        || protectedPaths.some(root => inside(root, join(cwd, path)) || inside(join(cwd, path), root))) {
+      if (!path || !validPath(path) || touchesProtected(join(cwd, path), policy, protectedPaths)) {
         throw Error('This checkout has protected tracked changes');
       }
       await checkPath(path);
@@ -659,9 +653,7 @@ export async function observeWorkspace(scope: ToolContext, includeCommits = fals
 export async function captureShellCommit(scope: ScopeContext, signal: AbortSignal, operation: 'commit'|'amend') {
   const initial = await openCheckout(scope);
   if (!initial || signal.aborted) return;
-  const marker = await lstat(join(initial.gitDir,'MERGE_HEAD')).catch(error=>{
-    if (error.code!=='ENOENT') throw error;
-  });
+  const marker = await lstatIfExists(join(initial.gitDir,'MERGE_HEAD'));
   const merging = operation==='commit' && !!marker?.isFile();
   if (marker && !merging || await gitOperationInProgress(initial.gitDir,merging)) return;
   const {read,position} = shellGitReaders(signal);
@@ -750,8 +742,7 @@ async function checkpointRestorePlan(scope:ScopeContext, saved:GitCheckpoint, li
       const match=/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row);
       if(!match||!validPath(match[3]))throw Error('This checkpoint has an unsupported project path');
       const absolute=join(checkout.cwd,match[3]);
-      if(deniedByPolicy(absolute,checkout.policy,true)||
-        checkout.protectedPaths.some(root=>inside(root,absolute)||inside(absolute,root)))throw Error('This checkpoint contains a protected path');
+      if(touchesProtected(absolute, checkout.policy, checkout.protectedPaths))throw Error('This checkpoint contains a protected path');
       return match[3];
     });
   };
@@ -841,7 +832,7 @@ export async function prepareGroupedCheckpointRestore(scope:ScopeContext, saved:
   const seen = new Set<string>();
   async function checkedScope(path:string, main = false): Promise<ScopeContext> {
     if ((!main && !scope.dirs.includes(path)) || !isAbsolute(path) || await realpath(path).catch(() => '') !== path ||
-        deniedByPolicy(path,policy,true) || protectedPaths.some(root => inside(root,path) || inside(path,root))) {
+        touchesProtected(path, policy, protectedPaths)) {
       throw Error('A checkpoint repository is outside the writable project scope');
     }
     const target = {...scope,cwd:path,dirs:[]};
@@ -1148,15 +1139,10 @@ async function requireRecentCommit(run: GitRead, range: string[] | null, id: str
   if (!ids.includes(id)) throw Error('This commit is outside the recent commits. Refresh the list.');
 }
 
-export async function createGitWorktree(scope: ScopeContext, request: WorktreeRequest, origin?: WorktreeOrigin) {
-  return createWorktree(scope, request, origin);
-}
-
-async function createWorktree(scope: ScopeContext, { name, start, base, branch, attach, carryEdits }: WorktreeRequest, origin?: WorktreeOrigin, destination?: string) {
+export async function createGitWorktree(scope: ScopeContext, { name, start, base, branch, attach, carryEdits }: WorktreeRequest, origin?: WorktreeOrigin, destination?: string) {
   const checkpoint = origin && 'checkpoint' in origin ? origin.checkpoint : undefined;
   const pullRepository = origin && 'pullRepository' in origin ? origin.pullRepository : undefined;
-  if (typeof name !== 'string' || !name || name.length > 100 || name.trim() !== name || basename(name) !== name
-    || name === '.' || name === '..' || name.toLowerCase() === '.git' || /[\\\r\n\0]/.test(name)) throw Error('Invalid worktree folder name');
+  if (!validFolderName(name)) throw Error('Invalid worktree folder name');
   const fromCommit = typeof start === 'string' && commitId.test(start);
   if (typeof start !== 'string' || start !== 'HEAD' && !branchRef.test(start) && !fromCommit) throw Error('Choose a commit or branch to start the worktree');
   if (base !== undefined && (!fromCommit || typeof base !== 'string' || !branchRef.test(base))) throw Error('Invalid worktree commit range');
@@ -1167,13 +1153,12 @@ async function createWorktree(scope: ScopeContext, { name, start, base, branch, 
     throw Error('Choose an existing local branch to attach');
   }
   const branchName = branch ?? (attach ? start.slice('refs/heads/'.length) : undefined);
-  if (branchName !== undefined && (typeof branchName !== 'string' || !branchName || branchName.length > 120 || branchName.startsWith('-')
-    || branchName === 'HEAD' || !validPath(branchName) || /[\x00-\x20\x7f\\]/.test(branchName))) throw Error('Invalid branch name');
+  if (branchName !== undefined && !validBranchName(branchName)) throw Error('Invalid branch name');
   const checkout = await openCheckout(scope);
   if (!checkout) throw Error('Open a Git checkout to create a worktree');
   const { cwd, common, protectedPaths, policy, run } = checkout;
   const path = destination ?? join(dirname(cwd), name), registry = join(common, 'worktrees');
-  const protectedLocation = (p: string) => deniedByPolicy(p, policy, true) || protectedPaths.some(root => inside(root, p) || inside(p, root));
+  const protectedLocation = (p: string) => touchesProtected(p, policy, protectedPaths);
   if ([path, registry].some(protectedLocation)) {
     throw Error('Worktree destination or registry is protected');
   }
@@ -1184,9 +1169,9 @@ async function createWorktree(scope: ScopeContext, { name, start, base, branch, 
   creating.add(key);
   if (branchKey) creating.add(branchKey);
   try {
-    const kind = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    const kind = await lstatIfExists(path);
     if (kind) throw Error('That folder already exists');
-    const metadata = await lstat(registry).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    const metadata = await lstatIfExists(registry);
     if (metadata && (!metadata.isDirectory() || await realpath(registry) !== registry)) throw invalidWorktree();
     const branchPaths: string[] = [];
     const ref = branch === undefined ? undefined : 'refs/heads/' + branch;
@@ -1278,18 +1263,16 @@ export async function createGitWorktreeGroup(scope: ScopeContext, request: Workt
     checkouts.push(checkout);
   }
   for (const checkout of checkouts) {
-    if (deniedByPolicy(checkout.cwd, checkout.policy, true) || checkout.protectedPaths.some(root => inside(root, checkout.cwd) || inside(checkout.cwd, root))) {
+    if (touchesProtected(checkout.cwd, checkout.policy, checkout.protectedPaths)) {
       throw Error('Choose repositories outside protected Helios data');
     }
   }
   const name = request.name;
-  if (typeof name !== 'string' || !name || name.length > 100 || name.trim() !== name || basename(name) !== name
-    || name === '.' || name === '..' || name.toLowerCase() === '.git' || /[\\\r\n\0]/.test(name)) throw Error('Invalid worktree folder name');
+  if (!validFolderName(name)) throw Error('Invalid worktree folder name');
   const projectRoot = options?.siblingOfGroup ? await linkedProjectRoot({...scope, dirs: []}) : main.cwd;
   if (!projectRoot) throw Error('Unable to verify the original project for this worktree group');
   const container = join(dirname(projectRoot), name);
-  const forbidden = (path: string) => deniedByPolicy(path, main.policy, true)
-    || main.protectedPaths.some(root => inside(root, path) || inside(path, root));
+  const forbidden = (path: string) => touchesProtected(path, main.policy, main.protectedPaths);
   if (forbidden(container) || await canonical(container) !== container) throw Error('Worktree destination is protected or changed');
   const names = new Set<string>();
   const paths = checkouts.map(checkout => {
@@ -1300,8 +1283,7 @@ export async function createGitWorktreeGroup(scope: ScopeContext, request: Workt
     return join(container, child);
   });
   if (request.branch !== undefined) {
-    if (typeof request.branch !== 'string' || !request.branch || request.branch.length > 120 || request.branch.startsWith('-')
-      || request.branch === 'HEAD' || !validPath(request.branch) || /[\x00-\x20\x7f\\]/.test(request.branch)) throw Error('Invalid branch name');
+    if (!validBranchName(request.branch)) throw Error('Invalid branch name');
     const ref = 'refs/heads/' + request.branch;
     for (const checkout of checkouts) {
       await checkout.run(['check-ref-format', ref]).catch(() => { throw Error('Invalid branch name'); });
@@ -1395,7 +1377,7 @@ export async function createGitWorktreeGroup(scope: ScopeContext, request: Workt
         ...(request.carryEdits ? { carryEdits: true as const } : {})
       };
       try {
-        const result = await createWorktree(checkoutScope, options, snapshots ? {checkpoint: snapshots[i]} : undefined, paths[i]);
+        const result = await createGitWorktree(checkoutScope, options, snapshots ? {checkpoint: snapshots[i]} : undefined, paths[i]);
         const info = await lstat(result.path, { bigint: true });
         if (!info.isDirectory()) throw Error(`Unable to verify worktree at ${result.path}.`);
         created.push({ scope: checkoutScope, path: result.path, identity: [info.dev, info.ino], ...(result.branch && options.branch ? { branch: result.branch } : {}) });
@@ -1640,7 +1622,7 @@ async function readGitReview(scope: ScopeContext, checkout: Checkout, query?: Gi
     if (!Number.isSafeInteger(size) || size<0 || size>512*1024) throw Error('This revision is too large to preview');
     const bytes = await checkout.read(['cat-file','blob',object[1]]);
     if (bytes.length!==size || bytes.includes(0)) throw Error('This revision is unavailable as text');
-    try { return {commit,text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}; }
+    try { return {commit,text:utf8.decode(bytes)}; }
     catch { throw Error('This revision is unavailable as UTF-8 text'); }
   }
   async function commitDiff(commit: string, path?: string, exportAll = false) {

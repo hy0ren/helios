@@ -104,7 +104,7 @@
           if (!items.length) push({provider:name,model:'',name:shownAs(name),note:'No model yet'});
         } else push({provider:name,model:'',name,about});
       }
-      for (const item of extra || []) if (item.label && !H.MODELS.some(m=>m[0]===item.label)) push({provider:item.label,model:'',name:item.label,note:'Coding tool'});
+      for (const name of extra || []) if (!H.MODELS.some(m=>m[0]===name)) push({provider:name,model:'',name,note:'Coding tool'});
       for (const key of favorites) {
         const [provider,model,...rest] = key.split('\n');
         if (!rest.length && customProviders.includes(provider) && validModel(model)) push(customRow(provider,model));

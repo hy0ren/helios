@@ -2,23 +2,11 @@
 // main fetches the request itself, shows it in a native dialog, and only after Daniel clicks there posts the decision
 // with the x-helios-approver marker, which the helios:// proxy strips from every renderer request.
 import { BrowserWindow, dialog, ipcMain } from 'electron';
-import { request } from 'node:http';
+import { brain } from './restart.mjs';
 
 const checkoutCounts = ({path,paths,stagedPaths=[]}) => [path,paths.length+' affected paths · '+stagedPaths.length+' staged after restore'];
 const checkoutGroups = repositories => repositories.map(repository => [...checkoutCounts(repository),
   'Snapshot '+repository.commit.slice(0,12)+' · Current commit '+repository.currentCommit.slice(0,12)].join('\n'));
-
-export function brain(socket, method, path, body, headers = {}, timeout = 10_000) {
-  return new Promise((ok, bad) => {
-    const data = body === undefined ? undefined : JSON.stringify(body);
-    const r = request({ socketPath: socket, path, method, headers: { host: 'localhost', ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }, res => {
-      let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; });
-      res.on('end', () => { let json = {}; try { json = JSON.parse(text); } catch {} ok({ status: res.statusCode, json }); });
-    });
-    r.setTimeout(timeout, () => r.destroy(new Error('timeout')));
-    r.on('error', bad); r.end(data);
-  });
-}
 
 export function registerApprovals({ socket, ownSocket, trusted, test = false }) {
   let approving = false;
@@ -27,6 +15,13 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     approving = true;
     try { return await fn(); }
     finally { approving = false; }
+  }
+  // Cancel is the default and the Escape answer. In test runs the stubbed answer stands in for the dialog.
+  async function confirm(event, { type = 'question', label, message, detail }, testAnswer) {
+    const { response } = test ? { response: testAnswer } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+      type, buttons: [label, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, message, detail,
+    });
+    return response === 0;
   }
   function confirmSubmission(scope,confirmDetails,testAnswer,group='pull') {
     ipcMain.handle('helios:submit-'+scope, async (event, id, input) => {
@@ -40,11 +35,8 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
         if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
         if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
         const {message,detail,label,submission}=confirmDetails(preview.json,input);
-        const confirm = test ? { response: testAnswer() ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-          type: 'question', buttons: [label, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-          message, detail,
-        });
-        if (confirm.response !== 0) return { ok: false, cancelled: true };
+        const confirmed = await confirm(event, { label, message, detail }, testAnswer() ?? 1);
+        if (!confirmed) return { ok: false, cancelled: true };
         if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
         const result = await brain(socket, 'POST', path + 'submit-'+scope, submission, { 'x-helios-approver': 'desktop' },
           ['push','publish'].includes(scope) ? 220_000 : scope==='remove-worktree-group' ? 120_000 : group==='git' ? 45_000 : 25_000);
@@ -158,11 +150,10 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       if (preview.status !== 200) return { ok: false, error: preview.json.error ?? 'Could not prepare the request' };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       const { repository, parent, path, revision } = preview.json;
-      const confirm = test ? { response: globalThis.__heliosCloneDialog ?? 1 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-        type: 'question', buttons: ['Clone repository', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-        message: 'Clone this repository?', detail: [repository, path].join('\n\n'),
-      });
-      if (confirm.response !== 0) return { ok: false, cancelled: true };
+      const confirmed = await confirm(event, {
+        label: 'Clone repository', message: 'Clone this repository?', detail: [repository, path].join('\n\n'),
+      }, globalThis.__heliosCloneDialog ?? 1);
+      if (!confirmed) return { ok: false, cancelled: true };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       const {requestId}=input;
       const result = await brain(socket, 'POST', '/api/harness/projects/submit-clone', { repository, parent, revision, requestId },
@@ -177,38 +168,29 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
     if(result.status!==200)throw Error(result.json.error||'Could not cancel the clone');
     return result.json;
   });
-  // Adding a phone hands out a sign-up link, so it needs the native dialog like an approval.
-  ipcMain.handle('helios:pair', async event => {
-    if (!trusted(event)) throw Error('Forbidden');
-    if (!ownSocket()) throw Error('Helios brain is not running');
-    return withLock(async () => {
-      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const confirm = test ? { response: globalThis.__heliosPairDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-        type: 'question', buttons: ['Add phone', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-        message: 'Add a phone to Helios?', detail: 'Helios makes a one-time sign-up link, valid 10 minutes.',
+  // A fixed request that needs the native dialog, like an approval.
+  function confirmedPost(channel, text, testAnswer, path, body, okStatus) {
+    ipcMain.handle(channel, async event => {
+      if (!trusted(event)) throw Error('Forbidden');
+      if (!ownSocket()) throw Error('Helios brain is not running');
+      return withLock(async () => {
+        if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+        const confirmed = await confirm(event, text, testAnswer() ?? 0);
+        if (!confirmed) return { ok: false, cancelled: true };
+        if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
+        const r = await brain(socket, 'POST', path, body, { 'x-helios-approver': 'desktop' });
+        return r.status === okStatus ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
       });
-      if (confirm.response !== 0) return { ok: false, cancelled: true };
-      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const r = await brain(socket, 'POST', '/api/pair', {}, { 'x-helios-approver': 'desktop' });
-      return r.status === 200 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
     });
-  });
-  // A health import token lets a phone Shortcut send data, so like a phone it needs the native dialog. Shown once.
-  ipcMain.handle('helios:ingest-token', async event => {
-    if (!trusted(event)) throw Error('Forbidden');
-    if (!ownSocket()) throw Error('Helios brain is not running');
-    return withLock(async () => {
-      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const confirm = test ? { response: globalThis.__heliosTokenDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-        type: 'question', buttons: ['Make token', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-        message: 'Make a health import token?', detail: 'It lets a Shortcut on your phone send health data to Helios, and nothing else. You see it once; revoke it any time in Settings.',
-      });
-      if (confirm.response !== 0) return { ok: false, cancelled: true };
-      if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const r = await brain(socket, 'POST', '/api/ingest-tokens', { scope: 'health' }, { 'x-helios-approver': 'desktop' });
-      return r.status === 201 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
-    });
-  });
+  }
+  // Adding a phone hands out a sign-up link.
+  confirmedPost('helios:pair', {
+    label: 'Add phone', message: 'Add a phone to Helios?', detail: 'Helios makes a one-time sign-up link, valid 10 minutes.',
+  }, () => globalThis.__heliosPairDialog, '/api/pair', {}, 200);
+  // A health import token lets a phone Shortcut send data. Shown once.
+  confirmedPost('helios:ingest-token', {
+    label: 'Make token', message: 'Make a health import token?', detail: 'It lets a Shortcut on your phone send health data to Helios, and nothing else. You see it once; revoke it any time in Settings.',
+  }, () => globalThis.__heliosTokenDialog, '/api/ingest-tokens', { scope: 'health' }, 201);
   ipcMain.handle('helios:remove-passkey', async (event, id) => {
     if (!trusted(event)) throw Error('Forbidden');
     if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid passkey');
@@ -218,11 +200,10 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       const key = Array.isArray(list.json) ? list.json.find(k => k.id === id) : undefined;
       if (!key) return { ok: false, error: 'That passkey is already removed.' };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
-      const confirm = test ? { response: globalThis.__heliosPasskeyDialog ?? 0 } : await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-        type: 'warning', buttons: ['Remove passkey', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-        message: `Remove the passkey “${key.name}”?`, detail: 'It can no longer sign in to Helios, and anything signed in with it is signed out. The passkey stays in your password manager until you delete it there.',
-      });
-      if (confirm.response !== 0) return { ok: false, cancelled: true };
+      const confirmed = await confirm(event, {
+        type: 'warning', label: 'Remove passkey', message: `Remove the passkey “${key.name}”?`, detail: 'It can no longer sign in to Helios, and anything signed in with it is signed out. The passkey stays in your password manager until you delete it there.',
+      }, globalThis.__heliosPasskeyDialog ?? 0);
+      if (!confirmed) return { ok: false, cancelled: true };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       const r = await brain(socket, 'DELETE', `/api/passkeys/${id}`, undefined, { 'x-helios-approver': 'desktop' });
       return r.status === 200 ? { ok: true, ...r.json } : { ok: false, error: r.json.error ?? `Helios answered ${r.status}` };
@@ -240,12 +221,10 @@ export function registerApprovals({ socket, ownSocket, trusted, test = false }) 
       if (!p) return { ok: false, error: 'That request was already answered.' };
       if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       if (decision === 'approve') {
-        const win = BrowserWindow.fromWebContents(event.sender);
-        const confirm = test ? { response: globalThis.__heliosApproveDialog ?? 0 } : await dialog.showMessageBox(win, {
-          type: 'question', buttons: ['Approve', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
-          message: `Approve ${p.by}: ${p.action}?`, detail: `${p.detail}\n\n${p.why}${remember ? '\n\nHelios will remember this for future requests.' : ''}`,
-        });
-        if (confirm.response !== 0) return { ok: false, cancelled: true };
+        const confirmed = await confirm(event, {
+          label: 'Approve', message: `Approve ${p.by}: ${p.action}?`, detail: `${p.detail}\n\n${p.why}${remember ? '\n\nHelios will remember this for future requests.' : ''}`,
+        }, globalThis.__heliosApproveDialog ?? 0);
+        if (!confirmed) return { ok: false, cancelled: true };
         if (!trusted(event) || !ownSocket()) throw Error('Helios brain is unavailable');
       }
       const r = await brain(socket, 'POST', `/api/approvals/${id}`, { decision, remember, ...(note ? { note } : {}) }, { 'x-helios-approver': 'desktop' });

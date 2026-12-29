@@ -1,7 +1,7 @@
 // "Hide from screen sharing": asks the OS to leave every Helios window out of captures, and keeps Helios out of the
 // Dock and Mission Control. macOS decides what honours that: apps recording through ScreenCaptureKit still see the windows.
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { writeAtomic } from './terminal/private-file.mjs';
 
 export function createInvisible({ app, windows, file, platform = process.platform, dock = () => {} }) {
   let on = false;
@@ -15,9 +15,8 @@ export function createInvisible({ app, windows, file, platform = process.platfor
   // Every window from now on, before it is first shown.
   app.on('browser-window-created', (_event, window) => { if (on) cover(window); });
   function save() {
-    const draft = file + '.' + randomUUID();
-    try { writeFileSync(draft, JSON.stringify({ on }), { mode: 0o600, flag: 'wx' }); renameSync(draft, file); }
-    catch (error) { rmSync(draft, { force: true }); console.error('helios: could not save the screen sharing setting', error.message); }
+    try { writeAtomic(file, JSON.stringify({ on })); }
+    catch (error) { console.error('helios: could not save the screen sharing setting', error.message); }
   }
   return {
     get on() { return on; },

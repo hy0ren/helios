@@ -10,7 +10,7 @@ import { MAX_STEPS, type LocalMessage } from './local.ts';
 import { tokensOf } from '../context-usage.ts';
 import { HISTORY_BYTES, historyNotice, historyLine, portableHistory } from './history.ts';
 
-export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean; image?: string; images?: string[] }) => AsyncIterable<Delta>;
+export type Provider = (opts: { prompt: string; cwd: string; signal: AbortSignal; model?: string; effort?: Level; fast?: boolean; ultra?: boolean; images?: string[] }) => AsyncIterable<Delta>;
 export class CapHit extends Error { resetsAt?: string; constructor(resetsAt?: string) { super('Usage limit reached'); this.resetsAt = resetsAt; } }
 export class SensitivityRaised extends Error {}
 
@@ -58,13 +58,13 @@ export function parseProposal(text: string, tools: Pick<Tool, 'name'>[]): Propos
   return { final: text.trim() };
 }
 
-export async function* ask(provider: Provider, prompt: string, ctx: Pick<HarnessContext, 'signal' | 'getSensitivity' | 'image' | 'images'>): AsyncGenerator<HarnessEvent, { text: string; usage?: Usage }> {
+export async function* ask(provider: Provider, prompt: string, ctx: Pick<HarnessContext, 'signal' | 'getSensitivity' | 'images'>): AsyncGenerator<HarnessEvent, { text: string; usage?: Usage }> {
   const cwd = await mkdtemp(join(tmpdir(), 'helios-harness-'));
   try {
     if (ctx.getSensitivity() !== 'cloud') throw new SensitivityRaised();
-    const {signal,image,images} = ctx;
+    const {signal,images} = ctx;
     let text = '', done = false, usage: Usage | undefined;
-    for await (const d of provider({ prompt, cwd, signal, ...(images ? { images } : image ? { image } : {}) })) {
+    for await (const d of provider({ prompt, cwd, signal, ...(images ? { images } : {}) })) {
       if (d.kind === 'text') { text += d.text; if (text.length > 200_000) throw new Error('Cloud reply too large'); }
       else if (d.kind === 'thinking') yield { t: 'thinking', v: d.text };
       else if (d.kind === 'error') { if (d.cap) throw new CapHit(d.cap.resetsAt); throw new Error(d.message === CLAUDE_LOGIN_REQUIRED ? CLAUDE_LOGIN_REQUIRED : 'Model request failed'); }

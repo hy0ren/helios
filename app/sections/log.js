@@ -7,11 +7,10 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.addViews) return;
-  const h = H.h, esc = h.esc, ic = H.icon;
+  const h = H.h, esc = h.esc, ic = H.icon, fm = h.clock;
   const L = H.state.log || (H.state.log = { out: 'all', q: '', open: {}, events: [], seen: null });
   const T0 = Date.now(), NOW0 = 592; /* sample clock: 9:52 AM, running on in real time like Agent city */
   const nowMin = () => H.live ? (d => d.getHours() * 60 + d.getMinutes())(new Date()) : NOW0 + Math.floor((Date.now() - T0) / 60000);
-  const fm = (m) => { const d = ((m % 1440) + 1440) % 1440, hh = Math.floor(d / 60); return `${hh % 12 || 12}:${String(d % 60).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`; };
   const pm = (t) => {
     const m = String(t || '').match(/(\d+):(\d+)\s*(AM|PM)?/i);
     if (!m) return 0;
@@ -83,7 +82,7 @@
       h.lrow(esc(e.x), who + state, `<time class="num">${esc(e.t)}</time>`, { button: true, cls: 'lg-head', attrs: `aria-expanded="${open}" aria-controls="${id}"` }) +
       `<div class="lg-detail" id="${id}"${open ? '' : ' hidden'}><ol class="lg-steps">${steps}</ol>${touched}` +
       `<div class="lg-acts"><a class="btn sm" href="${esc(e.go[1])}">${ic('external', 's14')}${esc(e.go[0])}</a>` +
-      `${h.button('Ask Helios why', { variant: 'arc', size: 'sm', icon: 'reticle', attrs: 'data-lg="why"' })}</div></div></li>`;
+      `${h.button('Ask Helios why', { variant: 'ai', size: 'sm', icon: 'reticle', attrs: 'data-lg="why"' })}</div></div></li>`;
   }
 
   /* one group per day, newest first; a run lands under the day it ran */

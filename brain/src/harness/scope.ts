@@ -1,7 +1,7 @@
 import { realpath, lstat, stat } from 'node:fs/promises';
 import { resolve as absolute, relative, isAbsolute, dirname, basename, sep, parse } from 'node:path';
 import { homedir } from 'node:os';
-import { protectionPolicy, deniedByPolicy, permissionComponent } from './protected.ts';
+import { protectionPolicy, deniedByPolicy, permissionComponent, type ProtectionPolicy } from './protected.ts';
 export interface ScopeContext { cwd: string; dirs: string[]; protectedPaths?: string[]; homeForTests?: string }
 export const inside = (root: string, path: string) => {
  const r = relative(root, path);
@@ -24,6 +24,11 @@ export async function canonical(path: string): Promise<string> {
   return absolute(await canonical(dirname(p)), basename(p));
  }
 }
+// Undefined only when nothing is there; every other failure still throws.
+export const lstatIfExists = (path: string) => lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+// Protected data on, above or below the path, or a path the write policy denies.
+export const touchesProtected = (path: string, policy: ProtectionPolicy, protectedPaths: string[]) =>
+ deniedByPolicy(path, policy, true) || protectedPaths.some(root => inside(root, path) || inside(path, root));
 export async function protectedRoots(ctx: ScopeContext) {
  return Promise.all((ctx.protectedPaths ?? []).map(p => canonical(absolute(ctx.cwd, p))));
 }

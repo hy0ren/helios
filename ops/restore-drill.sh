@@ -7,9 +7,8 @@ export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin # launchd's PATH lac
 VAULT=${HELIOS_VAULT:-$HOME/Helios/Vault}
 ROOT="$VAULT/Helios"                 # what `restic backup "$VAULT"` puts in the snapshot
 RESTIC=${HELIOS_RESTIC:-restic}      # the override is for ops/test.sh, which uses a stub restic
-# Secrets come from the repo's .env (Daniel's call Nov 19), read through the same helper the MCP servers use.
-SECRET="$(cd "$(dirname "$0")/.." && pwd)/tools/secret-exec/helios-secret-exec.sh"
-printf -v PW_CMD 'bash %q --get restic-password' "$SECRET"
+# shellcheck source=restic-env.sh
+. "$(dirname "$0")/restic-env.sh"
 
 SNAPSHOT='' SAMPLE=8 KEEP=0 DRY=0
 usage() {
@@ -59,15 +58,7 @@ fi
 [[ $ROOT == /* && $ROOT != */../* && $ROOT != */./* ]] || die "vault path must be absolute: $ROOT"
 command -v "$RESTIC" >/dev/null || die "restic not installed (brew install restic)"
 
-kc() { bash "$SECRET" --get "$1" 2>/dev/null; }
-RESTIC_REPOSITORY=$(kc restic-repo) || die ".env line RESTIC_REPO missing"
-kc restic-password >/dev/null || die ".env line RESTIC_PASSWORD missing"
-if B2_ACCOUNT_ID=$(kc b2-account-id) && B2_ACCOUNT_KEY=$(kc b2-account-key); then
-  export B2_ACCOUNT_ID B2_ACCOUNT_KEY
-elif [[ $RESTIC_REPOSITORY == b2:* ]]; then
-  die "b2: repo needs .env lines B2_ACCOUNT_ID and B2_ACCOUNT_KEY"
-fi
-export RESTIC_REPOSITORY RESTIC_PASSWORD_COMMAND="$PW_CMD"
+restic_env
 
 TARGET=
 cleanup() {

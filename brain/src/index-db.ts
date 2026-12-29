@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { readdir } from 'node:fs/promises';
-import { join, relative, dirname, basename } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { TRASH, type Vault, type Note } from './vault.ts';
 import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
@@ -45,6 +45,9 @@ function eventToRecord(e: HeliosEvent, now = new Date()): [string, Record<string
   return null;
 }
 
+export const noteTitle = (note: Note): string =>
+  typeof note.fm.title === 'string' ? note.fm.title : typeof note.fm.name === 'string' ? note.fm.name : basename(note.path, '.md');
+
 // Cache only: everything here is rebuildable from the vault + log.
 export class Index {
   #db: DatabaseSync;
@@ -53,6 +56,7 @@ export class Index {
   #emit(type: string): void { for (const fn of this.#listeners) { try { fn(type); } catch { /* listener errors never fail the index */ } } }
   constructor(file: string) {
     this.#db = new DatabaseSync(file);
+    this.#db.function('folded', { deterministic: true }, (s) => String(s).toLowerCase()); // SQLite's lower() is ASCII only
     this.#db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(path UNINDEXED, title, body)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS records(type TEXT, id TEXT, json TEXT, updated TEXT, PRIMARY KEY(type,id))');
   }
@@ -117,8 +121,7 @@ export class Index {
   }
 
   #insertNote(note: Note, insert: StatementSync): void {
-    const title = typeof note.fm.title === 'string' ? note.fm.title : typeof note.fm.name === 'string' ? note.fm.name : basename(note.path, '.md');
-    insert.run(note.path, title, note.body);
+    insert.run(note.path, noteTitle(note), note.body);
   }
 
   removeNote(path: string): void {
@@ -132,6 +135,16 @@ export class Index {
     const match = terms.slice(0, 32).map(t => '"' + t + '"*').join(' AND ');
     return this.#db.prepare("SELECT path,title,snippet(notes_fts,2,'','',' … ',32) AS snippet FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank,path LIMIT 8").all(match)
       .map(r => ({ path: String(r.path), title: String(r.title), folder: dirname(String(r.path)), snippet: String(r.snippet) }));
+  }
+
+  /** Notes holding any of the terms (by word prefix), best first. search() wants every word; a question can't. */
+  matches(terms: string[], limit = 30, folders?: string[]): { path: string; title: string; body: string }[] {
+    if (!terms.length || folders?.length === 0) return [];
+    const match = terms.map(t => '"' + t.replaceAll('"', '""') + '"*').join(' OR ');
+    const prefixes = (folders ?? []).map(f => `${f.replace(/\/+$/, '').toLowerCase()}/`);
+    const within = prefixes.length ? ` AND (${prefixes.map(() => 'instr(folded(path),?)=1').join(' OR ')})` : '';
+    return this.#db.prepare(`SELECT path,title,body FROM notes_fts WHERE notes_fts MATCH ? AND path NOT LIKE 'System/%' AND path NOT LIKE 'Tools/%' AND path NOT LIKE 'Agents/%'${within} ORDER BY bm25(notes_fts,0,5,1),path LIMIT ?`).all(match, ...prefixes, limit)
+      .map(r => ({ path: String(r.path), title: String(r.title), body: String(r.body) }));
   }
 
   list(type: string): object[] {

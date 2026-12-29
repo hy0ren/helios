@@ -39,6 +39,7 @@ export function createHeliosMcp(env: { HELIOS_JOB_TOKEN?: string; HELIOS_URL?: s
   }
   tool('approve', 'Permission prompt for Claude Code: decides whether a tool call may run.', { tool_name: z.string(), input: z.record(z.string(), z.unknown()) });
   tool('vault_read', 'Read a note from Daniel\'s vault (path relative to the Helios folder). Outside your realm this asks Daniel first.', { path: z.string() });
+  tool('vault_search', 'Search the notes in your folders of the vault. Returns up to 8 paths, titles and snippets; read one with vault_read.', { q: z.string() });
   tool('vault_write', 'Write a note in your realm of the vault.', { path: z.string(), body: z.string() });
   tool('propose_event', 'Propose a calendar event. Daniel approves it before it reaches his calendar.', {
     ev: z.object({ date: z.string(), s: z.number().nullable(), e: z.number().nullable(), allDay: z.boolean(), title: z.string(), cal: z.string(), loc: z.string(), notes: z.string(), repeat: z.string() }),

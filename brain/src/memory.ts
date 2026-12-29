@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from './auth.ts';
+import { createQueue } from './queue.ts';
 import type { Note, Vault } from './vault.ts';
 
 const folder = 'System/Memory';
@@ -57,14 +58,10 @@ export function createMemory(vault: Vault, now = Date.now) {
     } else throw new HttpError(400, 'Invalid memory action');
     return list();
   }
-  let saving: Promise<unknown> = Promise.resolve();
+  const serial = createQueue();
   return {
     list,
-    update(input: unknown) {
-      const next = saving.then(() => mutate(input));
-      saving = next.catch(() => {});
-      return next;
-    },
+    update: (input: unknown) => serial(() => mutate(input)),
     async recall(query: string, local: boolean) {
       const terms = words(query);
       const selected = new Set<string>();

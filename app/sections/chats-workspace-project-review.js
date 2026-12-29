@@ -4,10 +4,17 @@
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
   const {
-    esc, BASE, own, carryEditsField, openBesideProject, folder, cap,
+    esc, BASE, carryEditsField, openBesideProject, folder, cap,
     displayTitle, el, downloadPatch, patchCard, diffFind, openHistoricalFile
   } = wsp;
 
+  // The desktop app confirms in its own dialog; a browser does a passkey step-up first. Closing the dialog meanwhile cancels.
+  async function confirmedPost(dialog, bridge, id, path, input) {
+    if (window.heliosDesktop?.[bridge]) return window.heliosDesktop[bridge](id,input);
+    const step = await H.auth.stepUp();
+    if (!dialog.open || dialog.inert) return {cancelled:true};
+    return H.call('POST',path,input,{'X-Helios-StepUp':step});
+  }
   function diffLayoutControl(pull = false) {
     return '<div class="ws-git-layout"><ui-segmented-control aria-label="Diff layout" default-value="'+
       (H.prefs.flag('gitSplitDiff') ? 'split' : 'unified')+'"><ui-segmented-control-indicator></ui-segmented-control-indicator>'+
@@ -800,13 +807,7 @@
               return;
             }
             const input={link,revision:preview.revision,method:preview.method,confirmation:preview.confirmation};
-            let result;
-            if (window.heliosDesktop?.mergePullRequest) result=await window.heliosDesktop.mergePullRequest(id,input);
-            else {
-              const step=await H.auth.stepUp();
-              if (!dialog.open) return;
-              result=await H.call('POST',endpoint+'/submit-merge',input,{'X-Helios-StepUp':step});
-            }
+            const result = await confirmedPost(dialog,'mergePullRequest',id,endpoint+'/submit-merge',input);
             if (result.cancelled) { error.hidden=true; return; }
             if (result.error) throw Error(result.error);
             merged=true;
@@ -849,9 +850,7 @@
         submit.disabled=true;
         void (async()=>{
           try{
-            const result=window.heliosDesktop?.requestReviewers
-              ? await window.heliosDesktop.requestReviewers(id,input)
-              : await H.call('POST',endpoint+'/submit-reviewers',input,{'X-Helios-StepUp':await H.auth.stepUp()});
+            const result=await confirmedPost(dialog,'requestReviewers',id,endpoint+'/submit-reviewers',input);
             if(result.cancelled){error.textContent='Reviewer request cancelled';return;}
             if(result.error)throw Error(result.error);
             finished(result);
@@ -877,9 +876,7 @@
         submit.disabled=true;
         void (async()=>{
           try{
-            const result=window.heliosDesktop?.replyToReview
-              ? await window.heliosDesktop.replyToReview(id,input)
-              : await H.call('POST',endpoint+'/submit-reply',input,{'X-Helios-StepUp':await H.auth.stepUp()});
+            const result=await confirmedPost(dialog,'replyToReview',id,endpoint+'/submit-reply',input);
             if(result.cancelled){error.textContent='Reply cancelled';return;}
             if(result.error)throw Error(result.error);
             finished(result.url,body);
@@ -991,13 +988,7 @@
               return;
             }
             const request={...input,base:preview.base,revision:preview.revision};
-            let result;
-            if (window.heliosDesktop?.createPullRequest) result=await window.heliosDesktop.createPullRequest(id,request);
-            else {
-              const step=await H.auth.stepUp();
-              if (!dialog.open) return;
-              result=await H.call('POST',endpoint+'submit-creation',request,{'X-Helios-StepUp':step});
-            }
+            const result = await confirmedPost(dialog,'createPullRequest',id,endpoint+'submit-creation',request);
             if (result.cancelled) { error.hidden=true; return; }
             if (result.error) throw Error(result.error);
             published=true;
@@ -1062,13 +1053,7 @@
               return;
             }
             const input={repository:preview.repository,revision:preview.revision};
-            let result;
-            if (window.heliosDesktop?.pushBranch) result=await window.heliosDesktop.pushBranch(id,input);
-            else {
-              const step=await H.auth.stepUp();
-              if (!dialog.open) return;
-              result=await H.call('POST',endpoint+'submit-push',input,{'X-Helios-StepUp':step});
-            }
+            const result = await confirmedPost(dialog,'pushBranch',id,endpoint+'submit-push',input);
             if (result.cancelled) { error.hidden=true; return; }
             if (result.error) throw Error(result.error);
             finished=true;
@@ -1140,13 +1125,7 @@
               return;
             }
             const input={name:name.value,private:preview.private,revision:preview.revision};
-            let result;
-            if (window.heliosDesktop?.publishRepository) result=await window.heliosDesktop.publishRepository(id,input);
-            else {
-              const step=await H.auth.stepUp();
-              if (!dialog.open || dialog.inert) return;
-              result=await H.call('POST',endpoint+'submit-publish',input,{'X-Helios-StepUp':step});
-            }
+            const result = await confirmedPost(dialog,'publishRepository',id,endpoint+'submit-publish',input);
             if (result.cancelled) { error.hidden=true; return; }
             if (result.error) throw Error(result.error);
             finished=true;
@@ -1311,13 +1290,7 @@
                 submit.disabled = true;
                 void (async () => {
                   try {
-                    let result;
-                    if (window.heliosDesktop?.initializeGit) result = await window.heliosDesktop.initializeGit(id,{revision});
-                    else {
-                      const step = await H.auth.stepUp();
-                      if (!dialog.open || dialog.inert) return;
-                      result = await H.call('POST',url+'/submit-init',{revision},{'X-Helios-StepUp':step});
-                    }
+                    const result = await confirmedPost(dialog,'initializeGit',id,url+'/submit-init',{revision});
                     if (result.cancelled) { error.hidden = true; return; }
                     if (!result.path) throw Error(result.error || 'Could not initialize Git');
                     if (dialog.open) dialog.close();
@@ -1561,13 +1534,7 @@
                     return;
                   }
                   const input = {message:preview.message,revision:preview.revision};
-                  let result;
-                  if (window.heliosDesktop?.createCommit) result = await window.heliosDesktop.createCommit(id,input);
-                  else {
-                    const step = await H.auth.stepUp();
-                    if (!dialog.open) return;
-                    result = await H.call('POST',url+'/submit-commit',input,{'X-Helios-StepUp':step});
-                  }
+                  const result = await confirmedPost(dialog,'createCommit',id,url+'/submit-commit',input);
                   if (result.cancelled) { error.hidden = true; return; }
                   if (result.error) throw Error(result.error);
                   commitDraft = '';
@@ -1930,5 +1897,5 @@
     return true;
   }
 
-  Object.assign(wsp, { openPullReview, addPatchToDraft, bindDiffLayout, diffLayoutControl, openGitReview, trackChanges, diffFileDefault, setDiffFileDefault, patchWhitespaceView:pullWhitespace });
+  Object.assign(wsp, { confirmedPost, openPullReview, addPatchToDraft, bindDiffLayout, diffLayoutControl, openGitReview, trackChanges, diffFileDefault, setDiffFileDefault, patchWhitespaceView:pullWhitespace });
 })();

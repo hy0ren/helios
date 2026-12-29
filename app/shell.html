@@ -43,7 +43,7 @@
   --void:#080A0E; --bezel:#0D1016; --display:#13161E; --raised:#1A1F2A; --hover:#222836;
   --line:#1E2430; --hair:var(--line); --line-2:#2C3445; --tick:#3F4A5E; --tick-hi:#6D7A90;
   --ink:#F5F7FA; --ink-2:#B2BDCB; --ink-3:#909DB0;
-  --ember:#FF8A1F; --ember-hi:#FFB15C; --ember-ink:#1A0C00; --ember-wash:rgba(255,138,31,.12); --ember-line:rgba(255,138,31,.36);
+  --ember:#FF8A1F; --ember-hi:#FFB15C; --ember-wash:rgba(255,138,31,.12); --ember-line:rgba(255,138,31,.36);
   --arc:#2F71E4; --arc-hi:#74A8FF; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.16);
   --go:#3DDC97; --stop:#FF5C5C;
   --r-sharp:2px; --r-ctl:6px; --r-display:2px; --r-group:10px; --r-float:12px; --r-pill:999px;  /* corners by role: DESIGN.md 1 */
@@ -51,8 +51,6 @@
   --t-xs:11px; --t-sm:12px; --t-md:13px; --t-lg:15px; --t-h1:24px; --t-xl:24px; --t-figure-lg:28px; --t-2xl:32px;
   --shadow-float:0 18px 48px rgba(0,0,0,.55);
   --rail-w:48px; --side-w:200px; --panel-w:340px; --pad-x:20px; --gap:36px;
-  /* v2 names kept as aliases so older markup still reads correctly */
-  --text:var(--ink); --text-2:var(--ink-2); --text-3:var(--ink-3); --sheet:var(--void); --slab:var(--display); --lift:var(--raised);
 }
 
 /* ---------- base ---------- */
@@ -83,15 +81,9 @@ a:hover{text-decoration:underline}
 
 /* ---------- type roles ---------- */
 .num{font-family:var(--num);font-variant-numeric:tabular-nums}
-.t-2xl{font:600 var(--t-2xl)/1.05 var(--ui);letter-spacing:-.01em}
-.t-xl{font:600 var(--t-xl)/1.1 var(--num)}
 .t-lg{font-size:var(--t-lg);line-height:1.35}
-.t-md{font-size:var(--t-md)}
 .t-sm{font-size:var(--t-sm)}
-.t-xs{font-size:var(--t-xs)}
-.t-title{font:600 var(--t-md)/1.2 var(--ui)}
 .t-body{font:400 var(--t-md)/1.5 var(--ui);max-width:68ch}
-.t-meta{font-size:var(--t-sm);color:var(--ink-2)}
 .muted{color:var(--ink-2)} .faint{color:var(--ink-3)}
 .ember{color:var(--ember-hi)} .arc{color:var(--arc-hi)} .up{color:var(--go)} .down{color:var(--stop)}
 .nw{white-space:nowrap}
@@ -258,13 +250,10 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .hp-orb{flex:none;display:flex;flex-direction:column;align-items:center;padding:8px 12px 2px;border-bottom:1px solid var(--line)}
 .hp-orb .orb{display:block;width:100%;height:92px}
 .hp-orb .bars{display:block;width:100%;height:22px;margin-top:-4px}
-.hp-orb .anno{display:flex;justify-content:space-between;width:100%;margin-top:4px;padding-bottom:6px;font-size:var(--t-xs);color:var(--ink-3);white-space:nowrap}
-.hp-orb .anno b{font:500 var(--t-xs)/1 var(--num);color:var(--ink-2);margin-left:4px}
 /* docked: the orb sits small in the header (Overview has the big console; scrolling the thread does the same) */
 .helios-panel.collapsed .hp-orb,.helios-panel.docked .hp-orb{padding:0;border:0;height:0}
 .helios-panel.collapsed .hp-orb .orb,.helios-panel.docked .hp-orb .orb{position:absolute;z-index:2;top:6px;left:8px;width:32px;height:32px;pointer-events:none}
-.helios-panel.collapsed .hp-orb .bars,.helios-panel.docked .hp-orb .bars,
-.helios-panel.collapsed .hp-orb .anno,.helios-panel.docked .hp-orb .anno{display:none}
+.helios-panel.collapsed .hp-orb .bars,.helios-panel.docked .hp-orb .bars{display:none}
 .helios-panel.collapsed .hp-head,.helios-panel.docked .hp-head{padding-left:46px}
 .hp-thread{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 8px;display:flex;flex-direction:column;gap:16px;
   -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 16px);mask-image:linear-gradient(to bottom,transparent 0,#000 16px)}  /* scrolled text fades under the edge instead of being sliced */
@@ -588,18 +577,10 @@ a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
 .page-head .back{margin:-4px 0 6px -8px}
 
 /* layout */
-.deck{display:grid;gap:var(--gap);align-items:start}
 .stack{display:flex;flex-direction:column;gap:var(--gap)}
-.hstack{display:flex;align-items:center;gap:10px}
 .cols{display:grid;gap:var(--gap);align-items:start}
 .cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
-.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
-.span-2{grid-column:span 2}
-.span-all{grid-column:1/-1}
-/* main is about 852px at 1440 and 732px at 1280 with the panel open; both keep 3 and 4 columns */
-@container main (max-width:760px){.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container main (max-width:560px){.cols-2,.cols-3,.cols-4{grid-template-columns:minmax(0,1fr)}.span-2{grid-column:auto}}
+@container main (max-width:560px){.cols-2{grid-template-columns:minmax(0,1fr)}}
 
 /* generic vault-folder view */
 .gv{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,248px);gap:var(--gap);align-items:start}
@@ -616,7 +597,6 @@ a.lrow:hover,button.lrow:hover,.lrow.click:hover{background:var(--hover)}
 
 /* ================= floating layers ================= */
 .float{background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}
-.glass{background:var(--raised);border:1px solid var(--line-2);box-shadow:var(--shadow-float)}  /* v2 name, now flat */
 
 .orb-fab{position:absolute;right:14px;bottom:14px;z-index:6;width:44px;height:44px;border-radius:50%;corner-shape:round;display:none;place-items:center;
   background:var(--bezel);border:1px solid var(--line-2)}

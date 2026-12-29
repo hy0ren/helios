@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../src/vault.ts';
@@ -134,6 +134,7 @@ test('a sold holding and a closed account or card leave the totals after the nex
   const secrets = { get: async (k: string) => f.store.get(k) ?? null, set: async () => {}, del: async () => {} };
   const cache = new ConnectorCache(join(await mkdtemp(join(tmpdir(), 'helios-plaid-c-')), 'c.db')); t.after(() => cache.close());
   const later = createPlaid({ vault: f.vault, index: f.index, log: f.log, secrets, cache, fetch: fetcher, now: () => new Date('2026-10-29T12:00:00Z') });
+  await writeFile(await f.vault.resolve('Pillars/Financial/Holdings/broken.md'), 'no frontmatter');   // one unreadable note doesn't keep sold ones in
   gone = true; await later.sync();
   const now = () => [(f.index.list('holdings') as any[]).length, (f.index.list('accounts') as any[]).map(a => a.name).sort(), (f.index.list('cards') as any[]).length];
   assert.deepEqual(now(), [0, ['Brokerage', 'Checking'], 0]);

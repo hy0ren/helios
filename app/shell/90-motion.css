@@ -2,7 +2,7 @@
    charts, dragging and layout measurements independent of hover feedback. */
 :root{
   --motion-fast:160ms;--motion-ui:220ms;--motion-panel:320ms;
-  --ease-out:cubic-bezier(.22,1,.36,1);--ease-in-out:cubic-bezier(.4,0,.2,1);
+  --ease-out:cubic-bezier(.22,1,.36,1);
 }
 :where(button,a,input,textarea,select,[role="button"],.row,.item,.mfd,.token,.pill,.on-hover){
   --button-feedback:filter var(--button-feedback-time,var(--motion-fast)) var(--ease-out),

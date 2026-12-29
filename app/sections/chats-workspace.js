@@ -277,27 +277,27 @@
     const i = p.lastIndexOf('/');
     return i < 0 ? { name: p, dir: '' } : { name: p.slice(i + 1), dir: p.slice(0, i) };
   }
+  const opener = (anchor, fn, label) => setTimeout(() => H.popMenu(anchor, fn(), it => it.run?.(), { cls: 'ws-win-menu', label }), 0);
+  const pluginItems = back => {
+    const tools = (H.data.list('tools') || []).slice(0, 8);
+    return [
+      { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(back, 0) },
+      { sep: true },
+      ...tools.map(t => ({
+        label: t.name,
+        sub: t.kind || 'Plugin',
+        run: () => H.navigate('plugins', t.kind === 'MCP' ? 'mcp' : t.kind === 'Skill' ? 'skills' : 'overview'),
+      })),
+      ...(!tools.length ? [{ label: 'No plugins loaded yet', disabled: true }] : [{ sep: true }]),
+      { label: 'Open Plugins hub…', run: () => H.navigate('plugins', 'overview') },
+      { label: 'Manage MCP servers…', run: () => H.navigate('plugins', 'mcp') },
+      { label: 'Manage Skills…', run: () => H.navigate('plugins', 'skills') },
+    ];
+  };
   function openOverviewMenu(w, anchor) {
     const p = w.pane, esc = H.h.esc;
     const subs = p.getSubs?.() || [];
     const jobs = H.data.list('jobs') || [];
-    const opener = (fn, label) => setTimeout(() => H.popMenu(anchor, fn(), it => it.run?.(), { cls: 'ws-win-menu', label }), 0);
-    const pluginItems = () => {
-      const tools = (H.data.list('tools') || []).slice(0, 8);
-      return [
-        { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(() => openOverviewMenu(w, anchor), 0) },
-        { sep: true },
-        ...tools.map(t => ({
-          label: t.name,
-          sub: t.kind || 'Plugin',
-          run: () => H.navigate('plugins', t.kind === 'MCP' ? 'mcp' : t.kind === 'Skill' ? 'skills' : 'overview'),
-        })),
-        ...(!tools.length ? [{ label: 'No plugins loaded yet', disabled: true }] : [{ sep: true }]),
-        { label: 'Open Plugins hub…', run: () => H.navigate('plugins', 'overview') },
-        { label: 'Manage MCP servers…', run: () => H.navigate('plugins', 'mcp') },
-        { label: 'Manage Skills…', run: () => H.navigate('plugins', 'skills') },
-      ];
-    };
     const subItems = () => [
       { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(() => openOverviewMenu(w, anchor), 0) },
       { sep: true },
@@ -322,11 +322,11 @@
       { label: 'Git graph', logo: MENU_IC.git, run: () => openSidePanelTab(w, 'graph') },
       { label: 'Files', logo: MENU_IC.file, run: () => openSidePanelTab(w, 'files') },
       { label: 'Terminal', logo: MENU_IC.terminal, run: () => { if (p.toggleTerminal) p.toggleTerminal(); else launchIde(w, { id: 'terminal', label: 'Terminal' }); } },
-      { label: 'Plugins', logo: MENU_IC.plugins, more: true, run: () => opener(pluginItems, 'Plugins') },
+      { label: 'Plugins', logo: MENU_IC.plugins, more: true, run: () => opener(anchor, () => pluginItems(() => openOverviewMenu(w, anchor)), 'Plugins') },
       { sep: true },
-      { label: 'Subagents', badge: String(subs.length), run: () => opener(subItems, 'Subagents') },
+      { label: 'Subagents', badge: String(subs.length), run: () => opener(anchor, subItems, 'Subagents') },
       { sep: true },
-      { label: 'Background Tasks', badge: String(jobs.length), run: () => opener(taskItems, 'Background Tasks') },
+      { label: 'Background Tasks', badge: String(jobs.length), run: () => opener(anchor, taskItems, 'Background Tasks') },
     ];
     H.popMenu(anchor, items, it => it.run?.(), { cls: 'ws-win-menu ws-overview-menu', label: 'Overview' });
     const menuEl = document.querySelector('.menu.ws-overview-menu');
@@ -370,7 +370,6 @@
   }
   function openActionsMenu(w, anchor) {
     const k = key(w.leaf), p = w.pane, esc = H.h.esc;
-    const opener = (fn, label) => setTimeout(() => H.popMenu(anchor, fn(), it => it.run?.(), { cls: 'ws-win-menu', label }), 0);
     const splitItems = () => [
       { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(() => openActionsMenu(w, anchor), 0) },
       { sep: true },
@@ -394,22 +393,6 @@
         ...(branch ? [{ label: 'Copy branch name', sub: branch, run: () => copyText(branch, 'Copied branch name') }] : []),
       ];
     };
-    const pluginItems = () => {
-      const tools = (H.data.list('tools') || []).slice(0, 8);
-      return [
-        { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(() => openActionsMenu(w, anchor), 0) },
-        { sep: true },
-        ...tools.map(t => ({
-          label: t.name,
-          sub: t.kind || 'Plugin',
-          run: () => H.navigate('plugins', t.kind === 'MCP' ? 'mcp' : t.kind === 'Skill' ? 'skills' : 'overview'),
-        })),
-        ...(!tools.length ? [{ label: 'No plugins loaded yet', disabled: true }] : [{ sep: true }]),
-        { label: 'Open Plugins hub…', run: () => H.navigate('plugins', 'overview') },
-        { label: 'Manage MCP servers…', run: () => H.navigate('plugins', 'mcp') },
-        { label: 'Manage Skills…', run: () => H.navigate('plugins', 'skills') },
-      ];
-    };
     const canRename = p.canRename ? p.canRename() : !!p.rename;
     const canPin = p.canPin ? p.canPin() : !!p.togglePin;
     const canArchive = p.canArchive ? p.canArchive() : !!p.toggleArchive;
@@ -420,11 +403,11 @@
       { label: pinned ? 'Unpin' : 'Pin', logo: MENU_IC.pin, disabled: !canPin, run: () => p.togglePin?.() },
       { label: archived ? 'Restore' : 'Archive', logo: MENU_IC.archive, disabled: !canArchive, run: () => p.toggleArchive?.() },
       { sep: true },
-      { label: 'Split', logo: MENU_IC.split, more: true, run: () => opener(splitItems, 'Split') },
+      { label: 'Split', logo: MENU_IC.split, more: true, run: () => opener(anchor, splitItems, 'Split') },
       { sep: true },
-      { label: 'Copy', logo: MENU_IC.copy, more: true, run: () => opener(copyItems, 'Copy') },
+      { label: 'Copy', logo: MENU_IC.copy, more: true, run: () => opener(anchor, copyItems, 'Copy') },
       { sep: true },
-      { label: 'Plugins', logo: MENU_IC.plugins, more: true, run: () => opener(pluginItems, 'Plugins') },
+      { label: 'Plugins', logo: MENU_IC.plugins, more: true, run: () => opener(anchor, () => pluginItems(() => openActionsMenu(w, anchor)), 'Plugins') },
       ...(extra.length ? [{ sep: true }, ...extra] : []),
     ];
     H.popMenu(anchor, items, it => it.run?.(), { cls: 'ws-win-menu', label: 'Session actions' });
@@ -1891,7 +1874,7 @@
       syncBar();
     }
 
-    return { el: bar, targetBtn, folderBtn, branchBtn, changesBtn, permBtn, update, placeInTools };
+    return { el: bar, permBtn, update, placeInTools };
   };
 
   if (!H.live) return;

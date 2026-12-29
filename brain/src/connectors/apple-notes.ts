@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NeedsSignIn, type ConnectorDef } from './base.ts';
-import { mirror } from './mirror.ts';
+import { held, mirror } from './mirror.ts';
 
 interface Options { run?: (known: string) => Promise<string> }
 const FOLDER = 'Apple Notes', REF = 'apple-notes';
@@ -45,10 +45,9 @@ export function createAppleNotes(o: Options = {}) {
     id: 'apple-notes', name: 'Apple Notes', logo: 'notes', what: 'Your notes as plain text, one vault note each (locked notes skipped)',
     pillars: ['Projects'], tier: 'local', access: 'Read only', every: 'every 1h',
     async sync(c) {
-      const held = new Map((await c.vault.list(FOLDER)).filter(n => (n.fm.source as any)?.kind === 'service' && String((n.fm.source as any).ref).startsWith(REF + ':'))
-        .map(n => [String((n.fm.source as any).ref).slice(REF.length + 1), n]));
+      const copies = await held(c.vault, FOLDER, REF);
       let out: string;
-      try { out = await run(JSON.stringify(Object.fromEntries([...held].map(([id, n]) => [id, n.fm.modified])))); }
+      try { out = await run(JSON.stringify(Object.fromEntries([...copies].map(([id, n]) => [id, n.fm.modified])))); }
       catch (e) {
         if (/-1743|not authori[sz]ed/i.test(String((e as { stderr?: string }).stderr ?? (e as Error).message))) throw new NeedsSignIn({ need: DENIED });
         throw new Error('Apple Notes export failed');
@@ -57,7 +56,7 @@ export function createAppleNotes(o: Options = {}) {
       if (!Array.isArray(list)) throw new Error('Apple Notes export unreadable');
       const items = list.flatMap((n: any) => {
         if (!n || typeof n.id !== 'string' || !n.id || n.locked === true || typeof n.modified !== 'string') return [];
-        const body = typeof n.body === 'string' ? notesText(n.body) : held.get(n.id)?.body;
+        const body = typeof n.body === 'string' ? notesText(n.body) : copies.get(n.id)?.body;
         if (body === undefined) return [];
         return [{ key: n.id, title: String(n.title ?? '').slice(0, 200), fm: { folder: String(n.folder ?? '').slice(0, 200), modified: n.modified }, body }];
       });

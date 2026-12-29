@@ -380,7 +380,6 @@
     ]
   };
 
-  const ACTIVE = ['p-clothing', 'p-tutor', 'p-roblox', 'p-drone', 'p-brand', 'p-faceless', 'p-books', 'p-photo', 'p-posting', 'p-helios'];
   const CONCEPTS = [
     ['Old Habits', 'never die'], ['Blank Theory', 'nothing is permanent'],
     ['Vanta Club', 'Not For Everyone'], ['Lowlife Society', ''], ['Halo District', ''],
@@ -457,7 +456,7 @@
   P['p-helios'].next = 'Finish the Social pillar';
 
   /* Project-specific workspaces share the shell's controls and data language. */
-    return {P, ACTIVE, CONCEPTS};
+    return {P, CONCEPTS};
   };
   H.fixtures.chats = [{'id': 'chat-print', 'title': 'Photography portfolio', 'sub': 'Today from 9:10 AM. Builder is running it in Claude Code.'}, {'id': 'chat-intern', 'title': 'Internship research', 'sub': 'Today from 9:29 AM. Recruiter is searching in Codex.'}, {'id': 'chat-tri', 'title': 'Triathlon base plan', 'sub': 'Sat, Oct 17. A plan for the spring sprint triathlon.'}];
   H.fixtures.mail = [

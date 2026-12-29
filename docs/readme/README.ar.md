@@ -21,11 +21,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>ماذا يفعل</b></a> &nbsp;
+<a href="#try"><b>جرّبه</b></a> &nbsp;
+<a href="#need"><b>ما الذي تحتاجه</b></a> &nbsp;
+<a href="#works"><b>يعمل مع</b></a> &nbsp;
+<a href="#privacy"><b>الخصوصية</b></a> &nbsp;
+<a href="#questions"><b>أسئلة</b></a>
+</p>
+
 يجمع Helios محادثاتك ووكلاء البرمجة وملاحظاتك وتقويمك وبريدك والأسواق في Brain واحد يعمل على جهاز Mac لديك. افتحه في تطبيق Mac أو على هاتفك أو في الطرفية، وستكمل المحادثة نفسها. **[جرّبه في دقيقتين](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="مكتب عليه جهاز Mac صغير يعرض Helios على شاشة وهاتف"></picture>
 
 <p align="center"><sub>مشهد المكتب مولَّد بالذكاء الاصطناعي. أما التطبيق على الشاشات فهو حقيقي ويعمل ببيانات تجريبية.</sub></p>
+
+<a id="do"></a>
 
 ## ما الذي يمكنك تسليمه
 
@@ -57,6 +68,21 @@
 افتح مجلدًا، وستعمل محادثة المشروع داخله مع Claude أو Codex أو نموذج محلي أو أداة برمجة أخرى. لديك نقاط حفظ ومراجعة Git وطرفية وقائمة انتظار للرسائل التالية. وإذا كانت الأداة تدعم ذلك، يمكنك تعديل المسار أثناء التنفيذ.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="محادثة مشروع: طلب، والتغيير الناتج في الشيفرة، والخطوة التالية"></picture>
+
+### أو ابقَ في الطرفية
+
+شغّل <code dir="ltr">helios</code> في أي مجلد وستتحدث إلى Brain نفسه. يسألك قبل تعديل ملف أو تشغيل أمر. أضف <code dir="ltr">-p</code> لاستخدامه في برنامج نصي.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="عميل Helios في الطرفية: يسأل قبل تعديل ملف وتشغيل الاختبارات، ثم يوضح ما تغيّر"></picture>
+
+<div dir="ltr">
+
+```sh
+helios
+git diff | helios -p "review this"
+```
+
+</div>
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -119,6 +145,8 @@
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="كل المهام، الجارية والمنتظرة"></picture><br>كل المهام، الجارية والمنتظرة</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="طلبات العمل ومواعيدها النهائية"></picture><br>طلبات العمل ومواعيدها النهائية</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## اعرف ما الذي يغادر جهازك
 
 يفحص Helios كل طلب وفق هذه القواعد قبل تنفيذه.
@@ -161,6 +189,8 @@ open app/dist/index.html
 
 </div>
 
+بعد فتح التطبيق، اضغط <code dir="ltr">⌘K</code> للبحث، وافتح **Agents** لزيارة المدينة، وغيّر المظهر من **Settings**.
+
 ## شغّله فعليًا
 
 ابدأ تشغيل Brain، ثم ابنِ تطبيق Mac وافتحه في نافذة طرفية ثانية. تفترض الأوامر وجود <code dir="ltr">node@24</code> من Homebrew.
@@ -182,7 +212,102 @@ PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 
 </div>
 
+للحصول على الأمر <code dir="ltr">helios</code> شغّل ما يلي في المجلد المستنسخ. ويجب أن يكون <code dir="ltr">~/.local/bin</code> ضمن <code dir="ltr">PATH</code>.
+
+<div dir="ltr">
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
+</div>
+
 توجد ملاحظاتك في <code dir="ltr">~/Helios/Vault</code> ما لم تغيّر <code dir="ltr">HELIOS_VAULT</code>. لن يبدأ Brain إذا كان هذا المجلد داخل مستودع Git أو مجلد متزامن مع السحابة. النماذج المحلية والصوت والخدمات المتصلة اختيارية، ولكل منها إعداده. للوصول من الهاتف والنسخ الاحتياطي والتشغيل عند تسجيل الدخول، راجع [<code dir="ltr">ops/README.md</code>](../../ops/README.md).
+
+<a id="need"></a>
+
+## أضف ما تحتاجه فقط
+
+لا داعي لإعداد كل شيء دفعة واحدة. يعمل كل صف من دون الصفوف التي تحته ما لم يُذكر غير ذلك.
+
+| تضيف | تحصل على |
+| --- | --- |
+| لا شيء | التطبيق كاملًا ببيانات تجريبية |
+| الأمر <code dir="ltr">claude</code> أو <code dir="ltr">codex</code> بعد تسجيل الدخول | المحادثة ومحادثات المشاريع و<code dir="ltr">/debate</code> وعميل الطرفية |
+| <code dir="ltr">llama-server</code> ونموذجًا محليًا | الملاحظات الخاصة وموجز الصباح وملخصات البريد وإجابات من دون إنترنت |
+| تسجيل الدخول بحساب Google | تقويمك ومستنداتك. ويحتاج البريد إلى النموذج المحلي أيضًا |
+| Tailscale | Helios على هاتفك مع مفتاح مرور وتنبيهات |
+| Whisper وKokoro، أو Voicebox | الإملاء والردود الصوتية، وتُعالج على جهاز Mac لديك |
+
+<a id="works"></a>
+
+## يعمل مع ما تستخدمه بالفعل
+
+| الغرض | يعمل مع |
+| --- | --- |
+| المحادثة | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| البرمجة | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| مراجعة الكود | GitHub, GitLab, Bitbucket |
+| الحياة اليومية | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| الصحة | Apple Health, Strava, Garmin |
+| المال والمشاريع | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| الصوت | Whisper, Kokoro, Voicebox |
+
+الخدمات المتصلة للقراءة فقط، باستثناء Google Calendar وGmail، إذ يكتب Helios فيهما عندما تعدّل شيئًا أو توافق عليه.
+
+<a id="questions"></a>
+
+## أسئلة
+
+<details>
+<summary><b>هل عليّ أن أدفع؟</b></summary>
+
+ليس لـ Helios اشتراك خاص به. فهو يستخدم خطط Claude وChatGPT التي لديك عبر أدوات سطر الأوامر الخاصة بها، أو نماذج على جهاز Mac لديك، أو الحصص المجانية من Groq وGemini وOpenRouter. ولا يطلب أبدًا مفتاح API من Anthropic أو OpenAI.
+
+</details>
+
+<details>
+<summary><b>أي جهاز Mac أحتاج؟</b></summary>
+
+مع النماذج السحابية يكفي جهاز يشغّل macOS وNode.js 24. أما النموذج المحلي فيحتاج إلى ذاكرة تناسب حجمه: حجم تنزيل النموذج الافتراضي 111 غيغابايت، ويمكنك اختيار نموذج GGUF أصغر من Hugging Face داخل التطبيق.
+
+</details>
+
+<details>
+<summary><b>ماذا يحدث عند بلوغ حد الخطة؟</b></summary>
+
+في وضع **Auto** ينتقل Helios إلى النموذج المحلي، أو إلى مزوّد مجاني إن لم يكن هناك نموذج محمّل. وإذا اخترت Claude أو Codex بنفسك فإنه ينتظر حتى يتجدد الحد.
+
+</details>
+
+<details>
+<summary><b>هل يعمل من دون إنترنت؟</b></summary>
+
+نعم، عند تحميل نموذج محلي. تستمر المحادثة والملاحظات والبحث في العمل، وتتحدّث الخدمات عند عودة الاتصال.
+
+</details>
+
+<details>
+<summary><b>هل يمكن لوكيل تغيير ملفاتي من دون سؤال؟</b></summary>
+
+تبدأ المشاريع في وضع يسأل قبل التعديلات والأوامر، ويمكنك تغييره لكل مشروع. وفي مجلد تمنح الإذن له عبر <code dir="ltr">ops/grant-folder.sh</code> يعمل Cursor وOpenCode وHermes وAntigravity من دون سؤال.
+
+</details>
+
+<details>
+<summary><b>هل يعمل على Windows أو Linux؟</b></summary>
+
+لا. يعتمد Brain على بيئة العزل في macOS. ومع ذلك يمكنك فتح Helios في متصفح جهاز آخر على شبكة Tailscale لديك.
+
+</details>
+
+<details>
+<summary><b>لا يبدأ Brain. ماذا أفحص؟</b></summary>
+
+تأكد من أن <code dir="ltr">node --version</code> يعرض 24، وأن الخزنة ليست داخل مستودع Git أو مجلد متزامن. يظهر السبب في الطرفية. وعندما يعمل يستجيب <code dir="ltr">curl -s 127.0.0.1:4100/api/health</code>.
+
+</details>
 
 ## تحقق من تعديلاتك
 

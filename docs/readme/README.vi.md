@@ -19,11 +19,22 @@
 <b>Tiếng Việt</b>
 </p>
 
+<p align="center">
+<a href="#do"><b>Làm được gì</b></a> &nbsp;
+<a href="#try"><b>Dùng thử</b></a> &nbsp;
+<a href="#need"><b>Cần những gì</b></a> &nbsp;
+<a href="#works"><b>Hoạt động với</b></a> &nbsp;
+<a href="#privacy"><b>Quyền riêng tư</b></a> &nbsp;
+<a href="#questions"><b>Câu hỏi</b></a>
+</p>
+
 Helios gom trò chuyện, tác nhân lập trình, ghi chú, lịch, email và thị trường vào một Brain duy nhất nằm trên máy Mac của bạn. Mở bằng ứng dụng Mac, điện thoại hay terminal, bạn đều tiếp tục cùng một cuộc trò chuyện. **[Thử trong hai phút](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Bàn làm việc với một chiếc Mac nhỏ, Helios hiện trên màn hình và điện thoại"></picture>
 
 <p align="center"><sub>Khung cảnh bàn làm việc do AI tạo ra. Ứng dụng trên màn hình là thật, chạy với dữ liệu mẫu.</sub></p>
+
+<a id="do"></a>
 
 ## Những việc bạn có thể giao
 
@@ -55,6 +66,17 @@ Herald, một trong các tác nhân, viết lúc 5:30: lịch của bạn, email
 Mở một thư mục và cuộc trò chuyện dự án sẽ làm việc ngay trong đó với Claude, Codex, mô hình cục bộ hoặc công cụ lập trình khác. Bạn có điểm khôi phục, xem xét Git, terminal và hàng đợi tin nhắn. Nếu công cụ hỗ trợ, bạn có thể đổi hướng khi nó đang chạy.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Trò chuyện dự án: một yêu cầu, thay đổi mã và bước tiếp theo"></picture>
+
+### Hoặc ở lại trong terminal
+
+Chạy `helios` trong bất kỳ thư mục nào là bạn kết nối với cùng một Brain. Nó hỏi trước khi sửa tệp hoặc chạy lệnh. Thêm `-p` để dùng trong script.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Ứng dụng terminal của Helios: hỏi trước khi sửa tệp và chạy test, rồi cho biết đã thay đổi gì"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Mỗi mảng công việc có một tòa nhà, mỗi tầng có một nhóm. Mà
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Mọi tác vụ, đang chạy hay đang chờ"></picture><br>Mọi tác vụ, đang chạy hay đang chờ</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Hồ sơ ứng tuyển và hạn chót"></picture><br>Hồ sơ ứng tuyển và hạn chót</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Biết rõ điều gì rời khỏi máy Mac
 
 Helios kiểm tra mọi yêu cầu theo các quy tắc này trước khi chạy.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Khi ứng dụng mở ra, nhấn `⌘K` để tìm kiếm, mở **Agents** để ghé thăm thành phố và đổi giao diện trong **Settings**.
+
 ## Chạy thật
 
 Khởi động Brain, rồi build và mở ứng dụng Mac trong một terminal khác. Các lệnh dùng `node@24` của Homebrew.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+Để có lệnh `helios`, chạy dòng này trong thư mục đã clone. `~/.local/bin` phải nằm trong `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 Ghi chú của bạn nằm trong `~/Helios/Vault`, trừ khi bạn đặt `HELIOS_VAULT`. Brain sẽ không khởi động nếu thư mục đó nằm trong kho Git hoặc thư mục đồng bộ đám mây. Mô hình cục bộ, giọng nói và các dịch vụ kết nối là tùy chọn, mỗi thứ cần thiết lập riêng. Để truy cập từ điện thoại, sao lưu và tự chạy khi đăng nhập, hãy làm theo [`ops/README.md`](../../ops/README.md).
+
+<a id="need"></a>
+
+## Chỉ thêm những gì bạn cần
+
+Bạn không phải thiết lập mọi thứ cùng lúc. Mỗi dòng hoạt động mà không cần các dòng bên dưới, trừ khi có ghi chú khác.
+
+| Bạn thêm | Bạn có |
+| --- | --- |
+| Không gì cả | Toàn bộ ứng dụng với dữ liệu mẫu |
+| Lệnh `claude` hoặc `codex` đã đăng nhập | Trò chuyện, trò chuyện dự án, `/debate` và ứng dụng terminal |
+| `llama-server` và một mô hình cục bộ | Ghi chú riêng tư, bản tin buổi sáng, tóm tắt email và câu trả lời khi ngoại tuyến |
+| Đăng nhập Google | Lịch và tài liệu của bạn. Email cần thêm mô hình cục bộ |
+| Tailscale | Helios trên điện thoại, có khóa truy cập và thông báo |
+| Whisper và Kokoro, hoặc Voicebox | Đọc chính tả và trả lời bằng giọng nói, xử lý ngay trên máy Mac |
+
+<a id="works"></a>
+
+## Hoạt động với những gì bạn đang dùng
+
+| Dùng cho | Hoạt động với |
+| --- | --- |
+| Trò chuyện | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Lập trình | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Duyệt mã | GitHub, GitLab, Bitbucket |
+| Hằng ngày | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Sức khỏe | Apple Health, Strava, Garmin |
+| Tiền bạc và dự án | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Giọng nói | Whisper, Kokoro, Voicebox |
+
+Các dịch vụ được kết nối chỉ ở chế độ đọc, trừ Google Calendar và Gmail. Helios chỉ ghi vào đó khi bạn chỉnh sửa hoặc chấp thuận.
+
+<a id="questions"></a>
+
+## Câu hỏi
+
+<details>
+<summary><b>Tôi có phải trả tiền không?</b></summary>
+
+Helios không có gói thuê bao riêng. Nó dùng gói Claude và ChatGPT bạn đang có qua công cụ dòng lệnh của họ, mô hình trên máy Mac, hoặc hạn mức miễn phí của Groq, Gemini và OpenRouter. Nó không bao giờ hỏi khóa API của Anthropic hay OpenAI.
+
+</details>
+
+<details>
+<summary><b>Tôi cần máy Mac như thế nào?</b></summary>
+
+Với mô hình đám mây, chỉ cần máy chạy được macOS và Node.js 24. Mô hình cục bộ cần bộ nhớ tương ứng với kích thước: mô hình mặc định có dung lượng tải về 111 GB, và bạn có thể chọn một mô hình GGUF nhỏ hơn từ Hugging Face ngay trong ứng dụng.
+
+</details>
+
+<details>
+<summary><b>Điều gì xảy ra khi tôi chạm giới hạn của gói?</b></summary>
+
+Ở chế độ **Auto**, Helios chuyển sang mô hình cục bộ, hoặc sang nhà cung cấp miễn phí nếu chưa tải mô hình nào. Nếu bạn tự chọn Claude hoặc Codex, nó sẽ chờ đến khi giới hạn được đặt lại.
+
+</details>
+
+<details>
+<summary><b>Có dùng được khi ngoại tuyến không?</b></summary>
+
+Có, khi đã tải một mô hình cục bộ. Trò chuyện, ghi chú và tìm kiếm vẫn hoạt động, còn các dịch vụ sẽ cập nhật khi có mạng trở lại.
+
+</details>
+
+<details>
+<summary><b>Tác nhân có thể sửa tệp của tôi mà không hỏi không?</b></summary>
+
+Dự án bắt đầu ở chế độ hỏi trước khi sửa tệp và chạy lệnh, và bạn có thể đổi cho từng dự án. Trong thư mục bạn cấp quyền bằng `ops/grant-folder.sh`, Cursor, OpenCode, Hermes và Antigravity làm việc mà không hỏi.
+
+</details>
+
+<details>
+<summary><b>Có chạy trên Windows hay Linux không?</b></summary>
+
+Không. Brain dựa vào sandbox của macOS. Tuy vậy, bạn vẫn có thể mở Helios trong trình duyệt trên thiết bị khác thuộc mạng Tailscale của mình.
+
+</details>
+
+<details>
+<summary><b>Brain không khởi động. Tôi nên kiểm tra gì?</b></summary>
+
+Kiểm tra xem `node --version` có hiện 24 không và kho ghi chú có nằm ngoài kho Git và thư mục đồng bộ không. Lý do được in ra trong terminal. Khi đang chạy, `curl -s 127.0.0.1:4100/api/health` sẽ phản hồi.
+
+</details>
 
 ## Kiểm tra thay đổi của bạn
 

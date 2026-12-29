@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>能做什么</b></a> &nbsp;
+<a href="#try"><b>试一试</b></a> &nbsp;
+<a href="#need"><b>需要什么</b></a> &nbsp;
+<a href="#works"><b>支持的工具</b></a> &nbsp;
+<a href="#privacy"><b>隐私</b></a> &nbsp;
+<a href="#questions"><b>常见问题</b></a>
+</p>
+
 Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都接到同一个 Brain 上，而这个 Brain 就在你的 Mac 里。无论打开 Mac 应用、手机还是终端，你接上的都是同一段对话。 **[两分钟试一试](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="书桌上的小型 Mac，显示器和手机上运行着 Helios"></picture>
 
 <p align="center"><sub>桌面场景由 AI 生成，屏幕上的应用是真实的，使用示例数据。</sub></p>
+
+<a id="do"></a>
 
 ## 你可以交给它的事
 
@@ -55,6 +66,17 @@ Helios 把聊天、编程智能体、笔记、日历、邮件和市场行情都�
 打开一个文件夹，项目聊天就会在里面工作，可以使用 Claude、Codex、本地模型或其他编程工具。它带有检查点、Git 审查、终端和后续消息队列。工具支持时，运行途中也能调整方向。
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="项目聊天：一个请求、它带来的代码改动和接下来的步骤"></picture>
+
+### 也可以留在终端里
+
+在任意文件夹运行 `helios`，连接的都是同一个 Brain。修改文件或运行命令之前，它会先问你。加上 `-p` 就能在脚本里使用。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Helios 终端客户端：修改文件和运行测试之前先询问，然后说明改了什么"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Marcus 周五生日，你们已经五周没见了。点一下就能得到一份�
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="所有正在运行或等待的任务"></picture><br>所有正在运行或等待的任务</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="求职申请与截止日期"></picture><br>求职申请与截止日期</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## 清楚什么会离开你的 Mac
 
 每个请求在执行之前，Helios 都会按这些规则检查。
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+打开后，按 `⌘K` 搜索，打开 **Agents** 逛逛智能体之城，在 **Settings** 里更换外观。
+
 ## 正式运行
 
 先启动 Brain，再在另一个终端窗口中构建并打开 Mac 应用。这些命令默认使用 Homebrew 安装的 `node@24`。
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+要使用 `helios` 命令，请在克隆的文件夹里运行下面这行。`~/.local/bin` 需要在 `PATH` 中。
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 笔记默认保存在 `~/Helios/Vault`，可以用 `HELIOS_VAULT` 更改。如果该文件夹位于 Git 仓库或云同步文件夹中，Brain 会拒绝启动。本地模型、语音和外部服务都是可选的，需要分别设置。手机访问、备份和登录时自动启动请参阅 [`ops/README.md`](../../ops/README.md)。
+
+<a id="need"></a>
+
+## 用到什么再装什么
+
+不必一次全部配置好。除非另有说明，每一行都不依赖下面的内容。
+
+| 你添加 | 你得到 |
+| --- | --- |
+| 什么都不加 | 使用示例数据的完整应用 |
+| 已登录的 `claude` 或 `codex` 命令 | 聊天、项目聊天、`/debate` 和终端客户端 |
+| `llama-server` 和一个本地模型 | 私密笔记、晨间简报、邮件摘要，以及离线时的回答 |
+| Google 登录 | 日历和文档。邮件还需要本地模型 |
+| Tailscale | 手机上的 Helios，支持通行密钥和提醒 |
+| Whisper 和 Kokoro，或 Voicebox | 语音输入和语音回复，全部在你的 Mac 上处理 |
+
+<a id="works"></a>
+
+## 配合你已经在用的工具
+
+| 用途 | 支持 |
+| --- | --- |
+| 聊天 | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| 编程 | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| 代码审查 | GitHub, GitLab, Bitbucket |
+| 日常 | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| 健康 | Apple Health, Strava, Garmin |
+| 财务与项目 | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| 语音 | Whisper, Kokoro, Voicebox |
+
+除 Google 日历和 Gmail 外，已连接的服务都是只读的。只有在你编辑或批准时，Helios 才会写入这两项。
+
+<a id="questions"></a>
+
+## 常见问题
+
+<details>
+<summary><b>需要付费吗？</b></summary>
+
+Helios 本身没有订阅费。它通过官方命令行工具使用你已有的 Claude 和 ChatGPT 套餐，也可以使用 Mac 上的模型，或 Groq、Gemini 和 OpenRouter 的免费额度。它从不索要 Anthropic 或 OpenAI 的 API 密钥。
+
+</details>
+
+<details>
+<summary><b>需要什么样的 Mac？</b></summary>
+
+使用云端模型时，能运行 macOS 和 Node.js 24 即可。本地模型需要与其大小相当的内存：默认模型的下载大小为 111 GB，你也可以在应用里从 Hugging Face 选择更小的 GGUF 模型。
+
+</details>
+
+<details>
+<summary><b>达到套餐上限会怎样？</b></summary>
+
+选择 **Auto** 时，Helios 会改用本地模型；如果没有加载本地模型，则改用免费服务。如果你指定了 Claude 或 Codex，它会等到额度重置。
+
+</details>
+
+<details>
+<summary><b>可以离线使用吗？</b></summary>
+
+可以，只要加载了本地模型。聊天、笔记和搜索照常工作，各项服务会在恢复联网后同步。
+
+</details>
+
+<details>
+<summary><b>智能体会不经询问就改我的文件吗？</b></summary>
+
+项目默认在修改文件和运行命令之前先询问，你可以为每个项目调整。在你用 `ops/grant-folder.sh` 授权的文件夹里，Cursor、OpenCode、Hermes 和 Antigravity 无需询问即可工作。
+
+</details>
+
+<details>
+<summary><b>支持 Windows 或 Linux 吗？</b></summary>
+
+不支持。Brain 依赖 macOS 沙盒。不过你可以在 Tailscale 网络中的其他设备上用浏览器打开 Helios。
+
+</details>
+
+<details>
+<summary><b>Brain 启动不了，该检查什么？</b></summary>
+
+确认 `node --version` 显示 24，并且知识库不在 Git 仓库或同步文件夹里。终端会显示具体原因。启动后，`curl -s 127.0.0.1:4100/api/health` 会有响应。
+
+</details>
 
 ## 检查你的改动
 

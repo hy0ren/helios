@@ -80,11 +80,11 @@
     settle();
   }
   /* Writes to the brain (calendar edits, approvals, sends): session header, brain's own error text on failure. */
-  H.call = async (method, path, body, headers) => {
-    const r = await fetch(path, { method, credentials: 'same-origin', cache: 'no-store',
+  H.call = async (method, path, body, headers, signal) => {
+    const r = await fetch(path, { method, signal, credentials: 'same-origin', cache: 'no-store',
       headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), headers), body: body === undefined ? undefined : JSON.stringify(body) });
     if (r.status === 401) { expired(); throw new Error('Signed out'); }
-    const j = await r.json().catch(() => ({}));
+    const j = await r.json().catch(e => { if (signal?.aborted) throw e; return {}; });
     if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
     return j;
   };

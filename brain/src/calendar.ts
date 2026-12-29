@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { Note } from './vault.ts';
-import { localDay } from './dates.ts';
+import { localDay, two } from './dates.ts';
 
 export type Cal = 'personal' | 'training' | 'school' | 'social';
 export interface CalendarEvent { date: string; s: number | null; e: number | null; allDay: boolean; title: string; cal: Cal; loc: string; notes: string; repeat: 'none' | 'daily' | 'weekly' }
 export interface CalendarConfig { googleId: string; name: string; cal: Cal }
 export const CALS: Cal[] = ['personal', 'training', 'school', 'social'];
 
-const two = (n: number) => String(n).padStart(2, '0');
 // Composite identity: the same event id can exist in two calendars.
 export const eventId = (calendarId: string, googleId: string) => 'ev-' + createHash('sha256').update(JSON.stringify([calendarId, googleId])).digest('hex').slice(0, 32);
 const eventPath = (id: string, date: string) => `Calendar/${date.slice(0, 4)}/${date.slice(5, 7)}/${id}.md`;
@@ -119,7 +118,7 @@ const at = (date: string, minutes: number) => {
   const [y, mo, d] = date.split('-').map(Number), when = new Date(y, mo - 1, d, 0, minutes);
   return `${localDay(when)}T${two(when.getHours())}:${two(when.getMinutes())}:00${offset(when)}`;
 };
-const addDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
+export const addDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
 const nextDay = (date: string) => addDays(date, 1);
 const daysFrom = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
@@ -129,9 +128,10 @@ export function validEvent(v: any): v is CalendarEvent {
     && ['none', 'daily', 'weekly'].includes(v.repeat)
     && (v.allDay ? v.s === null && v.e === null : Number.isInteger(v.s) && Number.isInteger(v.e) && v.s >= 0 && v.e <= 1440 && v.s < v.e);
 }
-// Event → Google request body (insert/patch). Times carry the Studio's local offset.
+// Event → Google request body (insert/patch). Times carry the Studio's local offset; Google also needs a zone name to repeat one.
 export function toGoogle(ev: CalendarEvent): Record<string, unknown> {
-  const time = ev.allDay ? { start: { date: ev.date }, end: { date: nextDay(ev.date) } } : { start: { dateTime: at(ev.date, ev.s!) }, end: { dateTime: at(ev.date, ev.e!) } };
+  const zone = ev.repeat === 'none' ? {} : { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  const time = ev.allDay ? { start: { date: ev.date }, end: { date: nextDay(ev.date) } } : { start: { dateTime: at(ev.date, ev.s!), ...zone }, end: { dateTime: at(ev.date, ev.e!), ...zone } };
   return { summary: ev.title, location: ev.loc, description: ev.notes, ...time,
     recurrence: ev.repeat === 'none' ? [] : [`RRULE:FREQ=${ev.repeat.toUpperCase()}`] };
 }
@@ -139,22 +139,29 @@ export function toGoogle(ev: CalendarEvent): Record<string, unknown> {
 // An edit as a PATCH carrying only what changed, so Google keeps what Helios doesn't model: a multi-day span and the
 // full recurrence rule (BYDAY, UNTIL, EXDATE). Moving only the date shifts the original end by the same days.
 export function patchFor(fm: Record<string, any>, ev: CalendarEvent): Record<string, unknown> {
-  const body = toGoogle(ev), was = wire(fm), sameTimes = ev.allDay === was.allDay && ev.s === was.s && ev.e === was.e;
-  if (sameTimes && ev.date === was.date) { delete body.start; delete body.end; }
+  const was = wire(fm), sameTimes = ev.allDay === was.allDay && ev.s === was.s && ev.e === was.e;
+  // The zone goes along only when the event starts to repeat: a series Google already has keeps its own.
+  const starts = ev.repeat !== was.repeat && ev.repeat !== 'none', body = toGoogle(starts ? ev : { ...ev, repeat: 'none' }) as Record<string, any>;
+  if (sameTimes && ev.date === was.date && (ev.allDay || !starts)) { delete body.start; delete body.end; }
   else if (sameTimes && ev.allDay && typeof fm.endDate === 'string') body.end = { date: addDays(fm.endDate, daysFrom(was.date, ev.date)) };
   else if (sameTimes && typeof fm.endAt === 'string') {
     const end = new Date(fm.endAt), at0 = localDay(end);
-    body.end = { dateTime: at(addDays(at0, daysFrom(was.date, ev.date)), end.getHours() * 60 + end.getMinutes()) };
+    body.end = { ...body.end, dateTime: at(addDays(at0, daysFrom(was.date, ev.date)), end.getHours() * 60 + end.getMinutes()) };
   }
+  // A patch merges into what Google has, so the other kind of time has to be cleared by name.
+  if (ev.allDay !== was.allDay) for (const k of ['start', 'end']) body[k] = { ...body[k], [ev.allDay ? 'dateTime' : 'date']: null };
   if (ev.repeat === was.repeat) delete body.recurrence;
   return body;
 }
 const wire = (fm: Record<string, any>): CalendarEvent => ({ date: fm.date, s: fm.s ?? null, e: fm.e ?? null, allDay: !!fm.allDay, title: fm.title, cal: fm.cal, loc: fm.loc ?? '', notes: fm.notes ?? '', repeat: fm.repeat ?? 'none' });
-// A repeating event's record carries the days it falls on, two years either way, so the app and the briefing agree.
+// The record of an event that repeats or lasts several days carries the days it falls on, two years either way, so the app and the briefing agree.
 const YEARS = 2 * 366;
 export function eventRecord(n: Note): object {
   const ev = wire(n.fm), today = localDay(), repeats = !!n.fm.rrule || ev.repeat !== 'none';
-  return { id: n.fm.id, ...ev, ...(repeats ? { on: occurrences(n.fm, addDays(today, -YEARS), addDays(today, YEARS)) } : {}), createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: n.fm.source?.kind ?? 'vault', ref: n.path } };
+  const from = addDays(today, -YEARS), to = addDays(today, YEARS), long = ev.allDay && typeof n.fm.endDate === 'string' ? Math.min(daysFrom(ev.date, n.fm.endDate), 366) : 1;
+  const starts = repeats ? occurrences(n.fm, from, to) : [ev.date];
+  const on = long > 1 ? [...new Set(starts.flatMap(d => Array.from({ length: long }, (_, i) => addDays(d, i))))].sort() : starts;
+  return { id: n.fm.id, ...ev, ...(repeats || long > 1 ? { on } : {}), createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: n.fm.source?.kind ?? 'vault', ref: n.path } };
 }
 export function proposalRecord(n: Note): object {
   return { id: n.fm.id, agent: n.fm.agent, why: n.fm.why, ev: { id: n.fm.id + '-ev', ...wire(n.fm.ev ?? {}) }, createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } };

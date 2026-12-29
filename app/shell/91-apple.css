@@ -56,7 +56,7 @@ body{font-optical-sizing:auto}
 
 /* ---------- typography: tracking tightens as type grows, leading tightens with it ---------- */
 .page-head h1{letter-spacing:-.012em}
-:where(.t-xl,.t-2xl,.stat.lg .stat-value){letter-spacing:-.02em;line-height:1.05}
+:where(.stat.lg .stat-value){letter-spacing:-.02em;line-height:1.05}
 :where(.stat-value){letter-spacing:-.015em}
 :where(.re-read b,.br-hero .n b){letter-spacing:-.025em}
 

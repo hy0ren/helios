@@ -2,6 +2,7 @@ import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
 import { TOOLS, WORKSPACES, workspaceProblem, type Agents, type AgentTool } from './agents.ts';
 import type { Approvals } from './approvals.ts';
+import { createQueue } from './queue.ts';
 
 // Buildings reuse a rendered style: the city art is fixed Blender work, never generated at runtime. Every model the New agent dialog offers must be here.
 const STYLES = ['clothing', 'print', 'career', 'research', 'slab', 'spire', 'rotunda', 'ziggurat', 'twin', 'drum', 'pavilion', 'needle', 'setback', 'cube', 'workshop', 'observatory', 'oval', 'terrace', 'relay', 'heli', 'cantilever', 'campus', 'hq'] as const;
@@ -28,8 +29,7 @@ const text = (v: unknown, max = 200): v is string => typeof v === 'string' && v.
 
 export function createCity(d: { vault: Vault; log: EventLog; agents: Agents; approvals?: Pick<Approvals, 'pending'>; jobs: () => JobRow[];
   nextRun: (id: string) => string | null; makeWorkspace?: (id: string, workspace: string, tool: AgentTool) => Promise<void> }) {
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  const serial = createQueue();
 
   async function buildings(): Promise<Building[]> {
     const n = await d.vault.read(FILE).catch(() => null);

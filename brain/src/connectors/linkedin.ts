@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import type { Vault } from '../vault.ts';
 import type { Index } from '../index-db.ts';
-import { peopleNotes, personRecord } from '../people.ts';
+import { hash, peopleNotes, personRecord, safeName } from '../people.ts';
 import { normalizeEmail } from './contacts.ts';
 
 const MAX = 50 * 1024 * 1024;
@@ -43,8 +42,6 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-const safeName = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+/, '').trim().slice(0, 100) || 'Person';
 
 // Connections become People: a match (email, else full name) is left as Daniel has it; anyone new joins Professional network.
 export async function importLinkedIn(d: { vault: Vault; index: Pick<Index, 'upsert'> }, zip: Buffer): Promise<{ created: number; matched: number }> {

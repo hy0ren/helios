@@ -11,6 +11,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addPasskey, freePort } from './lib.mjs';
+import { Index } from '../../brain/src/index-db.ts';
+import { createNoteSearch } from '../../brain/src/note-search.ts';
+import { Vault } from '../../brain/src/vault.ts';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), NOTES = 3000;
 execFileSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')]);
@@ -31,6 +34,36 @@ async function p95(label, budget, run, n = 40) {
   const v = times.sort((a, b) => a - b)[Math.ceil(n * .95) - 1];
   console.log(`${label}: p95 ${v.toFixed(1)} ms (budget ${budget})`);
   assert.ok(v <= budget, `${label} took ${v.toFixed(1)} ms`);
+}
+
+/** Cited answers over 3,000 long notes (about 3,000 characters each): the usual single look at 50, then both ways into the second look at 200. */
+async function noteSearch() {
+  const notes = new Vault(join(work, 's')), index = new Index(':memory:');
+  await mkdir(join(notes.root, 'Perf'), { recursive: true });
+  const line = 'Lactate threshold training went well, so the tutoring prices can wait. Orbit and recovery notes follow the schedule we agreed on last week.\n';
+  const put = async (path, level = 'cloud', extra = '') => {
+    await writeFile(join(notes.root, path), `---\nid: ${path.slice(5, -3)}\ntype: note\nsensitivity: ${level}\n---\n${line.repeat(22)}${extra}`);
+    index.upsertNote(await notes.read(path));
+  };
+  for (let i = 0; i < NOTES; i++) await put(`Perf/n${i}.md`);
+  let looks = 0;
+  const search = createNoteSearch({ index: { matches: (...args) => { looks++; return index.matches(...args); } }, vault: notes });
+  const measure = (label, budget, question, want) => p95(label, budget, async () => {
+    looks = 0;
+    const found = await search(question, { local: false });
+    assert.deepEqual({ looks, passages: found.passages.length, private: found.private }, want);
+    return { status: 200, text: '' };
+  });
+  const all = 'lactate threshold training tutoring prices orbit recovery schedule';
+  await measure('note search for an answer', 50, all, { looks: 1, passages: 5, private: 0 });
+  // Worst case: the whole first look is private, so all 200 are read.
+  const first = index.matches(all.split(' '), 50).map(n => n.path);
+  for (const path of first) await put(path, 'local');
+  await measure('note search past private notes', 150, all, { looks: 2, passages: 5, private: 50 });
+  for (const path of first) await put(path);
+  // Three of these eight words are everywhere and a fourth is in three notes, so almost every candidate is dropped unread.
+  for (let i = 0; i < 3; i++) await put(`Perf/n${i}.md`, 'cloud', 'Marathon.\n');
+  await measure('note search with few matches', 100, 'lactate threshold training marathon sourdough mortgage passport telescope', { looks: 2, passages: 3, private: 0 });
 }
 
 async function phone(port) {
@@ -144,6 +177,7 @@ try {
   await p95('create note', 300, i => call('POST', '/api/notes', { folder: `${space.id}/${space.pages[0].id}`, title: `Perf ${i}`, body: 'Body' }));
   await p95('trash list', 150, () => call('GET', '/api/trash'));
   await phone(port);
+  await noteSearch();
   console.log('perf: PASS');
 } finally {
   brain.removeAllListeners('exit');

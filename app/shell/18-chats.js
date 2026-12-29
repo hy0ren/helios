@@ -72,20 +72,7 @@
     if (H.workspace) sec.tree.unshift({ add: 'ws-chat', label: 'New chat' }, { add: 'ws-invisible', label: 'New invisible chat' });
     sec.def = (open[0] || list[0])?.id || 'start';
     if (H.buildTree && H.current.section) H.buildTree(false, false);
-    if (!H.workspace && H.current.section === 'chats' && H.current.page !== 'start' && !list.some(c => c.id === H.current.page)) H.navigate('chats', sec.def);
   };
   H.on('data', ({ type }) => { if (type === 'chats' && H.live) H.chatsTree(); });
   H.on('prefs', ({ key }) => { if (key === 'workingGroup' && H.live) H.chatsTree(); });
-  /* the start page lists the same chats as Recent, with where each one left off */
-  const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
-  const last = c => c.sub || (Array.isArray(c.messages) && c.messages.length ? String(c.messages[c.messages.length - 1].text || '').slice(0, 140) : '');
-  H.addViews('chats', { start: { live: true, render: () => {
-    const { h } = H, pids = new Set(H.workspace?.projects?.().map(p => p.id) || []), list = chats(pids).filter(c => !c.archived);
-    const start = h.button('New chat', { variant: 'primary', icon: 'plus', attrs: 'data-start-chat' });
-    if (!list.length) return h.pageHead('Chats', 'Everything you talk about with Helios, in one place.') + h.empty('No chats yet. Start one here or in the Helios panel.', start);
-    return h.pageHead('Chats', 'Everything you talk about with Helios, in one place.', start) + h.group('', list.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).map(c =>
-      h.lrow(h.esc(c.title || 'Untitled chat'), h.esc(last(c)), `<span class="num">${when(c.updatedAt)}</span>`,
-        { href: '#/chats/' + encodeURIComponent(c.id), cls: 'ch-row', lead: `<span class="ch-ic">${H.icon(c.pinned ? 'pin' : 'message')}</span>` })).join(''));
-  },
-    mount(el) { el.addEventListener('click', e => { if (e.target.closest('[data-start-chat]')) H.panel.ask('', { title: 'New chat' }); }); } } });
 })();

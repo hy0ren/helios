@@ -8,7 +8,7 @@ import { projectActionReceipts } from './terminal/action-receipts.mjs';
 import { terminalHistory } from './terminal/history.mjs';
 import { createScreen } from './terminal/screen.mjs';
 import { findProjectServers } from './terminal/servers.mjs';
-import { nativeBounds } from './native-view.mjs';
+import { lockSession, nativeBounds } from './native-view.mjs';
 
 const asset = new URL('./terminal/index.html', import.meta.url);
 const preload = fileURLToPath(new URL('./terminal/preload.cjs', import.meta.url));
@@ -54,15 +54,7 @@ function plainOutput() {
 
 export function registerProjectTerminals({ app, getWindow, isMainPage, folder, reportWorktreeSetup, confirmBackgroundActions, copyText = text=>clipboard.writeText(text) }) {
   const terminalSession = session.fromPartition('helios-project-terminal');
-  terminalSession.setPermissionRequestHandler((_wc,_name,done)=>done(false));
-  terminalSession.setPermissionCheckHandler(()=>false);
-  terminalSession.setDevicePermissionHandler(()=>false);
-  terminalSession.setDisplayMediaRequestHandler((_request,done)=>done({}));
-  terminalSession.on('will-download',event=>event.preventDefault());
-  for (const name of ['select-hid-device','select-usb-device']) {
-    terminalSession.on(name,(event,_device,done)=>{event.preventDefault(); done();});
-  }
-  terminalSession.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
+  lockSession(terminalSession);
   const entries = new Map(), ownerVersions = new WeakMap(), shells = new Set();
   const userData = app.getPath('userData');
   const actions = projectActions(userData);

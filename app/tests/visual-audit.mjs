@@ -118,7 +118,7 @@ try {
         }), 'preference switch thumb stays inside its track');
       }
       if (route.join('/') === 'settings/models' && width === 390) {
-        const toggle = page.locator('.settings-dlg .set-switch').first();
+        const toggle = page.locator('.settings-dlg .set-pref-switch').first();
         await toggle.waitFor();
         assert(await toggle.evaluate(n => n.offsetWidth >= 44 && n.offsetHeight >= 26 &&
           n.getBoundingClientRect().top < n.closest('.lrow').querySelector('.lrow-main').getBoundingClientRect().bottom),

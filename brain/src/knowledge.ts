@@ -3,11 +3,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { lstat, realpath, stat, statfs, readFile, writeFile, mkdir, rename, unlink, open, link } from 'node:fs/promises';
-import { dirname, resolve, relative, isAbsolute, sep, join } from 'node:path';
+import { dirname, resolve, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { XMLParser, XMLValidator, XMLBuilder } from 'fast-xml-parser';
 import type { Vault } from './vault.ts';
+import { inside } from './harness/scope.ts';
 import catalog from '../../tools/knowledge/catalog.json' with { type: 'json' };
 
 export interface KnowledgeHit { lib: string; t: string; s: string; m: string; ref: string }
@@ -35,7 +36,6 @@ function text(v: unknown): string {
   return Object.entries(v).filter(([k]) => !k.startsWith('@_')).map(([, child]) => array(child).map(text).join(' ')).join(' ');
 }
 const plain = (v: unknown) => text(v).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-const inside = (root: string, file: string) => { const r = relative(root, file); return r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r); };
 async function ancestor(path: string): Promise<string> {
   try { return await realpath(path); }
   catch (e) {

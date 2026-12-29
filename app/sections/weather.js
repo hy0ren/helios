@@ -203,13 +203,6 @@
     const sy = Math.max(-1.1, Math.min(1.1, Math.cos(az) * run * .28)) || -.1;
     return { sy, sk: Math.max(-60, Math.min(60, Math.sin(az) * run * 25)) * (sy < 0 ? 1 : -1), a: src === sky.sun ? .5 : .24 };
   }
-  /* the same light for everything else on the page: drop shadows slant away from it, highlights sit on its side, and the
-     week's columns lay a short shadow on the ground */
-  function lightVars(sky) {
-    const L = castOf(sky), src = !sky ? null : sky.sun.altitude > SUN_HORIZON ? sky.sun : sky.moon.altitude > 0 ? sky.moon : null;
-    const side = src ? Math.sin(src.azimuth * RAD) : 0, run = src ? Math.min(1 / Math.tan(Math.max(src.altitude, 5) * RAD), 5) : .3;
-    return `--wx-sx:${(side * run * 4).toFixed(1)}px;--wx-sy:${(4 + run * 1.2).toFixed(1)}px;--wx-sa:${L.a};--wx-hl:${side > .1 ? 2 : side < -.1 ? -2 : 0}px;--wx-sk:${L.sk.toFixed(1)}deg;--wx-cy:${(L.sy * .25).toFixed(3)}`;
-  }
   /* compass panorama: east at the left, south in the middle, west at the right; the horizon sits at 60% */
   const disc = (p) => !p || p.altitude < -8 ? '' : `--wx-x:${(6 + 88 * p.azimuth / 360).toFixed(3)}%;--wx-y:${(60 - 54 * p.altitude / 90).toFixed(3)}%;--wx-v:visible`;
 
@@ -549,13 +542,12 @@
         b.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)${side === 'flip' ? ' translateX(calc(20px - 100%))' : ''}`;
       });
     }
-    const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     /* animate the viewBox rectangle itself (left, top, width), so zoom and pan arrive together */
     function go(k, cx, cy) {
       cancelAnimationFrame(raf);
       k = Math.min(KMAX, Math.max(1, k));
       const to = { k, x: cx - M.w / k / 2, y: cy - M.h / k / 2 }, from = { w: M.w / v.k, x: v.x, y: v.y };
-      if (still()) { Object.assign(v, to); return draw(); }
+      if (H.motion.reduced()) { Object.assign(v, to); return draw(); }
       const t0 = performance.now(), ease = (t) => 1 - Math.pow(1 - t, 3);
       const step = (now) => {
         const t = Math.min(1, (now - t0) / 260), e = ease(t), w = from.w + (M.w / k - from.w) * e;
@@ -690,7 +682,7 @@
       `<div class="wxs-timeline"><div class="wxs-stakes">${stakes(D)}</div><input type="range" class="wxs-scrub" min="0" max="96" step="1" value="0" aria-label="Time in the next ${Math.round(D.span / 3600)} hours" aria-valuetext="${esc(frame(D, 0).aria)}"></div>` +
       `<div class="wxs-under"><span class="wxs-at num">Now</span><dl class="wxs-facts">${facts(first)}</dl></div></section>`;
     const days = first.days && first.days.length ? h.panel(`Next ${first.days.length} days`, esc(first.city), `<div class="wx-week">${week(first)}</div>`, { status: 'none', cls: 'wx-days' }) : '';
-    return `<div class="wxs-page" style="${lightVars(skyPositions(first.lat, first.lon, Date.now()))}">${lead}</div><div class="stack wx-below">${days}${cityBoard(cities, first)}</div>`;
+    return `<div class="wxs-page">${lead}</div><div class="stack wx-below">${days}${cityBoard(cities, first)}</div>`;
   }
   H.addViews('briefing', { weather: {
     live: true,

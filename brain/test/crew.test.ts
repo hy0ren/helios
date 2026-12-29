@@ -112,6 +112,15 @@ test('who may use it: only the crew, one task to the orchestrator and lead, neve
   const g = await setup([def('hermes', 'hermes'), def('orchestrator', 'local-general')]);
   await g.comms.post('dm-hermes', { text: 'go' }); await beat();
   assert.match((await g.crew(g.runner.find('hermes'), [one('a')]) as any).answers[0].reason, /stay with Daniel/);
+  // The other way round: a local orchestrator or lead may have read local-only notes, and its crew runs in the cloud.
+  for (const id of ['orchestrator', 'lead']) {
+    const l = await setup([def('orchestrator', id === 'orchestrator' ? 'local-general' : 'claude'), def('lead', id === 'lead' ? 'local-coder' : 'claude')]);
+    await l.comms.post(`dm-${id}`, { text: 'go' }); await beat();
+    // Raced: without the refusal this waits for the job it wrongly started.
+    const r = await Promise.race([l.crew(l.runner.find(id), [one('x')]), beat().then(() => ({ reason: 'started' }))]);
+    assert.match(String(r.reason), /local model/, id);
+    assert.equal(l.runner.jobs.size, 1);
+  }
 });
 
 test('limits and trimming', async () => {

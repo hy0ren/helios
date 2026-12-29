@@ -1,5 +1,5 @@
 import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
-import { mirror } from './mirror.ts';
+import { held, mirror } from './mirror.ts';
 
 // Google Docs from Drive as plain text, read only, through the Google sign-in's optional Drive scope.
 // Other file types (Sheets, PDFs, uploads) aren't copied yet.
@@ -32,11 +32,10 @@ export function createGdrive(o: { token: () => Promise<string>; fetch?: typeof f
         if (docs.length > MAX_DOCS) throw new Error('Drive has more Docs than Helios copies');
       } while (page);
       // Only a Doc changed since the copy Helios holds is exported again.
-      const held = new Map((await vault.list(FOLDER)).filter(n => (n.fm.source as any)?.kind === 'service' && String((n.fm.source as any).ref).startsWith(REF + ':'))
-        .map(n => [String((n.fm.source as any).ref).slice(REF.length + 1), n]));
+      const copies = await held(vault, FOLDER, REF);
       const items = [];
       for (const d of docs) {
-        const prior = held.get(d.id);
+        const prior = copies.get(d.id);
         const body = prior && prior.fm.modified === d.modifiedTime ? prior.body
           : (await (await call(`${API}/${d.id}/export?mimeType=text%2Fplain`)).text()).replace(/^﻿/, '').replace(/\r\n/g, '\n').trim().slice(0, MAX_TEXT) + '\n';
         items.push({ key: d.id, title: d.name.slice(0, 200), fm: { modified: d.modifiedTime, link: `https://docs.google.com/document/d/${d.id}` }, body });

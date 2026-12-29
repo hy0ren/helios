@@ -404,7 +404,6 @@
   /* ================= Live: Herald's notes from the brain ================= */
   /* Today, This week, 2026 so far and past days render the briefing notes Herald writes into the vault
      (Briefings/Daily, Weekly, Yearly). Nothing here is sample data; a missing note says when the next one comes. */
-  const KINDS = ['Daily', 'Weekly', 'Yearly'];
   const LS = () => S().live || (S().live = { notes: {}, loading: {}, errors: {}, generation: 0 });
   let refreshTimer;
   function invalidate(defer = false) {
@@ -530,7 +529,6 @@
   }
 
   /* ================= behaviour ================= */
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   function mount(el) {
     const stopPriorities = H.live && H.current.page === 'today' ? H.briefingPriorities.mount(el) : null;
     const onClick = (e) => {
@@ -557,7 +555,7 @@
         st.open = st.open === b.dataset.id ? null : b.dataset.id;
         H.rerender();
         const d = st.open && el.ownerDocument.getElementById('br-d-' + st.open);
-        if (d) d.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+        if (d) d.scrollIntoView({ block: 'nearest', behavior: H.motion.reduced() ? 'auto' : 'smooth' });
       } else if (act === 'send') {
         const m = MAIL.find(x => x.id === b.dataset.id);
         if (!m || !H.policy.execute('triage','send',{approved:true,detail:'Send reply to '+m.from},()=>{ st.sent[m.id] = '9:52 AM'; st.open = null; }).ok) return;

@@ -175,8 +175,9 @@ test('diffs never show a literal secret, in the plan, the approval or its notifi
 
 test('records extract SKILL.md descriptions and non-secret MCP metadata', async () => {
   const f = await setup();
-  await f.master.writeSkill('frontmatter-skill', '---\nname: frontmatter-skill\ndescription: Tailors resumes without inventing experience.\n---\n# Ignored\n');
-  await f.master.writeSkill('prose-skill', '# Heading\n\nExports notes cleanly to Markdown.\n');
+  const writeSkill = async (name: string, body: string) => { const dir = join(f.vault.root, 'Tools/skills', name); await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'SKILL.md'), body); };
+  await writeSkill('frontmatter-skill', '---\nname: frontmatter-skill\ndescription: Tailors resumes without inventing experience.\n---\n# Ignored\n');
+  await writeSkill('prose-skill', '# Heading\n\nExports notes cleanly to Markdown.\n');
   const m = await f.master.read();
   m.mcp.notion = { command: 'npx', args: ['-y', '@notionhq/notion-mcp-server'], env: { NOTION_TOKEN: 'keychain:mcp-notion-NOTION_TOKEN', LOG_LEVEL: 'info' } };
   await f.master.writeMcp(m.mcp);

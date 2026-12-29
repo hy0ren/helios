@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { parse } from 'yaml';
 import { FOLDERS, type Vault, type Note } from './vault.ts';
 import { moveToTrash } from './trash.ts';
+import { createQueue } from './queue.ts';
 import type { EventLog, Action } from './log.ts';
 import { decision, type Verdict } from './policy.ts';
 import { isSchedule } from './scheduler.ts';
@@ -114,7 +115,7 @@ export function agentRecord(n: Note): object {
   const d = toDef(n);
   if (typeof d === 'string') return {};
   return { id: d.id, n: d.n, b: d.b, fl: d.fl, role: d.role, s: d.paused ? 'off' : 'sched', tool: LABEL[d.tool], toolId: d.tool, model: d.model ?? '', effort: d.effort ?? '', read: d.paused ? 'Paused' : '',
-    builtIn: String(n.fm.source?.ref ?? '').startsWith('seed:'), task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), perms: Object.fromEntries([...ACTIONS].map(a => [a, decision(d, a as Action)])), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
+    task: d.brief.split('\n')[0], cadence: describeCadence(d.cadence), perms: Object.fromEntries([...ACTIONS].map(a => [a, decision(d, a as Action)])), grp: d.grp, next: '', last: ['', ''], uses: d.realm.tools.join(', '), paused: d.paused,
     createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } };
 }
 export const agentRecords = (n: Note): object[] => typeof toDef(n) === 'string' ? [] : [agentRecord(n)];
@@ -136,8 +137,7 @@ function agentPatch(input: unknown): Partial<Pick<AgentDef, 'paused' | 'limits' 
 export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string }) {
   let byId = new Map<string, AgentDef>();
   // One at a time: a reload that read the notes before a save would otherwise put the old limits back.
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  const serial = createQueue();
   const seedDir = d.seedDir ?? SEEDS;
 
   const REMOVED = 'System/RemovedAgents.md';
@@ -169,16 +169,19 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
     return true;
   }
 
+  // Comms reloads on every read, so a broken note is logged when it breaks, not each time.
+  let skipped = new Set<string>();
   async function load(): Promise<AgentDef[]> {
-    const next = new Map<string, AgentDef>();
+    const next = new Map<string, AgentDef>(), now = new Set<string>();
+    const skip = async (title: string) => { now.add(title); if (!skipped.has(title)) await d.log.append({ type: 'warn', title }); };
     const bad: string[] = [], notes = await d.vault.list('Agents', p => bad.push(p));
-    for (const p of bad) await d.log.append({ type: 'warn', title: `Skipped agent note ${p}: unreadable` });
+    for (const p of bad) await skip(`Skipped agent note ${p}: unreadable`);
     for (const n of notes) {
       const def = toDef(n);
-      if (typeof def === 'string') { await d.log.append({ type: 'warn', title: `Skipped agent note ${n.path}: ${def}` }); continue; }
+      if (typeof def === 'string') { await skip(`Skipped agent note ${n.path}: ${def}`); continue; }
       next.set(def.id, def);
     }
-    byId = next;
+    byId = next; skipped = now;
     return [...byId.values()];
   }
 
@@ -224,6 +227,6 @@ export function createAgents(d: { vault: Vault; log: EventLog; seedDir?: string 
   }
 
   return { seed, load: () => serial(load), patch: (id: string, input: unknown) => serial(() => patch(id, input)),
-    place: (id: string, b: string, fl: number) => serial(() => place(id, b, fl)), remove: (id: string) => serial(() => remove(id)), get: (id: string) => byId.get(id), list: () => [...byId.values()], note: (id: string) => byId.get(id)?.path };
+    place: (id: string, b: string, fl: number) => serial(() => place(id, b, fl)), remove: (id: string) => serial(() => remove(id)), get: (id: string) => byId.get(id), list: () => [...byId.values()] };
 }
 export type Agents = ReturnType<typeof createAgents>;

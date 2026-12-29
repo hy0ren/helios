@@ -82,6 +82,10 @@ Agents' grep and glob, and the project view's file and content search, run throu
 read-only sandbox as before. A regex or glob it can't match exactly, or a missing binary, falls back to the Node worker.
 Rebuild after pulling changes to `tools/file-search/`.
 
+## Code graph
+    npm ci --ignore-scripts --prefix tools/code-graph    # about 300 MB, once per checkout
+Coding agents run `tools/code-graph/graph.sh` to look up symbols, callers and impact before they grep. The brain doesn't use it.
+
 ## Event history filter
     bash tools/activity-filter/build.sh    # needs Rust (rustup); builds tools/activity-filter/bin/helios-activity-filter
 Large event logs can be filtered by this helper for activity, job, schedule, and team history. If the binary is

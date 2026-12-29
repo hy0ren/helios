@@ -149,7 +149,7 @@ tree.write(p,encoding='utf-8',xml_declaration=True)`, xml, temp, destination]);
       throw new AggregateError([error, ...failures], `Library publication failed; rollback failed. Recovery/staging files retained at remaining locations: ${[backup, oldXml, temp, xml, sourcePbf, stagedManifest].join(', ')}`);
     }
     throw error;
-  } finally { if (!recoveryFailed) await rm(stagedManifest, { force: true }); }
+  }
   console.log(`Ready: ${destination}`);
 } finally {
   process.off('SIGINT', onSignal);

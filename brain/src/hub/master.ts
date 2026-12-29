@@ -1,9 +1,10 @@
-import { mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Vault } from '../vault.ts';
 import type { Secrets } from '../secrets.ts';
+import { writeAtomic } from '../write-atomic.ts';
 import { copySkill, fingerprint, listSkillFiles, LIMIT_TEXT, TooLarge, type Listing } from './skill-files.ts';
 
 export interface McpServer { command?: string; args?: string[]; env?: Record<string, string>; url?: string }
@@ -25,11 +26,10 @@ export const SKILL_NAME = /^[\w-][\w.-]{0,79}$/;
 
 export function createMaster(d: { vault: Vault; secrets: Secrets }) {
   const text = async (rel: string) => readFile(await d.vault.resolve(rel), 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
-  // Atomic like every vault write: tmp file with wx, then rename.
   async function put(rel: string, body: string) {
-    const abs = await d.vault.resolve(rel), tmp = `${abs}.tmp-${process.pid}-${randomUUID()}`;
+    const abs = await d.vault.resolve(rel);
     await mkdir(dirname(abs), { recursive: true });
-    try { await writeFile(tmp, body, { flag: 'wx' }); await rename(tmp, abs); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+    await writeAtomic(abs, body);
   }
   async function read(): Promise<{ mcp: Record<string, McpServer>; skills: string[]; instructions: string | null }> {
     const mcp = JSON.parse(await text(MCP) ?? '{"mcpServers":{}}').mcpServers ?? {};
@@ -41,7 +41,6 @@ export function createMaster(d: { vault: Vault; secrets: Secrets }) {
     read,
     skill: (name: string) => text(`${SKILLS}/${name}/SKILL.md`),
     writeMcp: (mcp: Record<string, McpServer>) => put(MCP, JSON.stringify({ mcpServers: mcp }, null, 2) + '\n'),
-    writeSkill: (name: string, body: string) => put(`${SKILLS}/${name}/SKILL.md`, body),
     skillDir: async (name: string) => (SKILL_NAME.test(name) ? d.vault.resolve(`${SKILLS}/${name}`) : null),
     // A new skill's folder is built under a dot name the hub never lists, then renamed into place: never half there.
     async importSkill(name: string, src: string, want: Listing) {

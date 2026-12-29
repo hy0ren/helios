@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { realpath } from 'node:fs/promises';
 import { dirname, resolve, basename } from 'node:path';
@@ -79,4 +79,44 @@ export async function profile(scopes: string[], scratch: string | null, protecte
  ${policy.readPatterns.map(pattern => `(deny file-read* file-write* (regex ${quote(pattern)}))`).join('\n')}
  ${policy.writePatterns.map(pattern => `(deny file-write* (regex ${quote(pattern)}))`).join('\n')}`;
  return { source, node: runtime.node, bin: dev ? [`${dev}/usr/bin`] : [] };
+}
+
+// One sandboxed shell in its own process group: SIGTERM on abort or timeout, SIGKILL 150 ms later, output capped at `limit` characters.
+// `settled` is false once it was stopped or never started. Callers build the profile and check scopes.
+export function runSandboxed({ args, cwd, env, input, signal, timeoutMs, limit }: {
+ args: string[]; cwd: string; env: Record<string, string>; input?: string; signal: AbortSignal; timeoutMs: number; limit: number;
+}): Promise<{ ok: boolean; output: string; settled: boolean }> {
+ return new Promise(done => {
+  let output = '', truncated = false, finished = false, stopped = '';
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const child = spawn('/usr/bin/sandbox-exec', args, { cwd, detached: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], env });
+  const stop = (reason: string) => {
+   if (stopped) return;
+   stopped = reason;
+   try { process.kill(-child.pid!, 'SIGTERM'); } catch {}
+   killTimer = setTimeout(() => { try { process.kill(-child.pid!, 'SIGKILL'); } catch {} }, 150);
+  };
+  const abort = () => stop('Aborted');
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
+  const timer = setTimeout(() => stop('Timed out'), timeoutMs);
+  const append = (buffer: Buffer) => {
+   const chunk = buffer.toString();
+   if (output.length + chunk.length > limit) truncated = true;
+   output = (output + chunk).slice(0, limit);
+  };
+  child.stdout!.on('data', append); child.stderr!.on('data', append);
+  child.stdin?.on('error', () => {});
+  child.stdin?.end(input);
+  const finish = (ok: boolean, error?: string) => {
+   if (finished) return;
+   finished = true;
+   clearTimeout(timer); signal.removeEventListener('abort', abort);
+   if (!stopped && killTimer) clearTimeout(killTimer);
+   const suffix = (truncated ? '\n[output truncated]' : '') + (stopped ? '\n' + stopped : '') + (error ? '\n' + error : '');
+   done({ ok: ok && !stopped, output: (output + suffix).slice(0, 30000), settled: !stopped && !error });
+  };
+  child.on('error', error => finish(false, 'Sandbox startup failed: ' + error.message));
+  child.on('close', code => finish(code === 0));
+ });
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { projectChatId } from './project-references.ts';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_FILE = 10 * 1024 * 1024;
@@ -35,7 +36,7 @@ function displayName(name: string) {
 
 export function projectAttachmentStore(dataDir: string) {
   async function directory(session: string) {
-    if (typeof session !== 'string' || !session.startsWith('chat-') || !uuid.test(session.slice(5))) throw Error('Invalid project session');
+    if (typeof session !== 'string' || !projectChatId.test(session)) throw Error('Invalid project session');
     const root = join(dataDir, 'project-attachments'), dir = join(root, session);
     await privateDir(root);
     await privateDir(dir);

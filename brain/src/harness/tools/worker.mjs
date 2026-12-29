@@ -41,16 +41,20 @@ async function* lines(path) {
   if (pending) yield pending.slice(0, 16000);
  } finally { stream.destroy(); }
 }
+async function readUpTo(file, max) {
+ const bytes = Buffer.alloc(max);
+ let length = 0;
+ while (length < max) {
+  const { bytesRead } = await file.read(bytes,length,max-length,null);
+  if (!bytesRead) break;
+  length += bytesRead;
+ }
+ return {bytes,length};
+}
 async function boundedRead(path) {
  const file = await open(path, 'r');
  try {
-  const bytes = Buffer.alloc(MAX_BYTES + 1);
-  let length = 0;
-  while (length < bytes.length) {
-   const result = await file.read(bytes, length, bytes.length - length, null);
-   if (!result.bytesRead) break;
-   length += result.bytesRead;
-  }
+  const {bytes,length} = await readUpTo(file,MAX_BYTES + 1);
   if (length > MAX_BYTES) throw new Error('File exceeds 2000000-byte edit budget');
   return bytes.subarray(0, length).toString('utf8');
  } finally { await file.close(); }
@@ -106,13 +110,7 @@ async function projectView() {
          const stat = await file.stat();
          if (!stat.isFile() || stat.nlink !== 1 || await safe(child) !== child) continue;
          if (stat.size > PROJECT_FILE_BYTES) { capped = true; continue; }
-         const bytes = Buffer.alloc(stat.size + 1);
-         let length = 0;
-         while (length < bytes.length) {
-          const part = await file.read(bytes,length,bytes.length-length,null);
-          if (!part.bytesRead) break;
-          length += part.bytesRead;
-         }
+         const {bytes,length} = await readUpTo(file,stat.size + 1);
          bytesScanned += length;
          if (length > stat.size) { capped = true; continue; }
          if (bytesScanned > 5_000_000) { capped = stop = true; break; }
@@ -182,13 +180,7 @@ async function readProjectFile(write = false) {
   const info = await file.stat({bigint:true});
   if (!info.isFile() || info.nlink !== 1n) throw Error('Only regular project files can be previewed');
   if (/\.(pdf|zip)$/i.test(target)) return {info,view:{binary:true,truncated:info.size>BigInt(PROJECT_FILE_BYTES)}};
-  const bytes = Buffer.alloc(PROJECT_FILE_BYTES + 1);
-  let length = 0;
-  while (length < bytes.length) {
-   const { bytesRead } = await file.read(bytes,length,bytes.length-length,null);
-   if (!bytesRead) break;
-   length += bytesRead;
-  }
+  const {bytes,length} = await readUpTo(file,PROJECT_FILE_BYTES + 1);
   if (await safe(target,write) !== target) throw Error('Outside the working folder');
   if (fileStamp(await lstat(target,{bigint:true})) !== fileStamp(info)) throw changed();
   const truncated = length === bytes.length, preview = bytes.subarray(0,Math.min(length,bytes.length-1));

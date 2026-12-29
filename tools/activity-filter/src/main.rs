@@ -45,16 +45,9 @@ fn keep(row: &[u8], mode: Mode) -> bool {
     }
 }
 
-fn filter(
-    mut input: impl BufRead,
-    mut output: impl Write,
-    mode: Mode,
-    framed: bool,
-) -> io::Result<()> {
-    if framed {
-        output.write_all(HEADER)?;
-        output.write_all(b"\n")?;
-    }
+fn filter(mut input: impl BufRead, mut output: impl Write, mode: Mode) -> io::Result<()> {
+    output.write_all(HEADER)?;
+    output.write_all(b"\n")?;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -63,41 +56,35 @@ fn filter(
         }
         let terminated = line.ends_with(b"\n");
         let row = line.strip_suffix(b"\n").unwrap_or(&line);
-        if framed && (row == HEADER || row == TRAILER) {
+        if row == HEADER || row == TRAILER {
             continue;
         }
         if keep(&line, mode) {
             output.write_all(&line)?;
-            if framed && !terminated {
+            if !terminated {
                 output.write_all(b"\n")?;
             }
         }
     }
-    if framed {
-        output.write_all(TRAILER)?;
-        output.write_all(b"\n")?;
-    }
+    output.write_all(TRAILER)?;
+    output.write_all(b"\n")?;
     output.flush()
 }
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let out = io::BufWriter::new(io::stdout().lock());
-    let (mode, framed) = match args.as_slice() {
-        [] => (Mode::Activity, false),
-        [flag, name] if flag == "--stream-v1" => {
-            let mode = match name.as_str() {
-                "jobs" => Mode::Jobs,
-                "schedule" => Mode::Schedule,
-                "team" => Mode::Team,
-                "activity" => Mode::Activity,
-                _ => std::process::exit(3),
-            };
-            (mode, true)
-        }
+    let mode = match args.as_slice() {
+        [flag, name] if flag == "--stream-v1" => match name.as_str() {
+            "jobs" => Mode::Jobs,
+            "schedule" => Mode::Schedule,
+            "team" => Mode::Team,
+            "activity" => Mode::Activity,
+            _ => std::process::exit(3),
+        },
         _ => std::process::exit(3),
     };
-    filter(io::stdin().lock(), out, mode, framed)
+    filter(io::stdin().lock(), out, mode)
 }
 
 #[test]
@@ -114,15 +101,16 @@ fn stream_modes_preserve_escaped_keys_and_order() {
         (Mode::Team, vec![2, 4]),
     ] {
         let mut out = Vec::new();
-        filter(&input[..], &mut out, mode, false).unwrap();
-        let lines: Vec<_> = input.split_inclusive(|b| *b == b'\n').collect();
+        filter(&input[..], &mut out, mode).unwrap();
+        let lines: Vec<_> = input.split(|b| *b == b'\n').collect();
         assert_eq!(
             out,
-            selected
-                .iter()
-                .map(|i| lines[*i])
+            [HEADER]
+                .into_iter()
+                .chain(selected.iter().map(|i| lines[*i]))
+                .chain([TRAILER, b""])
                 .collect::<Vec<_>>()
-                .concat()
+                .join(&b'\n')
         );
     }
 }
@@ -134,11 +122,14 @@ fn keeps_jobs_and_unrecognized_lines_in_order() {
 {"type":"run","agent":"Helios","title":"Harness tool step","jobId":"abc"}
 {"type":"approval"}
 other"#;
-    filter(&input[..], &mut out, Mode::Activity, false).unwrap();
+    filter(&input[..], &mut out, Mode::Activity).unwrap();
     assert_eq!(
         out,
-        br#"{"type":"run","agent":"Helios","title":"Harness tool step","jobId":"abc"}
+        br#"helios-activity-filter-v1
+{"type":"run","agent":"Helios","title":"Harness tool step","jobId":"abc"}
 {"type":"approval"}
-other"#
+other
+helios-activity-filter-end-v1
+"#
     );
 }

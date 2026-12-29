@@ -1,7 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readPrivateJson, writePrivateJson } from './private-json.ts';
 import { reviewHash } from './pull-drafts.ts';
 import { pullRevision } from './pull-review.ts';
 
@@ -24,39 +22,15 @@ export function pullGuideStore(dataDir:string) {
   const path=(id:string,cwd:string,link:string)=>join(dataDir,'pull-guide-'+reviewHash([id,cwd,link])+'.json');
   return {
     async read(id:string,cwd:string,link:string):Promise<SavedGuide|null> {
-      const file=await open(path(id,cwd,link),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(error=>{
-        if(error.code==='ENOENT')return null;
-        throw Error('Could not read the saved review guide');
-      });
-      if(!file)return null;
-      try {
-        const info=await file.stat();
-        if(!info.isFile()||info.size>maxBytes)throw Error();
-        const data=Buffer.alloc(info.size+1);
-        let offset=0;
-        while(offset<data.length){
-          const {bytesRead}=await file.read(data,offset,data.length-offset,null);
-          if(!bytesRead)break;
-          offset+=bytesRead;
-        }
-        if(offset!==info.size)throw Error();
-        const saved=JSON.parse(data.toString('utf8',0,offset));
+      return await readPrivateJson(path(id,cwd,link),maxBytes,'Could not read the saved review guide',saved=>{
         if(!valid(saved))throw Error();
         return saved;
-      } catch { throw Error('Could not read the saved review guide'); }
-      finally { await file.close(); }
+      }) ?? null;
     },
     async save(id:string,cwd:string,link:string,saved:SavedGuide) {
       const contents=JSON.stringify(saved);
       if(!valid(saved)||Buffer.byteLength(contents)>maxBytes)throw Error('The review guide exceeds its save limits');
-      const file=path(id,cwd,link), temporary=file+'.'+randomUUID()+'.tmp';
-      try {
-        await writeFile(temporary,contents,{flag:'wx',mode:0o600});
-        await rename(temporary,file);
-      } catch {
-        await unlink(temporary).catch(()=>{});
-        throw Error('Could not save the review guide');
-      }
+      await writePrivateJson(path(id,cwd,link),contents,'Could not save the review guide');
     },
   };
 }

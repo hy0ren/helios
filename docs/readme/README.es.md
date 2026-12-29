@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>Qué hace</b></a> &nbsp;
+<a href="#try"><b>Pruébalo</b></a> &nbsp;
+<a href="#need"><b>Qué necesitas</b></a> &nbsp;
+<a href="#works"><b>Compatible con</b></a> &nbsp;
+<a href="#privacy"><b>Privacidad</b></a> &nbsp;
+<a href="#questions"><b>Preguntas</b></a>
+</p>
+
 Helios reúne tus chats, agentes de programación, notas, calendario, correo y mercados en un solo Brain que vive en tu Mac. Ábrelo en la app de Mac, en el teléfono o en la terminal y sigues la misma conversación. **[Pruébalo en dos minutos](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Un escritorio con un Mac pequeño que muestra Helios en un monitor y un teléfono"></picture>
 
 <p align="center"><sub>El escritorio está generado con IA. La app de las pantallas es real, con datos de ejemplo.</sub></p>
+
+<a id="do"></a>
 
 ## Lo que puedes delegar
 
@@ -55,6 +66,17 @@ Herald, uno de los agentes, lo escribe a las 5:30: tus eventos, el correo que ne
 Abre una carpeta y un chat de proyecto trabaja dentro con Claude, Codex, un modelo local u otra herramienta de programación. Tienes puntos de control, revisión de Git, una terminal y mensajes en cola. Si la herramienta lo admite, puedes corregir el rumbo mientras trabaja.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Un chat de proyecto: una petición, el cambio de código y lo que viene después"></picture>
+
+### O quédate en la terminal
+
+Ejecuta `helios` en cualquier carpeta y hablarás con el mismo Brain. Pregunta antes de editar un archivo o ejecutar un comando. Añade `-p` para usarlo en un script.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="El cliente de terminal de Helios: pregunta antes de editar un archivo y ejecutar las pruebas, y luego explica qué cambió"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Cada área de trabajo tiene un edificio y cada planta, un equipo. Azul es un age
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Todas las tareas, en marcha o en espera"></picture><br>Todas las tareas, en marcha o en espera</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Candidaturas y fechas límite"></picture><br>Candidaturas y fechas límite</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Sabe qué sale de tu Mac
 
 Helios comprueba cada petición con estas reglas antes de ejecutarla.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Cuando se abra, pulsa `⌘K` para buscar, abre **Agents** para visitar la ciudad y cambia el aspecto en **Settings**.
+
 ## Úsalo de verdad
 
 Inicia el Brain y, en otra terminal, compila y abre la app de Mac. Los comandos esperan el `node@24` de Homebrew.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+Para tener el comando `helios`, ejecuta esto en la carpeta clonada. `~/.local/bin` debe estar en tu `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 Tus notas viven en `~/Helios/Vault`, salvo que definas `HELIOS_VAULT`. El Brain no arranca si esa carpeta está dentro de un repositorio de Git o de una carpeta sincronizada con la nube. Los modelos locales, la voz y los servicios conectados son opcionales y cada uno necesita su configuración. Para el acceso desde el teléfono, las copias de seguridad y el inicio automático, sigue [`ops/README.md`](../../ops/README.md).
+
+<a id="need"></a>
+
+## Añade solo lo que necesites
+
+No hace falta configurarlo todo de una vez. Cada fila funciona sin las de abajo, salvo que se indique lo contrario.
+
+| Añades | Obtienes |
+| --- | --- |
+| Nada | Toda la app con datos de ejemplo |
+| El comando `claude` o `codex`, con la sesión iniciada | Chat, chats de proyecto, `/debate` y el cliente de terminal |
+| `llama-server` y un modelo local | Notas privadas, el informe matutino, resúmenes de correo y respuestas sin conexión |
+| Tu cuenta de Google | Tu calendario y tus documentos. El correo también necesita el modelo local |
+| Tailscale | Helios en el teléfono, con clave de acceso y avisos |
+| Whisper y Kokoro, o Voicebox | Dictado y respuestas habladas, procesados en tu Mac |
+
+<a id="works"></a>
+
+## Funciona con lo que ya usas
+
+| Para | Compatible con |
+| --- | --- |
+| Chat | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Código | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Revisión de código | GitHub, GitLab, Bitbucket |
+| Día a día | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Salud | Apple Health, Strava, Garmin |
+| Dinero y proyectos | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Voz | Whisper, Kokoro, Voicebox |
+
+Los servicios conectados son de solo lectura, excepto Google Calendar y Gmail. Helios escribe en ellos cuando editas o apruebas algo.
+
+<a id="questions"></a>
+
+## Preguntas
+
+<details>
+<summary><b>¿Tengo que pagar?</b></summary>
+
+Helios no tiene suscripción propia. Usa los planes de Claude y ChatGPT que ya tienes mediante sus herramientas de línea de comandos, modelos en tu Mac o los niveles gratuitos de Groq, Gemini y OpenRouter. Nunca pide una clave de API de Anthropic ni de OpenAI.
+
+</details>
+
+<details>
+<summary><b>¿Qué Mac necesito?</b></summary>
+
+Con modelos en la nube, uno que ejecute macOS y Node.js 24. Un modelo local necesita memoria acorde a su tamaño: el predeterminado es una descarga de 111 GB, y puedes elegir en la app un modelo GGUF más pequeño de Hugging Face.
+
+</details>
+
+<details>
+<summary><b>¿Qué pasa si llego al límite de mi plan?</b></summary>
+
+En **Auto**, Helios pasa a tu modelo local, o a un proveedor gratuito si no hay ninguno cargado. Si elegiste Claude o Codex, espera a que se restablezca el límite.
+
+</details>
+
+<details>
+<summary><b>¿Funciona sin conexión?</b></summary>
+
+Sí, con un modelo local cargado. El chat, las notas y la búsqueda siguen funcionando, y los servicios se ponen al día cuando vuelves a tener conexión.
+
+</details>
+
+<details>
+<summary><b>¿Puede un agente cambiar mis archivos sin preguntar?</b></summary>
+
+Los proyectos empiezan en un modo que pregunta antes de editar o ejecutar comandos, y puedes cambiarlo en cada uno. En una carpeta que autorices con `ops/grant-folder.sh`, Cursor, OpenCode, Hermes y Antigravity trabajan sin preguntar.
+
+</details>
+
+<details>
+<summary><b>¿Funciona en Windows o Linux?</b></summary>
+
+No. El Brain depende del sandbox de macOS. Aun así, puedes abrir Helios en el navegador de otro dispositivo de tu red de Tailscale.
+
+</details>
+
+<details>
+<summary><b>El Brain no arranca. ¿Qué reviso?</b></summary>
+
+Comprueba que `node --version` indique 24 y que tu bóveda no esté dentro de un repositorio Git ni de una carpeta sincronizada. El motivo aparece en la terminal. Cuando está en marcha, `curl -s 127.0.0.1:4100/api/health` responde.
+
+</details>
 
 ## Comprueba tus cambios
 

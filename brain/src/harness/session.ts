@@ -4,25 +4,26 @@ import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node
 import { dirname, relative, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
-import type { Teams } from './teams.ts';
 import { taskKind } from './propose.ts';
 import type { Sensitivity } from '../vault.ts';
+import { strictest } from '../router.ts';
+import { createQueue } from '../queue.ts';
 import { COLLECTIONS } from '../collections.ts';
 import { moveToTrash } from '../trash.ts';
 import type { HarnessEvent, LiveEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
 import { captureGitCheckpoint, comparisonCheckpoint, createGitWorktree, createGitWorktreeGroup, gitReview, hostedReviewCheckout, hostedReviewRepositories, isGitBranchRef, linkedProjectRoot, prepareGroupedCheckpointRestore, prepareGitBranchSwitch, prepareGitInit, prepareWorktreeGroupRemoval, prepareWorktreeRemoval, reviewedWorktreeScope, stagedGitCommit, updateGitCheckpointRef, updateGitIndex, worktreeBases, type GitIndexAction, type GitIndexHunk, type GitQuery, type WorktreeRequest } from './git-review.ts';
 import { terminalPull, validPullWatch, type PullWatch } from './pull-monitor.ts';
-import { pullViewedStore } from './pull-viewed.ts';
 import { gitlabMergeTarget } from './gitlab-review.ts';
 import { HostedCommentRejected, validateHostedComment, type HostedReviewPart, type ReviewListQuery } from './pull-review.ts';
 import { bitbucketPullTarget } from './bitbucket-review.ts';
-import { pullDraftStore, reviewHash } from './pull-drafts.ts';
+import { reviewHash } from './pull-drafts.ts';
 import { reviewAttempts } from './pull-submit.ts';
 import { downloadRepositoryClone, planRepositoryClone } from './repository-clone.ts';
 import { checkpointLabel, checkpointStore, type ProjectCheckpoint } from './checkpoints.ts';
 import { worktreeActionRunning } from './worktree-actions.ts';
 import { inside, protectedRoots, resolve as resolveProjectPath } from './scope.ts';
 import { promptStashStore } from './prompt-stash.ts';
+import { writePrivateJson } from './private-json.ts';
 import { projectAttachmentStore } from './attachment-store.ts';
 import { credentialPattern, permissionPattern } from './protected.ts';
 import { discoverProjectRepositories, listLocalCheckouts } from './local-checkouts.ts';
@@ -34,30 +35,26 @@ import { isExternal, refusal } from './backends/external.ts';
 import { GONE } from './tools/task.ts';
 import { historyLine, portableHistory } from './backends/history.ts';
 import { AUTO_COMPACT_OPTIONS, autoCompactOptions, baseTokens, checkedSummary, CompactError, contextLimit, contextReport, historyBudget, managedReport, SUMMARY_CHARS, summaryText, tokensOf, type ContextReport } from './context-usage.ts';
-import { validRepositories, checkedSessionWorktree, AUTO_SETTLE_AFTER_MS, validOrganizationPatch, snoozeDeadline, validSnooze, validSessionOrganizationPatch, efforts, validSessionModel, validBranchPrefix, validProjectDefaults, choices, levels, VALID_MODES, escapeBody, LOCAL_MODELS, ONE_HOP, ONE_LEVEL, NOT_MINE, titleFor, within, subText, validPrompt, ownPrompt, working, validForkSource, recoverIssueLinks, canonicalPullLink, recoverPullLinks, completedTurns, conversationSections, priorTurns, linkedProjectHistory, forkConversation, reviseMessages, transcriptMessages, validRecoveredEvent, type Choice, type CreateSession, type NewSessionWorktree, type ForkWorktree, type Settlement, type SessionOrganization, type SessionOrganizationPatch, type ProjectOrganization, type ProjectOrganizationPatch, type PullTracking, type HarnessConfig, type Decision, type HistoryMessage, type HarnessContext, type ProjectHistoryMessage, type Backend, type Dependencies, type Message, type SteeringRequest, type RecordLine, type Session, type ForkTurn, type QueueChange } from './session-model.ts';
+import { validRepositories, checkedSessionWorktree, AUTO_SETTLE_AFTER_MS, validOrganizationPatch, snoozeDeadline, validSnooze, validSessionOrganizationPatch, efforts, validSessionModel, validBranchPrefix, validProjectDefaults, choices, levels, VALID_MODES, escapeBody, LOCAL_MODELS, ONE_HOP, ONE_LEVEL, NOT_MINE, titleFor, within, subText, validPrompt, ownPrompt, working, validForkSource, recoverIssueLinks, canonicalPullLink, recoverPullLinks, completedTurns, conversationSections, priorTurns, linkedProjectHistory, projectHistory, forkConversation, reviseMessages, transcriptMessages, validRecoveredEvent, type Choice, type CreateSession, type NewSessionWorktree, type ForkWorktree, type Settlement, type SessionOrganization, type SessionOrganizationPatch, type ProjectOrganization, type ProjectOrganizationPatch, type PullTracking, type HarnessConfig, type Decision, type HistoryMessage, type HarnessContext, type Backend, type Dependencies, type Message, type SteeringRequest, type RecordLine, type Session, type ForkTurn, type QueueChange } from './session-model.ts';
 export type { HarnessEvent, WireEvent } from './events.ts';
 export type { Choice, Mode, Effort, HarnessConfig, PermissionCall, Decision, HistoryMessage, HarnessContext, Subs, Backend } from './session-model.ts';
 export { PRIVATE_TITLE, titleFor } from './session-model.ts';
-import { githubMethods } from './session-github.ts';
+import { githubMethods, type LogAction, type LogApproval } from './session-github.ts';
 const projectUploadIds=(text:string)=>[...new Set([...text.matchAll(/^@upload:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]*$/gm)].map(match=>match[1]))];
 const uploadFilename=(id:string,name:string)=>id+(/\.[a-z0-9]{1,10}$/i.exec(name)?.[0].toLowerCase()??'');
 export async function createHarness(deps: Dependencies) {
-  const sessions = new Map<string,Session>(); const tasks=new Set<Promise<void>>(); const cleanups=new Set<Promise<void>>(); const backendClosures=new WeakMap<Backend,Promise<void>>(); let closed=false; let chain:Promise<unknown>=Promise.resolve();
-  const mutate = <T>(fn:()=>Promise<T>):Promise<T> => {const p=chain.then(fn);chain=p.catch(()=>{});return p;};
+  const sessions = new Map<string,Session>(); const tasks=new Set<Promise<void>>(); const cleanups=new Set<Promise<void>>(); const backendClosures=new WeakMap<Backend,Promise<void>>(); let closed=false;
+  const mutate = createQueue();
   const now=deps.now??Date.now;
   const newSettlement=():Settlement=>({id:randomUUID(),at:now()});
   const grants=deps.grants??{covers:async()=>false};
   const getSession=(id:string)=>{const s=sessions.get(id);if(!s)throw Error('Session not found');return s;};
   const stash=promptStashStore(deps.dataDir);
   const attachments=projectAttachmentStore(deps.dataDir);
-  const folderIndex=createFolderIndex(deps.homeDir ?? homedir(), [deps.vault.root, deps.dataDir], deps.folderIndexer);
+  const folderIndex=createFolderIndex(deps.homeDir ?? homedir(), [deps.vault.root, deps.dataDir]);
   const checkpoints=checkpointStore(deps.dataDir), capturing=new Set<string>();
-  const viewedFiles=pullViewedStore(deps.dataDir);
   let draftingCommit=false;
-  const reviewDrafts=pullDraftStore(deps.dataDir);
   const submissions=reviewAttempts(deps.dataDir);
-  const requestingReviewers=new Set<string>();
-  const mergingPulls=new Set<string>();
   const projectScope=(cwd:string)=>({cwd,dirs:[],protectedPaths:[deps.vault.root,deps.dataDir]});
   async function repositoryScope(source:Session,repository?:string) {
     if(repository===undefined)return projectScope(source.config.cwd);
@@ -82,7 +79,6 @@ export async function createHarness(deps: Dependencies) {
   }
   const cloning=new Set<string>();
   const activeClones=new Map<string,{controller:AbortController;cancellable:boolean}>();
-  const publishing=new Set<string>();
   const usesCheckout=(s:Session,checkout:string)=>[s.config.cwd,...s.config.dirs]
     .some(path=>inside(path,checkout)||inside(checkout,path));
   const worktreeUsed=(checkout:string)=>[...sessions.values()].some(s=>usesCheckout(s,checkout));
@@ -182,9 +178,7 @@ export async function createHarness(deps: Dependencies) {
     else if(keep)rows[index]=next;
     else rows.splice(index,1);
     if(rows.length>organizationLimit)throw Error('Too many organized projects');
-    const temp=organizationPath+'.'+randomUUID()+'.tmp';
-    try { await writeFile(temp,JSON.stringify(rows),{flag:'wx',mode:0o600});await rename(temp,organizationPath); }
-    catch { await unlink(temp).catch(()=>{});throw Error('Could not save project organization'); }
+    await writePrivateJson(organizationPath,JSON.stringify(rows),'Could not save project organization');
     return rows;
   });
   const requireSavedSession=async(id:string)=>{
@@ -341,7 +335,7 @@ export async function createHarness(deps: Dependencies) {
     const {mode,effort,backend,model}=source.config;
     const config=await validate({cwd,dirs,mode,effort,backend:'Local coder'});
     const level=await deps.vault.sensitivityFor(source.path);
-    config.sensitivity=levels[Math.max(...[config.sensitivity,source.config.sensitivity,level].map(v=>levels.indexOf(v)))] as Sensitivity;
+    config.sensitivity=strictest(config.sensitivity,source.config.sensitivity,level);
     if(!isExternal(backend)&&(config.sensitivity==='cloud'||LOCAL_MODELS.includes(backend))){
       config.backend=backend;
       if(model)config.model=model;
@@ -522,6 +516,13 @@ export async function createHarness(deps: Dependencies) {
     });
     return request ? await request.promise : false;
   }
+  // Owner actions. An approval must be on record before its action runs, so its failure stops the action: never catch it.
+  const logApproval:LogApproval=async(action,by,title,detail,link)=>{
+    await deps.log.append({type:'approval',agent:'owner',action,outcome:'done',by,title,detail,...(link?{link}:{})});
+  };
+  const logAction:LogAction=async(action,outcome,title,detail,link)=>{
+    await deps.log.append({type:'action',agent:'owner',action,outcome,title,...(detail===undefined?{}:{detail}),...(link?{link}:{})}).catch(()=>{});
+  };
   const logRun=(title:string,outcome:'done'|'fail'|'cancel',detail:string,from:string)=>void deps.log.append({type:'run',agent:'Helios',title,outcome,detail,link:['Chat',from]}).catch(()=>{});
   const notifyProject = (id: string, tone: 'need' | 'done' | 'warn') => {
     // Notification text is visible on lock screens, including for local-only sessions.
@@ -582,21 +583,6 @@ export async function createHarness(deps: Dependencies) {
       }
     }
     return {history,eventHistory};
-  }
-  // read_project_history: every own prompt and reply in this section, compacted or not.
-  function lookup(s:Session,messages:readonly Message[]) {
-    const lookupHistory:ProjectHistoryMessage[]=[], byTurn=eventsByTurn(s,messages);
-    for(const prior of messages.filter(ownPrompt)){
-      const reply:string[]=[];
-      const finishReply=()=>{if(reply.length)lookupHistory.push({role:'assistant',text:reply.splice(0).join('')});};
-      lookupHistory.push({role:'user',text:prior.text});
-      for(const e of byTurn.get(prior.id)!){
-        if(e.t==='text'&&!e.sub)reply.push(e.v);
-        if(e.t==='steer'){finishReply();lookupHistory.push({role:'user',text:e.v});}
-      }
-      finishReply();
-    }
-    return lookupHistory;
   }
   async function withBackend<T>(config:Readonly<HarnessConfig>,use:(backend:Backend)=>Promise<T>):Promise<T> {
     if(!deps.backendFactory)throw Error('Harness backend unavailable');
@@ -707,11 +693,12 @@ export async function createHarness(deps: Dependencies) {
     const allowLookup=ownPrompt(m)&&!config.noninteractive&&!isExternal(config.backend);
     const turns=priorTurns(s,m), {reset,prior:priorMessages}=turns;
     let {history,eventHistory}=conversation(s,turns);
-    const lookupHistory=allowLookup?lookup(s,priorMessages):[];
+    // read_project_history: every own prompt and reply in this section, compacted or not.
+    const lookupHistory=allowLookup?projectHistory(s,priorMessages.filter(ownPrompt)):[];
     const readProjectHistory = async () => {
       const noteLevel=await deps.vault.sensitivityFor(s.path);
       if(!current())throw Error('Turn interrupted');
-      const sensitivity=levels[Math.max(levels.indexOf(noteLevel),levels.indexOf(s.config.sensitivity))];
+      const sensitivity=strictest(noteLevel,s.config.sensitivity);
       return {messages:lookupHistory,sensitivity};
     };
     const linkedIds = new Set(allowLookup&&!config.openedBy ? m.chatReferences : undefined);
@@ -724,11 +711,11 @@ export async function createHarness(deps: Dependencies) {
         await requireSideParent(source);
         sourceLevel=await deps.vault.sensitivityFor(source.path);
       } catch { throw Error(unavailable); }
-      const sensitivity=levels[Math.max(levels.indexOf(sourceLevel),levels.indexOf(source.config.sensitivity))];
+      const sensitivity=strictest(sourceLevel,source.config.sensitivity);
       if(!current()||levels.indexOf(sensitivity)>levels.indexOf(s.config.sensitivity))throw Error(unavailable);
       return {messages:linkedProjectHistory(source),sensitivity};
     });
-    const imageContext = screenshot ? (screenshot.data.length===1 ? {image:screenshot.data[0]} : {images:screenshot.data}) : {};
+    const imageContext = screenshot ? {images:screenshot.data} : {};
     const ctx:HarnessContext={signal:active.controller.signal,session:config,history:Object.freeze(history.map(value=>Object.freeze(value))),turnId:m.id,previousTurnId:priorMessages.at(-1)?.id,historyRevision:Math.max(s.events.findLast(event=>event.t==='rewind')?.seq??0,reset?.seq??0)||undefined,contextGeneration:reset?.turnId,...imageContext,emit:publish,getSensitivity:()=>s.config.sensitivity,denied:name=>{if(typeof name==='string'&&!active.denied.includes(name))active.denied.push(name);},
       ...(allowLookup ? {readProjectHistory} : {}),
       ...(linkedIds.size ? {readLinkedProjectHistory} : {}),
@@ -777,8 +764,7 @@ export async function createHarness(deps: Dependencies) {
           // Print mode never leaves an unanswered prompt: asking is refusing.
           if(config.noninteractive){ctx.denied(call?.name);return {answer:'deny' as const};}
           if(typeof call?.id!=='string'||s.events.some(e=>e.t==='permission'&&e.id===call.id))throw Error('Permission id reused');
-          let resolve!:(d:Decision)=>void;
-          const answer=new Promise<Decision>(r=>resolve=r);
+          const {promise:answer,resolve}=Promise.withResolvers<Decision>();
           await emit(s,titled({t:'permission',...call}),m.id);
           active.permission={call:structuredClone(call),config,resolve};
           await emit(s,{t:'status',state:'waiting'},m.id);
@@ -1114,7 +1100,7 @@ export async function createHarness(deps: Dependencies) {
   armSnoozeTimer();
   const autoSettleTimer=setInterval(()=>{void mutate(settleIdleChats).catch(()=>{});},deps.autoSettleIntervalMs??15*60_000);
   autoSettleTimer.unref();
-  const githubSide=githubMethods(deps,{isClosed:()=>closed,getSession,inheritConfig,mergingPulls,mutate,now,projectOrganization,projectScope,publishing,requestingReviewers,requireSavedSession,reviewDrafts,save,saveGithubSession,sessions,settleIdleChats,submissions,summary,viewedFiles});
+  const githubSide=githubMethods(deps,{isClosed:()=>closed,getSession,inheritConfig,mutate,now,projectOrganization,projectScope,requireSavedSession,save,saveGithubSession,sessions,settleIdleChats,submissions,summary,logApproval,logAction});
   const {watchTimer}=githubSide;
   const hostedResolutions=new Set<string>();
   async function hostedReviewScope(id:string,provider:'gitlab'|'bitbucket',link:string){
@@ -1216,13 +1202,13 @@ export async function createHarness(deps: Dependencies) {
       hostedResolutions.add(key);
       const title=(preview.resolved?'Resolve':'Reopen')+' '+(preview.provider==='gitlab'?'GitLab':'Bitbucket')+' discussion';
       try {
-        await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,title,detail:key});
+        await logApproval('publish',by,title,key);
         const {target,review}=await prepareHostedResolution(id,input,true);
         await review.resolveDiscussion(target,preview.thread,preview.resolved);
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',title,detail:key}).catch(()=>{});
+        await logAction('publish','done',title,key);
         return {resolved:preview.resolved};
       } catch(error){
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',title,detail:key}).catch(()=>{});
+        await logAction('publish','fail',title,key);
         throw error;
       } finally {hostedResolutions.delete(key);}
     },
@@ -1234,21 +1220,18 @@ export async function createHarness(deps: Dependencies) {
         if(location&&(!await latest.visible(location.path)||location.previous&&!await latest.visible(location.previous))){
           throw Error('This changed line is unavailable. Refresh the review.');
         }
-        await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-          title:'Approved '+provider+' discussion comment',detail:key});
+        await logApproval('publish',by,'Approved '+provider+' discussion comment',key);
         return submissions.reserve(key,'This comment may have been sent. Check '+provider+' before trying again.');
       });
       if(prior!==null)return {id:prior};
       try{
         const comment=await send();
         await submissions.posted(key,comment).catch(()=>{});
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-          title:'Posted '+provider+' discussion comment',detail:key}).catch(()=>{});
+        await logAction('publish','done','Posted '+provider+' discussion comment',key);
         return {id:comment};
       }catch(error){
         if(error instanceof HostedCommentRejected)await submissions.rejected(key).catch(()=>{});
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:provider+' discussion comment failed',detail:key}).catch(()=>{});
+        await logAction('publish','fail',provider+' discussion comment failed',key);
         throw error;
       }
     },
@@ -1273,8 +1256,7 @@ export async function createHarness(deps: Dependencies) {
     gitGraph: async (folder:unknown, limit?:number) => {
       if (closed || !validProjectFolder(folder)) throw Error('Invalid project folder');
       const cwd=await realpath(folder).catch(()=>{throw Error('The project folder is unavailable');});
-      const capped=limit===undefined ? 80 : Math.max(1, Math.min(200, Math.floor(limit)));
-      return gitReview(projectScope(cwd), { graph: true, limit: capped });
+      return gitReview(projectScope(cwd), { graph: true, limit });
     },
     renameSession:(id:string,input:unknown)=>mutate(async()=>{
       const title=typeof input==='string'?input.trim():'';
@@ -1335,18 +1317,15 @@ export async function createHarness(deps: Dependencies) {
       try{
         await plan.restore(revision,async snapshot=>{
           requireIdleCheckouts(source);
-          await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
-            title:'Approved in-place checkpoint restore',detail:revision});
+          await logApproval('local.write',by,'Approved in-place checkpoint restore',revision);
           recovery=await persistCheckpoint(source,turn,('Before restoring '+saved.label).slice(0,100),snapshot);
         });
       }catch(error){
         if(!recovery)throw error;
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',
-          title:'Checkpoint restore did not finish',detail:revision}).catch(()=>{});
+        await logAction('local.write','fail','Checkpoint restore did not finish',revision);
         throw Error('Restore did not finish. A recovery checkpoint named “'+recovery.label+'” was saved. '+(error as Error).message);
       }
-      await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
-        title:'Restored a project checkpoint in place',detail:revision}).catch(()=>{});
+      await logAction('local.write','done','Restored a project checkpoint in place',revision);
       return {ok:true,recovery};
     }),
     setAutomaticCheckpoints:(id:string,enabled:unknown)=>mutate(async()=>{
@@ -1430,9 +1409,9 @@ export async function createHarness(deps: Dependencies) {
         if(cloning.has(path))throw Error('This repository is already being cloned here');
         cloning.add(path);
         destination=path;
-        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,title:'Approved cloning a repository',detail:path});
+        await logApproval('local.write',by,'Approved cloning a repository',path);
         const result=await downloadRepositoryClone(plan,deps.repositoryClone,signal,()=>{active.cancellable=false;});
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:'Cloned a repository',detail:path}).catch(()=>{});
+        await logAction('local.write','done','Cloned a repository',path);
         return result;
       } catch(error){
         if(signal.aborted)return {cancelled:true};
@@ -1460,11 +1439,9 @@ export async function createHarness(deps: Dependencies) {
       if(confirmation!==expected)throw Error('The proposed edit changed. Review it before saving.');
       const result=await saveProjectFile(input,{...scope,signal:new AbortController().signal,beforeIO:async()=>{
         requireIdleCheckout(scope.cwd,'saving a project file');
-        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
-          title:'Approved saving a project file',detail:confirmation});
+        await logApproval('local.write',by,'Approved saving a project file',confirmation);
       }},false);
-      await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
-        title:'Saved a project file',detail:confirmation}).catch(()=>{});
+      await logAction('local.write','done','Saved a project file',confirmation);
       return {ok:true,revision:result.revision};
     }),
     gitChanges:async(id:string,query?:GitQuery,repository?:string)=>{
@@ -1483,11 +1460,9 @@ export async function createHarness(deps: Dependencies) {
       const source=getSession(await requireSavedSession(id));
       const plan=await prepareGitInit(projectScope(source.config.cwd));
       const result=await plan.initialize(revision,async()=>{
-        await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
-          title:'Approved initializing a Git repository',detail:plan.path});
+        await logApproval('local.write',by,'Approved initializing a Git repository',plan.path);
       });
-      await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
-        title:'Initialized a Git repository',detail:result.path}).catch(()=>{});
+      await logAction('local.write','done','Initialized a Git repository',result.path);
       return result;
     }),
     updateIndex:(id:string,path:string,action:GitIndexAction,hunk?:GitIndexHunk)=>mutate(async()=>{
@@ -1510,14 +1485,13 @@ export async function createHarness(deps: Dependencies) {
       try{
         const result=await plan.switch(revision,async()=>{
           requireIdleCheckout(cwd,'switching branches');
-          await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
-            title:create?'Approved creating a Git branch':'Approved switching Git branches',detail});
+          await logApproval('local.write',by,create?'Approved creating a Git branch':'Approved switching Git branches',detail);
           approved=true;
         });
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:create?'Created and switched Git branches':'Switched Git branches',detail}).catch(()=>{});
+        await logAction('local.write','done',create?'Created and switched Git branches':'Switched Git branches',detail);
         return result;
       }catch(error){
-        if(approved)await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',title:create?'Git branch creation failed':'Git branch switch failed',detail}).catch(()=>{});
+        if(approved)await logAction('local.write','fail',create?'Git branch creation failed':'Git branch switch failed',detail);
         throw error;
       }
     }),
@@ -1550,13 +1524,13 @@ export async function createHarness(deps: Dependencies) {
       let approved=false;
       try{
         const result=await stagedGitCommit(projectScope(source.config.cwd),message,{revision,approve:async()=>{
-          await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,title:'Approved a local Git commit',detail});
+          await logApproval('local.write',by,'Approved a local Git commit',detail);
           approved=true;
         }});
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',title:'Created a local Git commit',detail}).catch(()=>{});
+        await logAction('local.write','done','Created a local Git commit',detail);
         return result;
       }catch(error){
-        if(approved)await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',title:'Local Git commit failed',detail}).catch(()=>{});
+        if(approved)await logAction('local.write','fail','Local Git commit failed',detail);
         throw error;
       }
     }),
@@ -1569,8 +1543,7 @@ export async function createHarness(deps: Dependencies) {
       const {source,plan}=await prepareGroupCleanup(id);
       if(revision!==plan.revision)throw Error('The group changed. Check cleanup again.');
       const detail=reviewHash([id,revision]);
-      await deps.log.append({type:'approval',agent:'owner',action:'delete',outcome:'done',by,
-        title:'Approved archiving the chat and removing its Git worktrees',detail});
+      await logApproval('delete',by,'Approved archiving the chat and removing its Git worktrees',detail);
       const {organization,pullTracking,worktreeCleanup}=source;
       source.worktreeCleanup='pending';
       source.organization={pinned:false,settled:false,...organization,archived:true,snoozedUntil:undefined};
@@ -1583,10 +1556,10 @@ export async function createHarness(deps: Dependencies) {
         const result=await plan.remove(revision);
         source.worktreeCleanup='removed';
         await save(source);
-        await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'done',title:'Removed a coordinated Git workspace',detail}).catch(()=>{});
+        await logAction('delete','done','Removed a coordinated Git workspace',detail);
         return {ok:true,...result};
       } catch(error){
-        await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'fail',title:'Coordinated workspace cleanup did not finish',detail}).catch(()=>{});
+        await logAction('delete','fail','Coordinated workspace cleanup did not finish',detail);
         throw Error('The chat is archived. '+(error as Error).message);
       }
     }),
@@ -1609,13 +1582,13 @@ export async function createHarness(deps: Dependencies) {
       const task=await prepareWorktreeRemoval(projectScope(source.config.cwd),checkout);
       if(task.revision!==revision)throw Error('This worktree changed. Check cleanup again.');
       const detail=reviewHash([id,checkout,revision]);
-      await deps.log.append({type:'approval',agent:'owner',action:'delete',outcome:'done',by,title:'Approved Git worktree removal',detail});
+      await logApproval('delete',by,'Approved Git worktree removal',detail);
       try { await task.remove(revision); }
       catch(error){
-        await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'fail',title:'Git worktree removal failed',detail}).catch(()=>{});
+        await logAction('delete','fail','Git worktree removal failed',detail);
         throw error;
       }
-      await deps.log.append({type:'action',agent:'owner',action:'delete',outcome:'done',title:'Removed a Git worktree',detail}).catch(()=>{});
+      await logAction('delete','done','Removed a Git worktree',detail);
       return {path:task.path};
     }),
     createWorktree:(id:string,input:WorktreeRequest)=>{
@@ -1686,8 +1659,7 @@ export async function createHarness(deps: Dependencies) {
       const {s,at,saved,plan,revision:current}=await prepareRewindRestore(id,turnId,sequence);
       if(current!==revision)throw Error('The checkout changed. Review the restore again.');
       let recovery:Awaited<ReturnType<typeof persistCheckpoint>>|undefined;
-      await deps.log.append({type:'approval',agent:'owner',action:'local.write',outcome:'done',by,
-        title:'Approved worktree restore and conversation rewind',detail:revision});
+      await logApproval('local.write',by,'Approved worktree restore and conversation rewind',revision);
       try {
         if(plan.paths.length)await plan.restore(plan.revision,async snapshot=>{
           requireIdleCheckouts(s);
@@ -1695,13 +1667,11 @@ export async function createHarness(deps: Dependencies) {
           recovery=await persistCheckpoint(s,turnId,('Before rewinding '+saved.label.replace(/^Before /,'')).slice(0,100),snapshot);
         });
         const draft=await applyRewind(s,turnId,at);
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'done',
-          title:'Restored a worktree and rewound its conversation',detail:revision}).catch(()=>{});
+        await logAction('local.write','done','Restored a worktree and rewound its conversation',revision);
         return {...draft,...(recovery?{recovery}:{})};
       }catch(error){
         if(!recovery)throw error;
-        await deps.log.append({type:'action',agent:'owner',action:'local.write',outcome:'fail',
-          title:'Worktree rewind did not finish',detail:revision}).catch(()=>{});
+        await logAction('local.write','fail','Worktree rewind did not finish',revision);
         throw Error('The rewind did not finish. Recovery checkpoint “'+recovery.label+'” was saved. '+(error as Error).message);
       }
     }),
@@ -1977,7 +1947,7 @@ export async function createHarness(deps: Dependencies) {
           const fn=(e:WireEvent)=>{
             if(e.turnId!==m.id||e.t!=='status'||e.state!=='idle')return;
             t.listeners.delete(fn);const a=answer(t,m.id);
-            void deps.log.append({type:'run',agent:'Helios',title:'Window asked window',outcome:a.outcome==='success'?'done':a.outcome==='interrupted'?'cancel':'fail',detail:`${from} asked ${to}: ${a.outcome??'interrupted'}`,link:['Chat',from]}).catch(()=>{});
+            logRun('Window asked window',a.outcome==='success'?'done':a.outcome==='interrupted'?'cancel':'fail',`${from} asked ${to}: ${a.outcome??'interrupted'}`,from);
             resolve(a);
           };
           t.listeners.add(fn);
@@ -2081,7 +2051,7 @@ export async function createHarness(deps: Dependencies) {
         }
       })));
       screenshots.clear();
-      await Promise.allSettled([...tasks]);await Promise.allSettled([...cleanups]);await chain;
+      await Promise.allSettled([...tasks]);await Promise.allSettled([...cleanups]);await mutate(async()=>{});
       const failed=results.find(r=>r.status==='rejected');
       if(failed?.status==='rejected')throw failed.reason;
     },

@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { GitCheckpoint } from './git-review.ts';
+import { readPrivateJson, writePrivateJson } from './private-json.ts';
+import { projectChatId } from './project-references.ts';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxCount = 20, maxBytes = 16 * 1024 * 1024, recentAutomatic = 5;
@@ -36,36 +35,21 @@ function valid(e: any): e is Entry {
 
 export function checkpointStore(dataDir: string) {
   function path(session: string) {
-    if (!session.startsWith('chat-') || !uuid.test(session.slice(5))) throw Error('Invalid project session');
+    if (!projectChatId.test(session)) throw Error('Invalid project session');
     return join(dataDir, `checkpoints-${session}.json`);
   }
   async function read(session: string): Promise<Entry[]> {
-    const file = await open(path(session), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
-      if (error.code === 'ENOENT') return null;
-      throw Error('Could not open saved checkpoints');
-    });
-    if (!file) return [];
-    try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size > maxBytes) throw Error('Invalid checkpoint file');
-      const entries = JSON.parse(await file.readFile('utf8'));
+    return await readPrivateJson(path(session), maxBytes, 'Could not read saved checkpoints', entries => {
       if (!Array.isArray(entries) || entries.length > maxCount || !entries.every(valid)
         || new Set(entries.map(e => e.id)).size !== entries.length) throw Error('Invalid checkpoints');
       return entries;
-    } catch { throw Error('Could not read saved checkpoints'); }
-    finally { await file.close(); }
+    }) ?? [];
   }
   async function write(session: string, entries: Entry[]) {
-    const file = path(session), temp = file + '.' + randomUUID() + '.tmp';
+    const file = path(session);
     const contents = JSON.stringify(entries);
     if (entries.length > maxCount || Buffer.byteLength(contents) > maxBytes) throw Error('Checkpoint storage is full. Delete an older checkpoint to continue.');
-    try {
-      await writeFile(temp, contents, { flag:'wx', mode:0o600 });
-      await rename(temp, file);
-    } catch {
-      await unlink(temp).catch(() => {});
-      throw Error('Could not save checkpoints');
-    }
+    await writePrivateJson(file, contents, 'Could not save checkpoints');
   }
   return {
     async list(session: string) { return (await read(session)).map(summary); },

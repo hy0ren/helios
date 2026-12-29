@@ -1,4 +1,5 @@
 import { openAsBlob } from 'node:fs';
+import { boundedReviewBody } from './pull-review.ts';
 
 const zero='0'.repeat(40);
 const oid=/^[a-f0-9]{40}$/;
@@ -11,20 +12,7 @@ function packet(value:string) {
 }
 
 async function readPackets(response:Response,limit:number) {
-  const reader=response.body?.getReader();
-  if(!reader)throw Error('GitHub returned an empty response');
-  const chunks:Buffer[]=[];
-  let size=0;
-  try{
-    for(;;){
-      const part=await reader.read();
-      if(part.done)break;
-      size+=part.value.length;
-      if(size>limit)throw Error('GitHub returned too much Git data');
-      chunks.push(Buffer.from(part.value));
-    }
-  }finally{await reader.cancel().catch(()=>{});}
-  const bytes=Buffer.concat(chunks,size), lines:(string|null)[]=[];
+  const bytes=await boundedReviewBody(response,'GitHub',limit), size=bytes.length, lines:(string|null)[]=[];
   const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
   for(let i=0;i<size;){
     const prefix=bytes.toString('latin1',i,i+4);

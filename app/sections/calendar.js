@@ -24,7 +24,7 @@
   const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
   const hm = m => `${Math.floor(m / 60)}:${pad(m % 60)}`;                       // 24-hour, for grids and .ev columns
   const t12 = m => { const hr = Math.floor(m / 60) % 24; return `${hr % 12 || 12}:${pad(m % 60)} ${hr < 12 ? 'AM' : 'PM'}`; };
-  const toTime = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`, fromTime = s => { const [a, b] = s.split(':').map(Number); return a * 60 + b; };
+  const toTime = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`, fromTime = s => { const [a, b] = s.split(':').map(Number); return a * 60 + b; };
   const dayShort = k => fmt(parse(k), { weekday: 'short', month: 'short', day: 'numeric' });
   const dayRel = k => k === TODAY ? 'Today' : k === addD(TODAY, 1) ? 'Tomorrow' : dayShort(k);
   const when = o => `${dayShort(o.date)}, ${o.allDay ? 'all day' : `${t12(o.s)} to ${t12(o.e)}`}`;
@@ -230,7 +230,7 @@
         const allDay = f.querySelector('[name="allday"]').checked;
         if (!v('title')) return 'Add a title.';
         if (!/^\d{4}-\d\d-\d\d$/.test(v('date'))) return 'Pick a date.';
-        const ns = allDay ? null : fromTime(v('s') || '00:00'), ne = allDay ? null : fromTime(v('e') || '00:00');
+        const ns = allDay ? null : fromTime(v('s') || '00:00'), ne = allDay ? null : fromTime(v('e') || '00:00') || 1440;   // ending at 00:00 is midnight that night
         if (!allDay && ne <= ns) return 'The event has to end after it starts.';
         const data = { title: v('title'), date: v('date'), s: ns, e: ne, allDay, cal: pick('cal'), loc: v('loc'), notes: v('notes'), repeat: pick('rep') };
         if (H.live) { saveLive(orig, data); return true; }

@@ -1,5 +1,5 @@
 import { route, type Target } from '../../router.ts';
-import { runClaude } from '../../cli/claude.ts';
+import { CLAUDE_LOGIN_REQUIRED, runClaude } from '../../cli/claude.ts';
 import { runCodex } from '../../cli/codex.ts';
 import type { Caps } from '../../caps.ts';
 import { DEFAULT_CHOICES, type ModelChoices } from '../../models.ts';
@@ -8,13 +8,12 @@ import type { Delta, Usage } from '../../cli/stream.ts';
 import type { Skills } from '../skills.ts';
 import type { Tool } from '../tools/index.ts';
 import { LINKED_PROJECT_HISTORY_TOOL, PROJECT_HISTORY_TOOL } from '../tools/history.ts';
-import type { Backend, HarnessConfig, HarnessContext, HarnessEvent, HistoryMessage } from '../session.ts';
+import type { Backend, HarnessConfig, HarnessContext, HarnessEvent } from '../session.ts';
 import { completion, fitTools, localEffort, localHistory, localTurn, messageTokens, type Complete, type LocalMessage } from './local.ts';
 import { ask, cloudTurn, protocol, CapHit, SensitivityRaised, type Provider } from './cloud.ts';
 import { historyLine, historyNotice, portableHistory } from './history.ts';
 import { baseTokens, checkedSummary, CompactError, contextLimit, contextModel, historyBudget, summaryPrompt, tokensOf, type ContextBase, type ContextItem, type ContextModel } from '../context-usage.ts';
 import { streamLocal } from '../../local-llm.ts';
-import { CLAUDE_LOGIN_REQUIRED } from '../../cli/claude.ts';
 import { randomUUID } from 'node:crypto';
 import { FREE_NONE, type Free } from '../../free.ts';
 import { isExternal } from './external.ts';
@@ -73,7 +72,7 @@ export function createBackendFactory(o: BackendOptions) {
       if (!o.external) throw new Error('Harness backend unavailable');
       const backend = o.external(config);
       return { ...backend, async *turn(history, text, ctx) {
-        if (ctx.image || ctx.images?.length) throw new Error('Images require explicitly selecting Claude or Codex');
+        if (ctx.images?.length) throw new Error('Images require explicitly selecting Claude or Codex');
         yield* backend.turn(history, text, ctx);
       } };
     }
@@ -185,7 +184,7 @@ export function createBackendFactory(o: BackendOptions) {
         return checkedSummary(await collect(streamLocal(url, await messages(), signal, { maxTokens: 4096, extra: { chat_template_kwargs: { enable_thinking: false } } })));
       },
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
-        const hasImages = !!(ctx.image || ctx.images?.length);
+        const hasImages = !!(ctx.images?.length);
         if (hasImages && !['Claude', 'Codex'].includes(config.backend)) throw new Error('Images require explicitly selecting Claude or Codex');
         if (hasImages && ctx.getSensitivity() !== 'cloud') throw new Error('Images require cloud sensitivity');
         const signal = AbortSignal.any([ctx.signal, controller.signal]);

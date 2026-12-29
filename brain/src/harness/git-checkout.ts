@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { deniedByPolicy } from './protected.ts';
-import { canonical, inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
+import { canonical, inside, lstatIfExists, protection, protectedRoots, resolve, touchesProtected, type ScopeContext } from './scope.ts';
 import { developerDir, profile, runtimePaths } from './tools/sandbox.ts';
 import { pullPackLimit } from './pull-fetch.ts';
 import { pushPackLimit } from './github-push.ts';
@@ -190,9 +190,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
   if (process.platform !== 'darwin') throw Error('Git review requires the macOS sandbox');
   const cwd = await resolve('.', scope);
   const dotGit = join(cwd, '.git');
-  const entry = await lstat(dotGit).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  });
+  const entry = await lstatIfExists(dotGit);
   if (!entry?.isDirectory() && !entry?.isFile()) return null;
   if (linkedOnly && !entry.isFile()) return null;
   const protectedPaths = await protectedRoots(scope), policy = await protection(scope);
@@ -251,9 +249,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     if (hooks) return;
     const directory=join(common,'hooks');
     if (await canonical(directory)!==directory) throw Error('Use the terminal to push with this repository’s linked Git hooks');
-    const hook=await lstat(join(directory,'pre-push')).catch(error=>{
-      if(error.code!=='ENOENT')throw error;
-    });
+    const hook=await lstatIfExists(join(directory,'pre-push'));
     if (hook?.isSymbolicLink() || hook && (hook.mode&0o111)) throw Error('Use the terminal to run this repository’s pre-push hook');
   };
   const makePushPack = async (revisions:string[],path:string) => {
@@ -302,8 +298,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const objects = join(common,'objects');
     const roots = writeObjects ? [objects] : [];
     for (const location of [...paths,...roots]) {
-      if (await canonical(location)!==location || deniedByPolicy(location,policy,true) ||
-        protectedPaths.some(root=>inside(root,location)||inside(location,root))) throw Error('Git index or object store is protected');
+      if (await canonical(location)!==location || touchesProtected(location, policy, protectedPaths)) throw Error('Git index or object store is protected');
     }
     if (writeObjects && !(await stat(objects)).isDirectory()) throw Error('Unable to verify the Git object store');
     return {paths,roots};
@@ -354,9 +349,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     writeCommit: (ref: string, parent: string, message: string, check: () => Promise<void>) => Promise<string>;
   }) => Promise<T>) => {
     const indexPath = join(gitDir,'index');
-    const info = await lstat(indexPath).catch(error=>{
-      if(error.code!=='ENOENT')throw error;
-    });
+    const info = await lstatIfExists(indexPath);
     if (!info) throw Error('Stage at least one file before committing');
     if (!info.isFile() || info.nlink!==1 || info.size>16_000_000 || await canonical(indexPath)!==indexPath) {
       throw Error('Unable to verify this Git index');
@@ -383,8 +376,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
           for (let dir=dirname(leaf); dir!==common && dir!==gitDir; dir=dirname(dir)) paths.add(dir);
         }
         for (const location of [...paths,objects]) {
-          if (await canonical(location)!==location || deniedByPolicy(location,policy,true) ||
-            protectedPaths.some(root=>inside(root,location)||inside(location,root))) throw Error('Git commit metadata is protected');
+          if (await canonical(location)!==location || touchesProtected(location, policy, protectedPaths)) throw Error('Git commit metadata is protected');
         }
         const sandbox = (await profile([...locations,scratch],null,protectedPaths,undefined,policy,git,{
           roots:[scratch,objects],paths:[...paths]
@@ -411,7 +403,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const objects = join(common, 'objects');
     const recreateBlobs = !index && staged.length > 0;
     if (recreateBlobs && (await realpath(objects) !== objects || !(await stat(objects)).isDirectory()
-      || protectedPaths.some(root => inside(objects, root) || inside(root, objects)) || deniedByPolicy(objects, policy, true))) {
+      || touchesProtected(objects, policy, protectedPaths))) {
       throw Error('Unable to verify this repository’s object store');
     }
     const sandbox = (await profile(readScopes, null, protectedPaths, undefined, policy, git, {
@@ -428,8 +420,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
   };
   const restoreSeries = async (commit:string, paths:string[], steps:{patch:Buffer;reverse?:true;staged?:true}[], dryRun:boolean) => {
     const objects=join(common,'objects');
-    if(await realpath(objects)!==objects||!(await stat(objects)).isDirectory()||deniedByPolicy(objects,policy,true)||
-      protectedPaths.some(root=>inside(root,objects)||inside(objects,root)))throw Error('Unable to verify the Git object store');
+    if(await realpath(objects)!==objects||!(await stat(objects)).isDirectory()||touchesProtected(objects, policy, protectedPaths))throw Error('Unable to verify the Git object store');
     const scratch=dryRun ? await mkdtemp(join(await realpath(tmpdir()),'helios-restore-')) : undefined;
     try{
       const at=scratch??cwd, index=join(gitDir,'index');
@@ -471,8 +462,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const locations = [path, path + '.lock', dirname(path), dirname(dirname(path)), join(common, 'refs')];
     if (remove) locations.push(...['packed-refs', 'packed-refs.lock', 'packed-refs.new'].map(name => join(common, name)));
     for (const location of locations) {
-      if (await canonical(location) !== location || deniedByPolicy(location, policy, true)
-        || protectedPaths.some(root => inside(root, location) || inside(location, root))) throw Error('Checkpoint reference location is protected');
+      if (await canonical(location) !== location || touchesProtected(location, policy, protectedPaths)) throw Error('Checkpoint reference location is protected');
     }
     const sandbox = (await profile(readScopes, null, protectedPaths, undefined, policy, git, { roots: [], paths: locations })).source;
     // A private ref retains the starting commit through Git housekeeping.
@@ -492,11 +482,8 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
       for(let absolute=join(cwd,path);absolute!==cwd;absolute=dirname(absolute))locations.add(absolute);
     }
     for(const location of locations){
-      if(await canonical(location)!==location||deniedByPolicy(location,policy,true)||
-        protectedPaths.some(root=>inside(root,location)||inside(location,root)))throw Error('The branch switch touches a protected path');
-      const entry=await lstat(location).catch(error=>{
-        if(error.code!=='ENOENT')throw error;
-      });
+      if(await canonical(location)!==location||touchesProtected(location, policy, protectedPaths))throw Error('The branch switch touches a protected path');
+      const entry=await lstatIfExists(location);
       if(entry&&!entry.isDirectory()&&(!entry.isFile()||entry.nlink!==1))throw Error('The branch switch touches an unsupported file');
     }
     const sandbox=(await profile(readScopes,null,protectedPaths,undefined,policy,git,{roots:[],paths:[...locations,cwd]})).source;
@@ -509,7 +496,7 @@ export async function openCheckout(scope: ScopeContext, linkedOnly = false) {
     const objects = join(common,'objects'), pack = join(objects,'pack');
     for (const path of [objects,pack]) {
       if (await realpath(path).catch(()=>null) !== path || !(await stat(path)).isDirectory()
-        || deniedByPolicy(path,policy,true) || protectedPaths.some(root=>inside(path,root)||inside(root,path))) {
+        || touchesProtected(path, policy, protectedPaths)) {
         throw Error('Unable to verify this repository’s object store');
       }
     }

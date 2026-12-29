@@ -1,6 +1,5 @@
-import { readdir } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type { Note, Vault } from './vault.ts';
+import type { Vault } from './vault.ts';
 import type { EventLog } from './log.ts';
 import { localDay } from './dates.ts';
 export { localDay } from './dates.ts';
@@ -22,10 +21,7 @@ export function runsOutOn(p: Partial<Product>): { runsOut: string; remindOn: str
   return { runsOut, remindOn: addDays(runsOut, -REMIND_DAYS) };
 }
 
-async function notes(vault: Vault, folder: string): Promise<Note[]> {
-  const files = await readdir(await vault.resolve(folder)).catch(() => [] as string[]);
-  return (await Promise.all(files.filter(f => f.endsWith('.md')).sort().map(f => vault.read(`${folder}/${f}`).catch(() => null)))).filter((n): n is Note => n !== null);
-}
+const notes = (vault: Vault, folder: string) => vault.list(folder, () => {}); // one he broke in Obsidian is skipped, not fatal
 const products = async (vault: Vault) => (await notes(vault, `${ROOT}/Appearance/Products`)).filter(n => n.fm.type === 'product')
   .map(n => ({ name: basename(n.path, '.md'), ...(n.fm as unknown as Product), ...runsOutOn(n.fm as unknown as Product) }));
 async function routines(vault: Vault): Promise<{ morning: string[]; night: string[] }> {

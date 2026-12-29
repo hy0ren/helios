@@ -27,15 +27,25 @@
 .model-chip .cc-caret svg{width:12px;height:12px}
 .m-logo{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;border-radius:6px;background:color-mix(in srgb,var(--ml,var(--ink-2)) 14%,transparent);color:var(--ml,var(--ink-2))}
 .m-logo svg{width:14px;height:14px;display:block}
-.chat-compose #hp-ctx,.chat-compose #cx-ctx{padding:0 6px 8px}
-.chat-compose #cx-ctx:empty{display:none}
+.chat-compose #hp-ctx{padding:0 6px 8px}
 .chat-compose+.hp-hint,.cx-dock .cx-hint{font-size:var(--t-xs);color:var(--ink-3)}
 @media (max-width:639px){.chat-compose .round-btn{width:36px;height:40px}.chat-compose .comp-chip{min-height:36px}.chat-compose textarea{min-height:40px;padding:10px 4px;font-size:16px}}
 
 .composer .comp-foot{flex-wrap:wrap}
 .composer .comp-chip[aria-pressed="true"]{background:var(--arc-wash);color:var(--arc-hi)}
-.chat-sources{font-size:var(--t-sm);color:var(--ink-3)}
+.chat-sources{font-size:var(--t-sm);color:var(--ink-3);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .chat-sources a{color:var(--arc-hi);text-decoration:underline}
+.chat-sources:not(:empty){margin-top:6px}
+.chat-n{display:none}
+.chat-sources .chat-n{display:inline}
+.chat-sources button{max-width:100%;min-height:24px;padding:4px 8px;border:0;border-radius:var(--r-ctl);background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--arc-hi);font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.chat-sources button:hover{background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.chat-private{margin:6px 0 4px;font-size:var(--t-sm);color:var(--ink-3)}
+.search-note-reader :is(h2,p){margin:0 0 10px;overflow-wrap:anywhere}
+.search-note-reader h2+p{font-size:var(--t-sm);color:var(--ink-3)}
+.search-note-reader .note-gone{color:var(--ink)}
+.search-note-reader .note-gone:empty{margin:0}
+@media (max-width:639px){.chat-sources button,.chat-reply>.btn.sm{min-height:44px}}
 
 .chat-source-reader{width:min(1000px,94vw);height:85vh;padding:16px;border:1px solid var(--line);border-radius:var(--r-float);background:var(--display);color:var(--ink);overflow:hidden}
 .chat-source-reader::backdrop{background:var(--scrim)}

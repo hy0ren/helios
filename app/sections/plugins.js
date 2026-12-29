@@ -5,11 +5,10 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.addViews) return;
-  const h = H.h, esc = h.esc, ic = H.icon;
+  const h = H.h, esc = h.esc, ic = H.icon, plural = h.plural;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const S = H.state.command || (H.state.command = {});
   const andList = (a) => { a = a.filter(Boolean); return a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join(''); };
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
   const onPage = (p) => H.current.section === 'plugins' && H.current.page === p;
   const onHub = () => onPage('overview');
   /* same approval as Command center (defined once there as H.approveMcp) */
@@ -74,9 +73,7 @@
   /* ---------- live: the brain's tool hub (plan, then one install approval, then the tools are written) ---------- */
   const IDS = ['claude', 'codex', 'cursor', 'antigravity', 'opencode'];
   const itemOf = (rec) => rec.id.startsWith('mcp:') ? rec.id.slice(4) : rec.id;
-  const brain = (path, body, extra) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
-    headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), extra || {}), body: body ? JSON.stringify(body) : undefined })
-    .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
+  const brain = (path, body, headers) => H.call(body ? 'POST' : 'GET', path, body, headers);
   async function liveSync(pick, label) {
     let plan;
     try { plan = await brain('/api/hub/plan'); } catch (e) { H.toast(e.message); return; }

@@ -22,7 +22,6 @@
   };
   const COMMON = [['Summarize', 'lines'], ['Explain', 'help']];
   const FALLBACK_PROJECTS = [['p-clothing', 'VYCE / Solace'], ['p-tutor', 'Ivy West'], ['p-roblox', 'Roblox Games'], ['p-drone', 'Drone'], ['p-brand', 'Personal Brand'], ['p-faceless', 'Faceless Reels + Instagram'], ['p-books', 'Amazon AI Books'], ['p-photo', 'Photography Business'], ['p-posting', 'Posting'], ['p-helios', 'Project HELIOS']];
-  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const esc = H.h.esc;
   const ic = (n, c) => (H.icon ? H.icon(n, c) : '');
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -113,7 +112,7 @@
     if (!r || !onScreen(r)) { ring.style.visibility = 'hidden'; return null; }
     const g = 4;
     let L = r.left - g, T = r.top - g, R = r.right + g, B = r.bottom + g;
-    const box = el.parentElement && el.parentElement.closest('.mfd:not(.bare)');
+    const box = el.parentElement && el.parentElement.closest('.mfd');
     if (box) { /* keep the reticle inside its display, clear of the header row */
       const b = box.getBoundingClientRect(), head = box.querySelector(':scope > .mfd-head');
       const top = head && !head.contains(el) ? head.getBoundingClientRect().bottom + 2 : b.top - 6;
@@ -216,7 +215,7 @@
     m.innerHTML = menuHtml(it, groups);
     const ring = makeRing(el);
     getLayer().appendChild(m);
-    const box = el.closest('.mfd:not(.bare)');   /* from a display: stop near its right edge so the neighbours stay readable */
+    const box = el.closest('.mfd');   /* from a display: stop near its right edge so the neighbours stay readable */
     const x0 = pt ? pt.x : el.getBoundingClientRect().left + 12;
     if (box) { const cap = box.getBoundingClientRect().right + 12 - x0; if (cap < 260 && cap >= 208) m.style.width = cap + 'px'; }
     placeMenu(m, pt, el.getBoundingClientRect());
@@ -343,16 +342,8 @@
     toast(`Added to ${name}`, { action: { label: 'Open', run: () => H.navigate && H.navigate('projects', id) } });
   }
   function copy(text) {
-    const done = () => toast(`Copied “${text}”`);
-    const legacy = () => {
-      const ta = document.createElement('textarea');
-      ta.value = text; ta.style.cssText = 'position:fixed;left:-999px;opacity:0';
-      document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); } catch (err) { /* nothing else to try */ }
-      ta.remove();
-    };
-    try { navigator.clipboard.writeText(text).catch(legacy); } catch (err) { legacy(); }
-    done(); /* writeText can stay pending without a user gesture; confirm right away */
+    navigator.clipboard.writeText(text).catch(() => {});
+    toast(`Copied “${text}”`); /* writeText can stay pending without a user gesture; confirm right away */
   }
 
   /* ---------- mini chats ---------- */
@@ -379,7 +370,7 @@
   }
   /* Hint at the source direction without stretching text from the entire card. */
   function grow(w, from, closing) {
-    if (!w.animate || reduce()) return null;
+    if (!w.animate || H.motion.reduced()) return null;
     const to = rectOf(w);
     const x = from ? clamp((from.left + from.width / 2 - to.left - to.width / 2) * .05, -12, 12) : 0;
     const y = from ? clamp((from.top + from.height / 2 - to.top - to.height / 2) * .05, -12, 12) : 8;
@@ -484,7 +475,7 @@
     c.body.appendChild(d);
     if (H.motion) H.motion.enter(d);
     const paras = String(text).split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
-    if (!stream || reduce()) {
+    if (!stream || H.motion.reduced()) {
       d.insertAdjacentHTML('beforeend', paras.map(p => `<p>${esc(p)}</p>`).join(''));
       scrollDown(c);
       return;
@@ -527,7 +518,7 @@
       await H.chat.reply(c, Object.assign(H.chat.context(c.it.full || c.it.ctx || c.it.label, c.it.section), { text: q, choice: H.prefs.model(), effort: H.prefs.effort() }), c.body, () => scrollDown(c));
       comp.classList.remove('thinking'); return;
     }
-    await wait(reduce() ? 0 : 480);
+    await wait(H.motion.reduced() ? 0 : 480);
     let reply = null;
     try { reply = H.compose ? await Promise.resolve(H.compose(q, { title: c.it.label, context: c.it.ctx })) : null; } catch (err) { reply = null; }
     if (!reply) reply = c.it.ctx ? `Here's what I have on ${c.it.label}: ${sentence(c.it.ctx)} I'll keep it in context while we work on this.` : `I'll keep ${c.it.label} in context. Tell me what you want done and I'll take it from there.`;

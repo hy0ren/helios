@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import { createInterface } from 'node:readline';
@@ -75,7 +75,6 @@ try {
     add(`arxiv:${row.id}`, row.title, row.abstract, `https://arxiv.org/abs/${encodeURI(row.id)}`);
   }
   for (const path of inputs.pubmed) {
-    const { stat } = await import('node:fs/promises');
     const files = (await stat(path)).isDirectory() ? (await readdir(path)).filter(f => f.endsWith('.xml.gz')).sort().map(f => join(path, f)) : [path];
     if (!files.length) throw new Error(`No PubMed .xml.gz files in ${path}`);
     for (const file of files) for await (const row of pubmed(file)) {

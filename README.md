@@ -21,11 +21,22 @@
 <a href="docs/readme/README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>What it does</b></a> &nbsp;
+<a href="#try"><b>Try it</b></a> &nbsp;
+<a href="#need"><b>What you need</b></a> &nbsp;
+<a href="#works"><b>Works with</b></a> &nbsp;
+<a href="#privacy"><b>Privacy</b></a> &nbsp;
+<a href="#questions"><b>Questions</b></a>
+</p>
+
 Helios puts your chats, coding agents, notes, calendar, email and markets behind one brain that lives on your Mac. Open it in the Mac app, on your phone or in the terminal and you pick up the same conversation. **[Try it in two minutes](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/desk.dark.webp"><img src="docs/readme/assets/desk.light.webp" width="100%" alt="A desk with a small Mac running Helios on a monitor and a phone"></picture>
 
 <p align="center"><sub>The desk is AI-generated. The app on its screens is real, with sample data.</sub></p>
+
+<a id="do"></a>
 
 ## What you can hand over
 
@@ -55,6 +66,17 @@ Herald, one of the agents, writes it at 5:30: your events, the email that needs 
 Open a folder and a project chat works inside it with Claude, Codex, a local model or another coding tool. You get checkpoints, Git review, a terminal and queued follow-ups. Where the tool supports it, you can steer a turn while it runs.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/chat.dark.webp"><img src="docs/readme/assets/chat.light.webp" width="100%" alt="A project chat: a request, the code change it caused and what happens next"></picture>
+
+### Or stay in the terminal
+
+Run `helios` in any folder and you’re talking to the same brain. It asks before it edits a file or runs a command. Add `-p` to use it in a script.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/terminal.dark.webp"><img src="docs/readme/assets/terminal.light.webp" width="100%" alt="The Helios terminal client: it asks before editing a file and running the tests, then says what changed"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="docs/readme/assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Every area of work has a building, and every floor has a team. Blue means an age
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-jobs.dark.webp"><img src="docs/readme/assets/more-jobs.light.webp" width="100%" alt="Every job, running or waiting"></picture><br>Every job, running or waiting</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/assets/more-work.dark.webp"><img src="docs/readme/assets/more-work.light.webp" width="100%" alt="Applications and deadlines"></picture><br>Applications and deadlines</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Know what leaves your Mac
 
 Helios checks every request against these rules before it runs.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Once it’s open, press `⌘K` to search, open **Agents** to visit the city and change the look in **Settings**.
+
 ## Run it for real
 
 Start the brain, then build and open the Mac app in a second terminal. The commands expect Homebrew’s `node@24`.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+To get the `helios` command, run this in the cloned folder. `~/.local/bin` has to be on your `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 Your notes live in `~/Helios/Vault` unless you set `HELIOS_VAULT`. The brain won’t start if that folder is inside a Git repository or a cloud-synced folder. Local models, speech and connected services are optional, and each needs its own setup. For phone access, backups and starting at login, follow [`ops/README.md`](ops/README.md).
+
+<a id="need"></a>
+
+## Add only what you need
+
+You don’t have to set everything up at once. Each row works without the ones below it, unless it says otherwise.
+
+| You add | You get |
+| --- | --- |
+| Nothing | The whole app on sample data |
+| The `claude` or `codex` command, signed in | Chat, project chats, `/debate` and the terminal client |
+| `llama-server` and a local model | Private notes, the morning briefing, email summaries and answers when you’re offline |
+| A Google sign-in | Your calendar and documents. Email also needs the local model |
+| Tailscale | Helios on your phone, with a passkey and alerts |
+| Whisper and Kokoro, or Voicebox | Dictation and spoken replies, processed on your Mac |
+
+<a id="works"></a>
+
+## Works with what you already use
+
+| For | Works with |
+| --- | --- |
+| Chat | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Code | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Code review | GitHub, GitLab, Bitbucket |
+| Every day | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Health | Apple Health, Strava, Garmin |
+| Money and projects | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Voice | Whisper, Kokoro, Voicebox |
+
+The connected services are read-only, except Google Calendar and Gmail. Helios writes to those when you edit or approve something.
+
+<a id="questions"></a>
+
+## Questions
+
+<details>
+<summary><b>Do I have to pay for it?</b></summary>
+
+Helios has no subscription of its own. It uses the Claude and ChatGPT plans you already have through their own command-line tools, models on your Mac, or free tiers from Groq, Gemini and OpenRouter. It never asks for an Anthropic or OpenAI API key.
+
+</details>
+
+<details>
+<summary><b>What kind of Mac do I need?</b></summary>
+
+With cloud models, one that runs macOS and Node.js 24. A local model needs memory to match its size: the default is a 111 GB download, and you can pick a smaller GGUF model from Hugging Face inside the app.
+
+</details>
+
+<details>
+<summary><b>What happens when I reach a plan limit?</b></summary>
+
+On **Auto**, Helios moves to your local model, or to a free provider if no local model is loaded. If you picked Claude or Codex yourself, it waits for the limit to reset.
+
+</details>
+
+<details>
+<summary><b>Does it work offline?</b></summary>
+
+Yes, once a local model is loaded. Chat, notes and search keep working, and services catch up when you’re back online.
+
+</details>
+
+<details>
+<summary><b>Can an agent change my files without asking?</b></summary>
+
+Projects start in a mode that asks before edits and commands, and you can change it for each project. In a folder you grant with `ops/grant-folder.sh`, Cursor, OpenCode, Hermes and Antigravity work without asking.
+
+</details>
+
+<details>
+<summary><b>Does it run on Windows or Linux?</b></summary>
+
+No. The brain relies on the macOS sandbox. You can still open Helios in a browser on another device in your Tailscale network.
+
+</details>
+
+<details>
+<summary><b>The brain won’t start. What should I check?</b></summary>
+
+Check that `node --version` says 24, and that your vault isn’t inside a Git repository or a synced folder. The reason is printed in the terminal. Once it’s running, `curl -s 127.0.0.1:4100/api/health` answers.
+
+</details>
 
 ## Check your changes
 

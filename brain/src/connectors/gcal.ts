@@ -5,6 +5,7 @@ import type { EventLog } from '../log.ts';
 import type { createPolicy, Approval } from '../policy.ts';
 import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 import { localDay } from '../dates.ts';
+import { createQueue } from '../queue.ts';
 import { calendarsFrom, fromGoogle, toGoogle, patchFor, validEvent, eventRecord, eventId, CALS, type CalendarConfig, type CalendarEvent } from '../calendar.ts';
 
 export class CalendarError extends Error { status: number; constructor(status = 503, message = 'Calendar unavailable') { super(message); this.status = status; } }
@@ -17,9 +18,8 @@ const CONFIG = 'System/Calendars.md';
 
 export function createGcal(o: Options) {
   const fetcher = o.fetch ?? fetch, now = o.now ?? Date.now;
-  let chain: Promise<unknown> = Promise.resolve();
   // One writer at a time: sync, Daniel's edits and approvals never interleave.
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  const serial = createQueue();
 
   async function call(path: string, init: { method?: string; body?: object; etag?: string; signal?: AbortSignal } = {}): Promise<{ status: number; value: any }> {
     let token = await o.google.googleToken();
@@ -42,12 +42,12 @@ export function createGcal(o: Options) {
     return { note, calendars: calendarsFrom(note) };
   };
   const existing = (id: string): string | undefined => o.index.notePath('events', id);
-  async function apply(g: any, calendar: CalendarConfig): Promise<Note | null> {
+  async function apply(g: any, calendar: CalendarConfig, skipped?: unknown): Promise<Note | null> {
     const mapped = fromGoogle(g, calendar);
     const id = mapped?.id ?? eventId(calendar.googleId, g.id), prior = existing(id);
     if (!mapped) { if (prior) await o.vault.remove(prior); o.index.remove('events', id); return null; }
     // Days taken out of the series one at a time come as separate items, so an edit to the series keeps the ones already known.
-    const moved = prior ? (await o.vault.read(prior).catch(() => null))?.fm.moved : undefined;
+    const moved = prior ? (await o.vault.read(prior).catch(() => null))?.fm.moved : skipped;
     const note = await o.vault.write(mapped.path, { ...mapped.fm, ...(moved ? { moved } : {}) } as any, mapped.body);
     // A date change moves the note between month folders; the old copy goes after the new one is safe.
     if (prior && prior !== mapped.path) await o.vault.remove(prior);
@@ -157,6 +157,7 @@ export function createGcal(o: Options) {
     if (!validEvent(ev)) throw new CalendarError(400, 'Invalid event');
     const note = await noteFor(id), calendar = (await config()).calendars.find(c => c.googleId === note.fm.calendarId);
     if (!calendar) throw new CalendarError(409, 'That calendar is no longer synced');
+    const target = ev.cal === calendar.cal ? undefined : await calendarFor(ev.cal);   // checked before anything changes
     const path = `calendars/${encodeURIComponent(calendar.googleId)}/events/${encodeURIComponent(String(note.fm.googleId))}`, attemptAt = now();
     let r = await call(path, { method: 'PATCH', body: patchFor(note.fm, { ...ev, cal: calendar.cal }), etag: String(note.fm.etag) });
     if (r.status === 412) {
@@ -173,7 +174,14 @@ export function createGcal(o: Options) {
       await o.log.append({ type: 'warn', title: 'Calendar edit replaced an older change in Google', detail: `event ${id}` });
     }
     if (r.status !== 200) throw new CalendarError();
-    return eventRecord((await apply(r.value, calendar))!);
+    const saved = (await apply(r.value, calendar))!;
+    if (!target) return eventRecord(saved);
+    const m = await call(`${path}/move?destination=${encodeURIComponent(target.googleId)}`, { method: 'POST' }).catch(() => null);
+    if (m?.status !== 200) throw new CalendarError(409, `your other changes were saved, but Google didn’t move it to the ${ev.cal} calendar`);
+    // A note's id includes its calendar, so the event gets a new note; the old one goes once that is safe.
+    const moved = (await apply(m.value, target, saved.fm.moved))!;
+    await o.vault.remove(saved.path); o.index.remove('events', id);
+    return eventRecord(moved);
   });
   const remove = (id: string) => serial(async () => {
     const note = await noteFor(id);

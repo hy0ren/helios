@@ -274,7 +274,7 @@
     const protein = MEALS.filter(m => m[4]).reduce((a, m) => a + m[3], 0);
     const end = { intake: `<b>${protein}</b> of 160 g` };
     return `<div class="wl-day">` +
-      `<div class="wl-lanes">${LANES.map(([l, id]) => `<div class="wl-lane"><span class="wl-ll">${l}</span><div class="wl-track" data-lane="${id}">${lane(id)}</div><span class="wl-le num">${end[id] || ''}</span></div>`).join('')}` +
+      `<div class="wl-lanes">${LANES.map(([l, id]) => `<div class="wl-lane"><span class="wl-ll">${l}</span><div class="wl-track">${lane(id)}</div><span class="wl-le num">${end[id] || ''}</span></div>`).join('')}` +
       `<div class="wl-now" style="--x:${X(NOW)}" aria-hidden="true"><span class="num">9:52</span></div></div>` +
       `<div class="wl-ruler" aria-hidden="true">${ticks}</div>` +
       `<div class="wl-legend">${swatch('sleep', 'Asleep')}${swatch('cal', 'Calendar')}${swatch('plan', 'Planned run')}` +

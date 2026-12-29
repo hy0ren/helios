@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { readBounded } from './read-bounded.ts';
 
 const ORIGIN = 'http://127.0.0.1:4110';
 const CSP = "sandbox allow-same-origin; default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'";
@@ -46,9 +47,7 @@ export async function proxyKiwix(req: IncomingMessage, res: ServerResponse, tran
     }
     const type = upstream.headers.get('content-type') ?? '';
     if (!allowed.test(type)) { await upstream.body?.cancel(); throw new Error('Unsupported source type'); }
-    const chunks: Uint8Array[] = []; let size = 0;
-    if (upstream.body) for await (const chunk of upstream.body) { size += chunk.length; if (size > 8 * 1024 * 1024) { controller.abort(); throw new Error('Source too large'); } chunks.push(chunk); }
-    const bytes = Buffer.concat(chunks);
+    const bytes = upstream.body ? await readBounded(upstream.body, 8 * 1024 * 1024, () => new Error('Source too large')) : Buffer.alloc(0);
     const body = /^text\/(html|css)/i.test(type) ? rewrite(bytes.toString('utf8'), url, /^text\/html/i.test(type)) : bytes;
     res.writeHead(upstream.status, { ...headers, 'content-type': type }).end(req.method === 'HEAD' ? undefined : body);
   } catch { if (!res.headersSent && !res.destroyed) res.writeHead(502, { 'content-type': 'text/plain' }).end('Source unavailable'); }

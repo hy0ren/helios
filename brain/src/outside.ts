@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createQueue } from './queue.ts';
 import type { Secrets } from './secrets.ts';
 import type { Vault } from './vault.ts';
+import { writeAtomic } from './write-atomic.ts';
 
 // Assistants that live outside this Mac (spec 2026-12-24-crew-design.md): Daniel's Muse, through useapi.net, and his Dot,
 // through Slack. They are people to message, not agents: no job, token, workspace or vault access. comms.ts sends them only
@@ -12,11 +14,7 @@ export interface Outside { id: string; n: string; role: string; tool: string; se
 interface Deps { secrets: Pick<Secrets, 'get'>; fetch?: typeof fetch; wait?: (ms: number, signal: AbortSignal) => Promise<void>; now?: () => number }
 
 const MAX_REPLY = 20_000, MAX_BODY = 8_000_000;
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((ok, no) => {
-  if (signal.aborted) return no(signal.reason);
-  const stop = () => { clearTimeout(t); no(signal.reason); }, t = setTimeout(() => { signal.removeEventListener('abort', stop); ok(); }, ms);
-  signal.addEventListener('abort', stop, { once: true });
-});
+const sleep = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal });
 const cut = (s: string) => s.length <= MAX_REPLY ? s : `${s.slice(0, MAX_REPLY)}\n[Cut here: the rest is in the app itself]`;
 const str = (v: unknown) => typeof v === 'string' ? v : '';
 
@@ -107,8 +105,10 @@ export function createDot(d: Deps): Outside {
       const ok = (r: Answer) => { if (r.json?.ok !== true) throw new Error(SLACK_ERRORS[str(r.json?.error)] ?? `Slack answered ${str(r.json?.error).replace(/[^a-z_]/g, '').slice(0, 40) || r.status}`); return r.json; };
       const post = async (method: string, body: object) => ok(await call(get, SLACK + method, token, signal, body).catch(e => { readAgain(e, signal); throw new Error('No answer from Slack. The message may have arrived, so Helios didn’t send it twice'); }));
       const channel = room || str((await post('conversations.open', { users: user })).channel?.id);
-      const thread = room && state.room === room ? state.thread : undefined;
-      const sent = str((await post('chat.postMessage', { channel, text: room ? `<@${user}> ${slackOut(text)}` : slackOut(text), unfurl_links: false, ...(thread ? { thread_ts: thread } : {}) })).ts);
+      let thread = room && state.room === room ? state.thread : undefined;
+      const write = () => post('chat.postMessage', { channel, text: room ? `<@${user}> ${slackOut(text)}` : slackOut(text), unfurl_links: false, ...(thread ? { thread_ts: thread } : {}) });
+      // Slack refused it because the thread was deleted, so nothing was sent: start a new one.
+      const sent = str((await write().catch(e => { if (!thread || !(e as Error).message.endsWith('thread_not_found')) throw e; thread = undefined; return write(); })).ts);
       if (!sent) throw new Error('Slack’s answer was unreadable');
       if (room && !thread) await save({ room, thread: sent });
       // Dot can answer in the thread or beside the message, in several messages, and edit one while it writes. A message is
@@ -123,7 +123,11 @@ export function createDot(d: Deps): Outside {
         for (const url of [`conversations.replies?${q({ ts: thread ?? sent, oldest: sent })}`, ...(room ? [] : [`conversations.history?${q({ oldest: sent })}`])]) {
           const r = await call(get, SLACK + url, token, signal).catch(e => readAgain(e, signal));
           if (!r || r.status === 429 || r.status >= 500) { late = Math.max(late, r?.retryAfter ?? 0); continue; }
-          if (r.json?.error === 'thread_not_found') continue;
+          if (r.json?.error === 'thread_not_found') {
+            if (!thread) continue;
+            await save({ room: room! });
+            throw new Error('That Slack thread was deleted, so Dot may not have seen this. Your next message starts a new thread');
+          }
           lists.push(...(Array.isArray(ok(r).messages) ? r.json.messages : []));
         }
         if (late) await wait(Math.min(late, 120) * 1000, signal);
@@ -146,22 +150,17 @@ export function createDot(d: Deps): Outside {
 // Which Muse chat or Slack thread continues each Helios conversation. Only ids; the words are in the Comms files.
 export function createOutsideState(vault: Pick<Vault, 'resolve'>) {
   const FILE = 'System/Comms/outside.json';
-  let chain: Promise<unknown> = Promise.resolve();
+  const serial = createQueue();
   const read = async (): Promise<Record<string, Record<string, string>>> => {
     const raw = await readFile(await vault.resolve(FILE), 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     try { const v = raw ? JSON.parse(raw) : {}; return v && typeof v === 'object' ? v : {}; } catch { return {}; }
   };
   return {
     get: async (key: string) => ({ ...(await read())[key] }),
-    set(key: string, value: Record<string, string>) {
-      const run = chain.then(async () => {
-        const all = await read(), file = await vault.resolve(FILE), tmp = `${file}.tmp-${randomUUID()}`;
-        await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-        await writeFile(tmp, JSON.stringify({ ...all, [key]: value }, null, 2), { flag: 'wx' });
-        await rename(tmp, file);
-      });
-      chain = run.catch(() => {});
-      return run;
-    },
+    set: (key: string, value: Record<string, string>) => serial(async () => {
+      const all = await read(), file = await vault.resolve(FILE);
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await writeAtomic(file, JSON.stringify({ ...all, [key]: value }, null, 2));
+    }),
   };
 }

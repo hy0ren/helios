@@ -7,15 +7,7 @@ import sys
 
 import yfinance as yf
 
-
-def clean_json(obj):
-    if isinstance(obj, float):
-        return obj if math.isfinite(obj) else None
-    if isinstance(obj, list):
-        return [clean_json(v) for v in obj]
-    if isinstance(obj, dict):
-        return {k: clean_json(v) for k, v in obj.items()}
-    return obj
+from clean import clean_json
 
 
 def clip_wicks(rows):

@@ -97,7 +97,7 @@
   mk.mood = (full = false) => {
     if (!H.live && !state.heatmap) sample();
     const gauge = `<div data-mood-slot="sentiment">${sentiment()}</div>`, left = `<div class="mm-left">${gauge}<div data-mood-slot="movers">${moversPanel(true)}</div></div>`, map = `<div data-mood-slot="heatmap">${mapPanel(full)}</div>`;
-    return `<div class="mm-panels${full ? ' mm-full' : ''}" data-mood-panels>${full ? map + gauge + `<div data-mood-slot="movers">${moversPanel()}</div><div data-mood-slot="sectors">${sectorPanel()}</div>` : left + map}</div>`;
+    return `<div class="mm-panels${full ? ' mm-full' : ''}">${full ? map + gauge + `<div data-mood-slot="movers">${moversPanel()}</div><div data-mood-slot="sectors">${sectorPanel()}</div>` : left + map}</div>`;
   };
   mk.loadMood = (root, full = false) => {
     let disposed = false, frame;

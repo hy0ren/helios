@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>Ce qu’il fait</b></a> &nbsp;
+<a href="#try"><b>Essayer</b></a> &nbsp;
+<a href="#need"><b>Ce qu’il faut</b></a> &nbsp;
+<a href="#works"><b>Compatible avec</b></a> &nbsp;
+<a href="#privacy"><b>Confidentialité</b></a> &nbsp;
+<a href="#questions"><b>Questions</b></a>
+</p>
+
 Helios réunit vos discussions, agents de code, notes, agenda, e-mails et marchés derrière un seul Brain, installé sur votre Mac. Ouvrez-le dans l’app Mac, sur votre téléphone ou dans le terminal : vous reprenez la même conversation. **[Essayez en deux minutes](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Un bureau avec un petit Mac qui affiche Helios sur un écran et un téléphone"></picture>
 
 <p align="center"><sub>Le bureau est généré par IA. L’app à l’écran est réelle, avec des données d’exemple.</sub></p>
+
+<a id="do"></a>
 
 ## Ce que vous pouvez déléguer
 
@@ -55,6 +66,17 @@ Herald, l’un des agents, l’écrit à 5 h 30 : vos rendez-vous, les e-mails q
 Ouvrez un dossier et une discussion de projet y travaille avec Claude, Codex, un modèle local ou un autre outil de code. Vous avez des points de reprise, la revue Git, un terminal et une file de messages. Si l’outil le permet, vous pouvez corriger le cap en cours de route.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Une discussion de projet : une demande, la modification du code et la suite"></picture>
+
+### Ou restez dans le terminal
+
+Lancez `helios` dans n’importe quel dossier et vous parlez au même Brain. Il demande avant de modifier un fichier ou de lancer une commande. Ajoutez `-p` pour l’utiliser dans un script.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Le client terminal de Helios : il demande avant de modifier un fichier et de lancer les tests, puis explique ce qui a changé"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Chaque domaine de travail a son immeuble, et chaque étage son équipe. Bleu : u
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Toutes les tâches, en cours ou en attente"></picture><br>Toutes les tâches, en cours ou en attente</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Candidatures et échéances"></picture><br>Candidatures et échéances</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Sachez ce qui quitte votre Mac
 
 Helios vérifie chaque demande avec ces règles avant de l’exécuter.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Une fois l’app ouverte, appuyez sur `⌘K` pour chercher, ouvrez **Agents** pour visiter la ville et changez l’apparence dans **Settings**.
+
 ## Utilisez-le pour de vrai
 
 Démarrez le Brain, puis construisez et ouvrez l’app Mac dans un second terminal. Les commandes s’appuient sur le `node@24` de Homebrew.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+Pour obtenir la commande `helios`, lancez ceci dans le dossier cloné. `~/.local/bin` doit figurer dans votre `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 Vos notes sont dans `~/Helios/Vault`, sauf si vous définissez `HELIOS_VAULT`. Le Brain refuse de démarrer si ce dossier se trouve dans un dépôt Git ou un dossier synchronisé dans le cloud. Les modèles locaux, la voix et les services connectés sont facultatifs et se configurent séparément. Pour l’accès depuis le téléphone, les sauvegardes et le lancement à l’ouverture de session, suivez [`ops/README.md`](../../ops/README.md).
+
+<a id="need"></a>
+
+## N’ajoutez que le nécessaire
+
+Inutile de tout configurer d’un coup. Sauf mention contraire, chaque ligne fonctionne sans les suivantes.
+
+| Vous ajoutez | Vous obtenez |
+| --- | --- |
+| Rien | Toute l’app avec des données d’exemple |
+| La commande `claude` ou `codex`, connectée | Le chat, les chats de projet, `/debate` et le client terminal |
+| `llama-server` et un modèle local | Les notes privées, le briefing du matin, les résumés d’e-mails et des réponses hors ligne |
+| Un compte Google | Votre agenda et vos documents. L’e-mail demande aussi le modèle local |
+| Tailscale | Helios sur votre téléphone, avec clé d’accès et alertes |
+| Whisper et Kokoro, ou Voicebox | La dictée et les réponses vocales, traitées sur votre Mac |
+
+<a id="works"></a>
+
+## Compatible avec vos outils
+
+| Pour | Compatible avec |
+| --- | --- |
+| Chat | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Code | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Revue de code | GitHub, GitLab, Bitbucket |
+| Quotidien | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Santé | Apple Health, Strava, Garmin |
+| Argent et projets | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Voix | Whisper, Kokoro, Voicebox |
+
+Les services connectés sont en lecture seule, sauf Google Agenda et Gmail. Helios y écrit quand vous modifiez ou approuvez quelque chose.
+
+<a id="questions"></a>
+
+## Questions
+
+<details>
+<summary><b>Est-ce payant ?</b></summary>
+
+Helios n’a pas d’abonnement. Il utilise vos forfaits Claude et ChatGPT existants par leurs outils en ligne de commande, des modèles sur votre Mac ou les offres gratuites de Groq, Gemini et OpenRouter. Il ne demande jamais de clé d’API Anthropic ou OpenAI.
+
+</details>
+
+<details>
+<summary><b>Quel Mac me faut-il ?</b></summary>
+
+Avec des modèles cloud, un Mac qui fait tourner macOS et Node.js 24. Un modèle local demande une mémoire à la mesure de sa taille : celui par défaut pèse 111 Go à télécharger, et vous pouvez choisir dans l’app un modèle GGUF plus petit sur Hugging Face.
+
+</details>
+
+<details>
+<summary><b>Que se passe-t-il à la limite de mon forfait ?</b></summary>
+
+En mode **Auto**, Helios passe à votre modèle local, ou à un fournisseur gratuit si aucun n’est chargé. Si vous avez choisi Claude ou Codex, il attend la réinitialisation de la limite.
+
+</details>
+
+<details>
+<summary><b>Fonctionne-t-il hors ligne ?</b></summary>
+
+Oui, avec un modèle local chargé. Le chat, les notes et la recherche continuent, et les services se mettent à jour au retour de la connexion.
+
+</details>
+
+<details>
+<summary><b>Un agent peut-il modifier mes fichiers sans demander ?</b></summary>
+
+Les projets démarrent dans un mode qui demande avant toute modification ou commande, et vous pouvez le changer pour chacun. Dans un dossier autorisé avec `ops/grant-folder.sh`, Cursor, OpenCode, Hermes et Antigravity travaillent sans demander.
+
+</details>
+
+<details>
+<summary><b>Fonctionne-t-il sous Windows ou Linux ?</b></summary>
+
+Non. Le Brain dépend du bac à sable de macOS. Vous pouvez tout de même ouvrir Helios dans le navigateur d’un autre appareil de votre réseau Tailscale.
+
+</details>
+
+<details>
+<summary><b>Le Brain ne démarre pas. Que vérifier ?</b></summary>
+
+Vérifiez que `node --version` affiche 24 et que votre coffre n’est ni dans un dépôt Git ni dans un dossier synchronisé. La raison s’affiche dans le terminal. Une fois lancé, `curl -s 127.0.0.1:4100/api/health` répond.
+
+</details>
 
 ## Vérifiez vos modifications
 

@@ -1,15 +1,16 @@
 (() => {
   'use strict';
-  const H = window.Helios;
+  const H = window.Helios ??= {}; // the desktop terminal page loads this file without the app
   const dragType = 'application/x-helios-tab-order';
 
-  H.bindTabOrder = (list, tabs) => {
+  // With onMove, the caller owns the order and the announcement: nothing here moves the tabs.
+  H.bindTabOrder = (list, tabs, {onMove} = {}) => {
     const listeners = new AbortController();
     const options = {signal:listeners.signal};
     const status = document.createElement('span');
     status.className = 'sr-only';
     status.setAttribute('role','status');
-    list.after(status);
+    if (!onMove) list.after(status);
     const row = tab => tab.row || tab.button;
     const direction = () => getComputedStyle(list).direction==='rtl' ? -1 : 1;
     let dragged, marker;
@@ -26,6 +27,7 @@
     function move(tab, index) {
       const from = tabs.indexOf(tab);
       if (from<0 || index<0 || index>=tabs.length || index===from) return;
+      if (onMove) return void onMove(tab,index,from);
       const focused = row(tab).contains(document.activeElement) ? document.activeElement : null;
       tabs.splice(from,1);
       tabs.splice(index,0,tab);

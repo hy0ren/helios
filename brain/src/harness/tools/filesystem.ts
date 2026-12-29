@@ -19,7 +19,8 @@ type PreviewConsumer<T> = (file:string,size:number)=>Promise<T>;
 let activeProjectPreviews=0;
 
 const packagedSearch = fileURLToPath(new URL('../../../../tools/file-search/bin/helios-file-search', import.meta.url));
-const owned = async (path: string) => {
+// A packaged helper binary: a regular executable file of mine that nobody else can write.
+export const owned = async (path: string) => {
  const info = await lstat(path).catch(() => null);
  return info?.isFile() && !(info.mode & 0o022) && info.mode & 0o100 && (!process.getuid || info.uid === process.getuid()) ? path : undefined;
 };

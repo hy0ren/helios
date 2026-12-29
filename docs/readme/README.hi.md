@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>क्या करता है</b></a> &nbsp;
+<a href="#try"><b>आज़माएँ</b></a> &nbsp;
+<a href="#need"><b>क्या चाहिए</b></a> &nbsp;
+<a href="#works"><b>किनके साथ चलता है</b></a> &nbsp;
+<a href="#privacy"><b>गोपनीयता</b></a> &nbsp;
+<a href="#questions"><b>सवाल</b></a>
+</p>
+
 Helios आपकी चैट, कोडिंग एजेंट, नोट, कैलेंडर, ईमेल और बाज़ार को एक ही Brain से जोड़ता है, जो आपके Mac पर रहता है। इसे Mac ऐप, फ़ोन या टर्मिनल में खोलें और वही बातचीत आगे बढ़ाएँ। **[दो मिनट में आज़माएँ](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="मेज़ पर छोटा Mac, जिसके मॉनिटर और पास रखे फ़ोन पर Helios खुला है"></picture>
 
 <p align="center"><sub>यह मेज़ AI से बनाई गई है। स्क्रीन पर दिखता ऐप असली है और नमूना डेटा पर चल रहा है।</sub></p>
+
+<a id="do"></a>
 
 ## आप क्या सौंप सकते हैं
 
@@ -55,6 +66,17 @@ Herald नाम का एजेंट इसे 5:30 बजे लिखता
 एक फ़ोल्डर खोलें और प्रोजेक्ट चैट उसी में Claude, Codex, लोकल मॉडल या किसी और कोडिंग टूल के साथ काम करेगी। आपको चेकपॉइंट, Git रिव्यू, टर्मिनल और अगले संदेशों की कतार मिलती है। जो टूल इसकी सुविधा देते हैं, उनमें आप काम के बीच में भी दिशा बदल सकते हैं।
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="प्रोजेक्ट चैट: एक अनुरोध, उससे हुआ कोड का बदलाव और अगला क़दम"></picture>
+
+### या टर्मिनल में ही रहें
+
+किसी भी फ़ोल्डर में `helios` चलाएँ और आप उसी Brain से जुड़ जाते हैं। फ़ाइल बदलने या कमांड चलाने से पहले यह पूछता है। स्क्रिप्ट में इस्तेमाल के लिए `-p` जोड़ें।
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Helios का टर्मिनल क्लाइंट: फ़ाइल बदलने और टेस्ट चलाने से पहले पूछता है, फिर बताता है कि क्या बदला"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Herald ने शनिवार को किसान बाज़ार स�
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="हर जॉब, चालू हो या इंतज़ार में"></picture><br>हर जॉब, चालू हो या इंतज़ार में</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="नौकरी के आवेदन और समय-सीमाएँ"></picture><br>नौकरी के आवेदन और समय-सीमाएँ</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## जानें कि आपके Mac से क्या बाहर जाता है
 
 Helios हर अनुरोध को चलाने से पहले इन नियमों से जाँचता है।
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+ऐप खुलने पर खोजने के लिए `⌘K` दबाएँ, शहर देखने के लिए **Agents** खोलें और **Settings** में रूप बदलें।
+
 ## असली इस्तेमाल के लिए चलाएँ
 
 पहले Brain शुरू करें, फिर दूसरे टर्मिनल में Mac ऐप बनाकर खोलें। कमांड Homebrew के `node@24` के हिसाब से लिखे हैं।
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+`helios` कमांड पाने के लिए क्लोन किए गए फ़ोल्डर में यह चलाएँ। `~/.local/bin` आपके `PATH` में होना चाहिए।
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 आपके नोट `~/Helios/Vault` में रहते हैं, जब तक आप `HELIOS_VAULT` न बदलें। अगर वह फ़ोल्डर किसी Git रिपॉज़िटरी या क्लाउड से सिंक होने वाले फ़ोल्डर में है, तो Brain शुरू नहीं होगा। लोकल मॉडल, आवाज़ और जुड़ी सेवाएँ वैकल्पिक हैं और हर एक का अपना सेटअप है। फ़ोन से पहुँच, बैकअप और लॉगिन पर अपने आप शुरू होने के लिए [`ops/README.md`](../../ops/README.md) देखें।
+
+<a id="need"></a>
+
+## सिर्फ़ ज़रूरत की चीज़ें जोड़ें
+
+सब कुछ एक साथ सेट करना ज़रूरी नहीं है। जब तक अलग से न लिखा हो, हर पंक्ति नीचे वाली पंक्तियों के बिना चलती है।
+
+| आप जोड़ें | आपको मिलता है |
+| --- | --- |
+| कुछ नहीं | नमूना डेटा पर पूरा ऐप |
+| साइन इन किया हुआ `claude` या `codex` कमांड | चैट, प्रोजेक्ट चैट, `/debate` और टर्मिनल क्लाइंट |
+| `llama-server` और एक लोकल मॉडल | निजी नोट, सुबह की ब्रीफ़िंग, ईमेल के सारांश और ऑफ़लाइन जवाब |
+| Google साइन-इन | आपका कैलेंडर और दस्तावेज़। ईमेल के लिए लोकल मॉडल भी चाहिए |
+| Tailscale | फ़ोन पर Helios, पासकी और सूचनाओं के साथ |
+| Whisper और Kokoro, या Voicebox | आपके Mac पर ही होने वाली डिक्टेशन और बोलकर दिए जवाब |
+
+<a id="works"></a>
+
+## आपके मौजूदा टूल के साथ चलता है
+
+| काम | किनके साथ |
+| --- | --- |
+| चैट | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| कोड | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| कोड समीक्षा | GitHub, GitLab, Bitbucket |
+| रोज़मर्रा | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| सेहत | Apple Health, Strava, Garmin |
+| पैसा और प्रोजेक्ट | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| आवाज़ | Whisper, Kokoro, Voicebox |
+
+जुड़ी हुई सेवाएँ सिर्फ़ पढ़ी जाती हैं। Google Calendar और Gmail अपवाद हैं: वहाँ Helios तभी लिखता है जब आप कुछ बदलते या मंज़ूर करते हैं।
+
+<a id="questions"></a>
+
+## सवाल
+
+<details>
+<summary><b>क्या इसके पैसे लगते हैं?</b></summary>
+
+Helios की अपनी कोई सदस्यता नहीं है। यह आपके मौजूदा Claude और ChatGPT प्लान उनके कमांड-लाइन टूल से, आपके Mac के मॉडल, या Groq, Gemini और OpenRouter की मुफ़्त सीमा इस्तेमाल करता है। यह Anthropic या OpenAI की API कुंजी कभी नहीं माँगता।
+
+</details>
+
+<details>
+<summary><b>कैसा Mac चाहिए?</b></summary>
+
+क्लाउड मॉडल के लिए ऐसा Mac काफ़ी है जिस पर macOS और Node.js 24 चले। लोकल मॉडल को अपने आकार के हिसाब से मेमोरी चाहिए: डिफ़ॉल्ट मॉडल 111 GB का डाउनलोड है, और ऐप में आप Hugging Face से छोटा GGUF मॉडल चुन सकते हैं।
+
+</details>
+
+<details>
+<summary><b>प्लान की सीमा पूरी होने पर क्या होता है?</b></summary>
+
+**Auto** में Helios लोकल मॉडल पर चला जाता है, और वह लोड न हो तो किसी मुफ़्त प्रदाता पर। अगर आपने ख़ुद Claude या Codex चुना है, तो यह सीमा के रीसेट होने तक रुकता है।
+
+</details>
+
+<details>
+<summary><b>क्या यह ऑफ़लाइन चलता है?</b></summary>
+
+हाँ, अगर लोकल मॉडल लोड है। चैट, नोट और खोज चलते रहते हैं, और इंटरनेट लौटने पर सेवाएँ अपडेट हो जाती हैं।
+
+</details>
+
+<details>
+<summary><b>क्या एजेंट बिना पूछे मेरी फ़ाइलें बदल सकता है?</b></summary>
+
+प्रोजेक्ट ऐसे मोड में शुरू होते हैं जो बदलाव और कमांड से पहले पूछता है, और आप इसे हर प्रोजेक्ट में बदल सकते हैं। `ops/grant-folder.sh` से अनुमति दिए गए फ़ोल्डर में Cursor, OpenCode, Hermes और Antigravity बिना पूछे काम करते हैं।
+
+</details>
+
+<details>
+<summary><b>क्या यह Windows या Linux पर चलता है?</b></summary>
+
+नहीं। Brain macOS के सैंडबॉक्स पर निर्भर है। फिर भी आप अपने Tailscale नेटवर्क के किसी दूसरे डिवाइस के ब्राउज़र में Helios खोल सकते हैं।
+
+</details>
+
+<details>
+<summary><b>Brain शुरू नहीं हो रहा। क्या जाँचूँ?</b></summary>
+
+देखें कि `node --version` 24 दिखाए और आपका वॉल्ट किसी Git रिपॉज़िटरी या सिंक होने वाले फ़ोल्डर में न हो। वजह टर्मिनल में दिखती है। चालू होने पर `curl -s 127.0.0.1:4100/api/health` जवाब देता है।
+
+</details>
 
 ## अपने बदलाव जाँचें
 

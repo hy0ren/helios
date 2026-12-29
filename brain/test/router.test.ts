@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { route, sensitivityOf } from '../src/router.ts';
+import { route, sensitivityOf, strictest } from '../src/router.ts';
 import type { RouteRequest } from '../src/router.ts';
 import type { Note, Sensitivity } from '../src/vault.ts';
 
@@ -68,24 +68,32 @@ test('privacy overrides capped cloud and preserves an explicit local model onlin
 });
 
 const note = (path: string, sensitivity: unknown): Note => ({ path, fm: { sensitivity } as Note['fm'], body: '' });
-test('sensitivityOf takes the strictest level and forceLocal wins', () => {
-  assert.equal(sensitivityOf([], false), 'cloud');
-  assert.equal(sensitivityOf([], true), 'local');
+test('sensitivityOf takes the strictest level', () => {
+  assert.equal(sensitivityOf([]), 'cloud');
   for (const levels of [['cloud'], ['cloud', 'summary'], ['summary', 'local', 'cloud']] as Sensitivity[][]) {
     const notes = levels.map(level => note('Projects/test.md', level));
-    assert.equal(sensitivityOf(notes, false), levels.includes('local') ? 'local' : levels.includes('summary') ? 'summary' : 'cloud');
-    assert.equal(sensitivityOf(notes.reverse(), true), 'local');
+    const strict = levels.includes('local') ? 'local' : levels.includes('summary') ? 'summary' : 'cloud';
+    assert.equal(sensitivityOf(notes), strict);
+    assert.equal(sensitivityOf(notes.reverse()), strict);
+  }
+});
+test('strictest never lowers a level, and an unknown one counts as local', () => {
+  const order = ['cloud', 'summary', 'local'] as Sensitivity[];
+  for (const [i, a] of order.entries()) for (const [j, b] of order.entries()) assert.equal(strictest(a, b), order[Math.max(i, j)]);
+  assert.equal(strictest('cloud', 'local', 'summary'), 'local');
+  for (const odd of [undefined, '', 'Cloud', 'secret'] as any[]) for (const known of order) {
+    assert.equal(strictest(odd, known), 'local'); assert.equal(strictest(known, odd), 'local');
   }
 });
 test('folder defaults are case insensitive, respect boundaries, and cannot weaken a note', () => {
   for (const folder of ['People', 'Financial', 'Wellness', 'Social', 'Romantic', 'Pillars/Financial', 'Pillars/Wellness', 'Pillars/Social', 'Pillars/Romantic']) {
-    assert.equal(sensitivityOf([note(`${folder.toUpperCase()}/nested/test.md`, 'cloud')], false), 'local', folder);
+    assert.equal(sensitivityOf([note(`${folder.toUpperCase()}/nested/test.md`, 'cloud')]), 'local', folder);
   }
-  assert.equal(sensitivityOf([note('cAlEnDaR/test.md', 'cloud')], false), 'summary');
-  assert.equal(sensitivityOf([note('Calendar/test.md', 'local')], false), 'local');
-  assert.equal(sensitivityOf([note('Peopleish/test.md', 'cloud')], false), 'cloud');
-  assert.equal(sensitivityOf([note('Projects/People/test.md', 'cloud')], false), 'cloud');
+  assert.equal(sensitivityOf([note('cAlEnDaR/test.md', 'cloud')]), 'summary');
+  assert.equal(sensitivityOf([note('Calendar/test.md', 'local')]), 'local');
+  assert.equal(sensitivityOf([note('Peopleish/test.md', 'cloud')]), 'cloud');
+  assert.equal(sensitivityOf([note('Projects/People/test.md', 'cloud')]), 'cloud');
 });
 test('invalid note sensitivity fails protective', () => {
-  for (const level of [undefined, null, '', 'Cloud', 'invalid', {}, 0]) assert.equal(sensitivityOf([note('Projects/test.md', level)], false), 'local');
+  for (const level of [undefined, null, '', 'Cloud', 'invalid', {}, 0]) assert.equal(sensitivityOf([note('Projects/test.md', level)]), 'local');
 });

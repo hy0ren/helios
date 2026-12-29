@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { readPrivateJson, writePrivateJson } from './private-json.ts';
 import { pullRevision } from './pull-review.ts';
 
 type Anchor = { side:'left'|'right'; line:number };
@@ -54,39 +53,15 @@ export function validDraft(draft:PullDraft) {
 export function pullDraftStore(dataDir:string) {
   const path=(id:string,link:string)=>join(dataDir,'pull-drafts-'+createHash('sha256').update(id+'\0'+link).digest('hex')+'.json');
   async function list(id:string,link:string):Promise<PullDraft[]> {
-    const file=await open(path(id,link),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(error=>{
-      if(error.code==='ENOENT')return null;
-      throw Error('Could not read pull request drafts');
-    });
-    if(!file)return [];
-    try{
-      const info=await file.stat();
-      if(!info.isFile()||info.size>maxBytes)throw Error();
-      const data=Buffer.alloc(info.size+1);
-      let offset=0;
-      while(offset<data.length){
-        const {bytesRead}=await file.read(data,offset,data.length-offset,null);
-        if(!bytesRead)break;
-        offset+=bytesRead;
-      }
-      if(offset!==info.size)throw Error();
-      const rows=JSON.parse(data.toString('utf8',0,offset));
+    return await readPrivateJson(path(id,link),maxBytes,'Could not read pull request drafts',rows=>{
       if(!Array.isArray(rows)||rows.length>limit||!rows.every(validDraft))throw Error();
       return rows;
-    }catch{throw Error('Could not read pull request drafts');}
-    finally{await file.close();}
+    }) ?? [];
   }
   async function write(id:string,link:string,rows:PullDraft[]){
     const contents=JSON.stringify(rows);
     if(rows.length>limit||Buffer.byteLength(contents)>maxBytes)throw Error('This pull request has reached the draft limit');
-    const file=path(id,link), temp=file+'.'+randomUUID()+'.tmp';
-    try{
-      await writeFile(temp,contents,{flag:'wx',mode:0o600});
-      await rename(temp,file);
-    }catch{
-      await unlink(temp).catch(()=>{});
-      throw Error('Could not save pull request draft');
-    }
+    await writePrivateJson(path(id,link),contents,'Could not save pull request draft');
   }
   return {
     list,

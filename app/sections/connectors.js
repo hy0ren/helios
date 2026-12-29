@@ -90,20 +90,8 @@
   const pill = (text, tone = '') => h.badge(esc(text), tone, 'cn-pill');
   const access = (c) => pill(c.access, /^read[\s-]only$/i.test(c.access) ? '' : 'arc');
   const stopPill = (text) => pill(text, 'stop');
-  /* format ISO timestamps from the brain into readable local time; keep mock strings as-is */
-  function formatLast(last) {
-    if (!last) return '';
-    if (!/^\d{4}-\d{2}-\d{2}T/.test(last)) return last;
-    const d = new Date(last);
-    if (Number.isNaN(d.getTime())) return last;
-    const now = new Date();
-    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    return sameDay
-      ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-      : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  }
   /* only the access level is a capsule; when it last synced is quiet text, so a long list doesn't read as a wall of chips */
-  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : c.last ? `<span class="cn-sync">Synced ${esc(formatLast(c.last))}</span>` : `<span class="cn-sync">Not synced yet</span>`;
+  const syncPill = (c) => c.last === 'Live' ? h.pill('Live') : c.last ? `<span class="cn-sync">Synced ${esc(h.syncedAt(c.last))}</span>` : `<span class="cn-sync">Not synced yet</span>`;
   /* the tier, as Helios's privacy model names it: a calm icon and tint, never ember */
   const TIER_BADGE = { local: 'Local', summary: 'Summary', cloud: 'Cloud' }, TIER_TONE = { local: 'go', summary: 'arc', cloud: '' };
   const LOCK = svg('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>');
@@ -111,7 +99,7 @@
   const group = (title, meta, body, sub) => h.group(title, body, {
     sub, actions: meta ? `<span class="ro">${meta}</span>` : ''
   });
-  const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${formatLast(c.last) || 'never'}.${c.need ? ' ' + c.need + '.' : ''}${isMoney(c) ? ' ' + NO_PAY : ''}`,
+  const rowAttrs = (c) => h.ai(`${c.name}\n${c.what}. Feeds ${c.pillars.length ? andList(c.pillars.map(p => PILLARS[String(p).toLowerCase()] || p)) : 'the system'}. ${c.access}, ${TIER[c.tier].toLowerCase()}. Last sync ${h.syncedAt(c.last) || 'never'}.${c.need ? ' ' + c.need + '.' : ''}${isMoney(c) ? ' ' + NO_PAY : ''}`,
     'connector', c.need ? 'Reconnect|Test this connection' : 'Test this connection|What does it share?');
   const reconnect = (c) => h.button('Reconnect', {
     variant: c === needs()[0] ? 'primary' : 'quiet', size: 'sm',

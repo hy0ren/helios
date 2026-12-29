@@ -31,7 +31,6 @@
     'chevron-right': `<path d="m9.5 6 6 6-6 6"/>`,
     'chevron-left': `<path d="m14.5 6-6 6 6 6"/>`,
     'chevron-down': `<path d="m6 9.5 6 6 6-6"/>`,
-    'chevron-up': `<path d="m6 14.5 6-6 6 6"/>`,
     x: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
     key: `<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>`,
     keyboard: `<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/>`,
@@ -48,8 +47,6 @@
     note: `<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5M9 12.5h6M9 16h4"/>`,
     'panel-right': `<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/>`,
     sidebar: `<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/>`,
-    maximize: `<path d="M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6"/>`,
-    minimize: `<path d="M19.5 4.5 14 10M14 5.5V10h4.5M4.5 19.5 10 14M10 18.5V14H5.5"/>`,
     copy: `<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>`,
     check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
     'arrow-up': `<path d="M12 19V5M6 11l6-6 6 6"/>`,
@@ -89,7 +86,6 @@
     info: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/>`,
     refresh: `<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/>`,
     filter: `<path d="M4 6.5h16M7 12h10M10 17.5h4"/>`,
-    grip: `<circle cx="9" cy="6" r="1.2" ${F}/><circle cx="15" cy="6" r="1.2" ${F}/><circle cx="9" cy="12" r="1.2" ${F}/><circle cx="15" cy="12" r="1.2" ${F}/><circle cx="9" cy="18" r="1.2" ${F}/><circle cx="15" cy="18" r="1.2" ${F}/>`,
     grid: `<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>`,
     sun: `<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>`,
     moon: `<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>`,
@@ -120,8 +116,6 @@
   PATHS.sparkle = PATHS.reticle;
   H.icon = (name, extraClass) =>
     `<svg class="ic${extraClass ? ' ' + extraClass : ''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${PATHS[name] || PATHS.dot}</svg>`;
-  H.icons = {};
-  Object.keys(PATHS).forEach(k => { H.icons[k] = H.icon(k); });
   const icon = H.icon;
 
   /* ---------- helpers (all take HTML strings; pass user text through h.esc) ---------- */
@@ -131,7 +125,7 @@
     let s = typeof seed === 'number' ? (seed * 2654435761) >>> 0 : String(seed).split('').reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7);
     return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
   }
-    const VARIANT = { primary: 'btn-primary', ai: 'btn-arc', arc: 'btn-arc', ghost: 'btn-ghost', quiet: '', secondary: '', danger: 'btn-danger', icon: 'btn-icon' };
+    const VARIANT = { primary: 'btn-primary', ai: 'btn-arc', ghost: 'btn-ghost', quiet: '', secondary: '', danger: 'btn-danger', icon: 'btn-icon' };
 
   H.h = {
     esc,
@@ -142,11 +136,11 @@
         (actionsHtml ? `<div class="actions">${actionsHtml}</div>` : '') + `</header>`;
     },
     /* A display (MFD). opts: status ok|run|you|warn|off|none (title dot; 'you' also adds the ember border),
-       cls, ai, kind (data-ai-kind), actions (data-ai-actions), bare (no surface), head (HTML at the head's right), id, foot (HTML footer line) */
+       cls, ai, kind (data-ai-kind), actions (data-ai-actions), head (HTML at the head's right), id, foot (HTML footer line) */
     panel(title, meta, bodyHtml, opts) {
       const o = opts || {};
       const st = o.status || 'ok';
-      const cls = ['mfd', o.bare ? 'bare' : '', st === 'you' ? 'attn' : '', o.cls || ''].filter(Boolean).join(' ');
+      const cls = ['mfd', st === 'you' ? 'attn' : '', o.cls || ''].filter(Boolean).join(' ');
       const tone = st === 'you' ? ' ember' : '';
       const head = (title || meta || o.head) ? `<header class="mfd-head">${title ? `<h2>${title}</h2>` : '<span></span>'}${meta ? `<span class="ro${tone}">${meta}</span>` : ''}${o.head ? `<div class="mfd-actions">${o.head}</div>` : ''}</header>` : '';
       return `<section class="${cls}" data-s="${esc(st)}"${o.id ? ` id="${esc(o.id)}"` : ''}${ai(o.ai, o.kind, o.actions)}${o.ai ? ' tabindex="0"' : ''}>${head}${bodyHtml || ''}${o.foot ? `<div class="mfd-foot">${o.foot}</div>` : ''}</section>`;
@@ -176,22 +170,21 @@
       const o = opts || {};
       const cls = ['btn', VARIANT[o.variant || 'quiet'], o.size || '', o.cls || ''].filter(Boolean).join(' ');
       /* every "ask Helios" button (variant ai) carries the ember ring glyph; the reticle is reserved for the assist field */
-      const askMark = (o.variant === 'ai' || o.variant === 'arc') && (!o.icon || o.icon === 'reticle' || o.icon === 'sparkle');
+      const askMark = o.variant === 'ai' && (!o.icon || o.icon === 'reticle' || o.icon === 'sparkle');
       const ic = askMark ? '' : o.icon;
       return `<button type="button" class="${cls}"${o.attrs ? ' ' + o.attrs : ''}>${o.glyph || askMark ? '<span class="glyph" aria-hidden="true"></span>' : ''}${ic ? icon(ic) : ''}${label || ''}</button>`;
     },
     avatar(initials, tone, size) {
       return `<span class="avatar${tone ? ' ' + tone : ''}${size ? ' ' + size : ''}" aria-hidden="true">${esc(initials)}</span>`;
     },
-    /* inline entity (reads as underlined text, right-clickable). opts: ai, kind, attrs */
+    /* inline entity (reads as underlined text, right-clickable). opts: ai, kind */
     token(label, opts) {
       const o = opts || {};
-      return `<span class="token" tabindex="0" role="button"${ai(o.ai || label, o.kind)}${o.attrs ? ' ' + o.attrs : ''}>${label}</span>`;
+      return `<span class="token" tabindex="0" role="button"${ai(o.ai || label, o.kind)}>${label}</span>`;
     },
     /* sparkline with a dashed baseline at the reference value (the first point, e.g. previous close); end dot green or red */
-    spark(seed, up, w, h) {
-      w = w || 56; h = h || 22; if (up === undefined) up = true;
-      const r = rng(seed), n = 24, vals = [];
+    spark(seed, up) {
+      const w = 56, h = 22, r = rng(seed), n = 24, vals = [];
       let v = 0;
       for (let i = 0; i < n; i++) { v += (r() - .5) * 1.4 + (up ? .14 : -.14); vals.push(v); }
       if ((vals[n - 1] > 0) !== !!up) vals[n - 1] = up ? Math.abs(vals[n - 1]) + .3 : -Math.abs(vals[n - 1]) - .3;
@@ -265,14 +258,24 @@
     badge(text, tone, cls) {
       return `<span class="badge${tone ? ' ' + tone : ''}${cls ? ' ' + cls : ''}">${text}</span>`;
     },
-    /* meter: frac 0..1; opts: tone go|stop|ember, thin, mark (0..1 plan tick), cls, attrs (e.g. role/aria) */
+    /* meter: frac 0..1; opts: tone stop, thin, cls, attrs (e.g. role/aria) */
     meter(frac, opts) {
-      const o = opts || {}, pct = v => (Math.max(0, Math.min(1, Number(v) || 0)) * 100).toFixed(1) + '%';
-      return `<span class="meter${o.tone ? ' ' + o.tone : ''}${o.thin ? ' thin' : ''}${o.cls ? ' ' + o.cls : ''}"${o.attrs ? ' ' + o.attrs : ''}><i style="width:${pct(frac)}"></i>${o.mark != null ? `<u style="left:${pct(o.mark)}"></u>` : ''}</span>`;
+      const o = opts || {};
+      return `<span class="meter${o.tone ? ' ' + o.tone : ''}${o.thin ? ' thin' : ''}${o.cls ? ' ' + o.cls : ''}"${o.attrs ? ' ' + o.attrs : ''}><i style="width:${(Math.max(0, Math.min(1, Number(frac) || 0)) * 100).toFixed(1)}%"></i></span>`;
     },
     /* segbar: parts [[count, tone]]; label is the whole bar's accessible text */
     segbar(parts, label, cls) {
       return `<span class="segbar${cls ? ' ' + cls : ''}" role="img" aria-label="${esc(label || '')}">${parts.filter(p => p[0] > 0).map(([n, t]) => `<i class="${t || ''}" style="flex:${n}"></i>`).join('')}</span>`;
+    },
+    el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; },
+    plural: (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`,
+    /* minutes after midnight as "9:52 AM" */
+    clock(m) { const d = ((m % 1440) + 1440) % 1440, hh = Math.floor(d / 60); return `${hh % 12 || 12}:${String(d % 60).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`; },
+    /* an ISO time as a clock time today, else a date; other text stays as it is */
+    syncedAt(last) {
+      const d = new Date(last);
+      if (!/^\d{4}-\d{2}-\d{2}T/.test(last) || Number.isNaN(d.getTime())) return last || '';
+      return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     }
   };
   /* gauge drawing shared by h.gauge and the sidebar footer */
@@ -561,7 +564,6 @@
     if (location.hash !== canonical) history.replaceState(null, '', canonical);
     H.query = query;
     const changed = H.current.section !== sec.id || H.current.page !== page;
-    const secChanged = H.current.section !== sec.id;
     const switching = changed && H.current.section !== null;
     navDir = travel(sec.id, page);
     H.current = { section: sec.id, page };
@@ -619,7 +621,7 @@
     const focused = !fromNav && scroller.contains(document.activeElement) ? document.activeElement : null;
     // ui-sdk marks its elements up (data-slot, and states such as data-checked="") only once they are on the page, so a fresh copy doesn't have them yet.
     const uiPart = !!focused && focused.localName.startsWith('ui-');
-    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || (a.name.startsWith('data-') && a.name !== 'data-slot' && (a.value || !uiPart))) : [];
+    const identity = focused ? Array.from(focused.attributes).filter(a => a.name === 'id' || a.name === 'name' || (a.name.startsWith('data-') && !['data-slot', 'data-checked', 'data-unchecked'].includes(a.name) && (a.value || !uiPart))) : [];
     const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
     const el = document.createElement('div');
     /* view.cls: a page that moved section keeps its old section's styles (Jobs keeps sec-command) */

@@ -27,6 +27,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Pillars/Financial': 'local',
   'Pillars/Wellness': 'local',
   'Pillars/Romantic': 'local',
+  'Pillars/Social': 'local',
   'Projects': 'cloud',
   'Spaces': 'local',
   'Reminders': 'summary',

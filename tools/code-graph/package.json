@@ -1,0 +1,7 @@
+{
+  "name": "helios-code-graph",
+  "private": true,
+  "dependencies": {
+    "@colbymchenry/codegraph": "1.6.7"
+  }
+}

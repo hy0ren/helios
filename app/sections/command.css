@@ -299,11 +299,6 @@
 .sec-command .cx-hint .kbd{min-width:18px;padding:0 5px}
 @media (prefers-reduced-transparency:reduce){.sec-command .cx-wrap>.page-head{background:var(--void);-webkit-backdrop-filter:none;backdrop-filter:none}}
 
-/* Chats start page: the recent chats with where each left off */
-.sec-chats.view-start:not(:has(>.ws-root)){max-width:820px}
-.sec-chats .ch-row .lrow-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sec-chats .ch-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-ctl);background:var(--raised);color:var(--ink-2)}
-.sec-chats .ch-row .lrow-trail .num{font-family:var(--num);color:var(--ink-3)}
 /* ================= Phone (under 640px wide) ================= */
 @media (max-width:639px){
   /* Overview: greeting, then the orb console filling the first screen above the tab bar.

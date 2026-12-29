@@ -1812,7 +1812,7 @@ print('paging-fixture:' + data.hex())
     source.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer}));
     const options={bubbles:true,cancelable:true,dataTransfer,clientX:Math.floor(rect.right)-3};
     target.dispatchEvent(new DragEvent('dragover',options));
-    const marker=target.dataset.drop;
+    const marker=target.dataset.tabDrop;
     target.dispatchEvent(new DragEvent('drop',options));
     source.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer}));
     return marker;

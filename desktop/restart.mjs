@@ -1,23 +1,30 @@
 import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function restartBrain({ socket, ownSocket, timeout = 60000 }) {
-  const call = (path, method = 'GET') => new Promise((resolve, reject) => {
-    if (!ownSocket()) return reject(Error('The brain is offline. Start it from the repository with npm start.'));
-    const req = request({ socketPath: socket, path, method, headers: { host: 'localhost', ...(method === 'POST' ? { 'x-helios-control': 'restart' } : {}) } }, res => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', chunk => { body += chunk; if (body.length > 65536) req.destroy(Error('Unexpected brain response')); });
-      res.on('error', reject);
-      res.on('end', () => {
-        if (res.statusCode === 404 || res.statusCode === 503) return reject(Error('This brain needs a one-time manual restart to enable menu bar restarts.'));
-        if (res.statusCode < 200 || res.statusCode >= 300) return reject(Error('The brain could not accept the restart.'));
-        try { resolve(JSON.parse(body)); } catch { reject(Error('Unexpected brain response')); }
-      });
+// One JSON request over the brain's socket. Callers check that the socket is Daniel's first (ownSocket).
+export function brain(socket, method, path, body, headers = {}, timeout = 10_000, maxLength = Infinity) {
+  return new Promise((ok, bad) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const r = request({ socketPath: socket, path, method, headers: { host: 'localhost', ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }, res => {
+      let text = ''; res.setEncoding('utf8'); res.on('error', bad);
+      res.on('data', c => { text += c; if (text.length > maxLength) r.destroy(new Error('Unexpected brain response')); });
+      res.on('end', () => { let json = {}, valid = true; try { json = JSON.parse(text); } catch { valid = false; } ok({ status: res.statusCode, json, valid }); });
     });
-    req.setTimeout(2500, () => req.destroy(Error('The brain is not responding.')));
-    req.on('error', reject); req.end();
+    r.setTimeout(timeout, () => r.destroy(new Error('timeout')));
+    r.on('error', bad); r.end(data);
   });
+}
+
+export async function restartBrain({ socket, ownSocket, timeout = 60000 }) {
+  const call = async (path, method = 'GET') => {
+    if (!ownSocket()) throw Error('The brain is offline. Start it from the repository with npm start.');
+    const { status, json, valid } = await brain(socket, method, path, undefined, method === 'POST' ? { 'x-helios-control': 'restart' } : {}, 2500, 65536)
+      .catch(error => { throw error.message === 'timeout' ? Error('The brain is not responding.') : error; });
+    if (status === 404 || status === 503) throw Error('This brain needs a one-time manual restart to enable menu bar restarts.');
+    if (status < 200 || status >= 300) throw Error('The brain could not accept the restart.');
+    if (!valid) throw Error('Unexpected brain response');
+    return json;
+  };
   const before = await call('/api/health');
   if (typeof before.brainStartedAt !== 'string') throw Error('Could not identify the running brain.');
   await call('/api/restart', 'POST');

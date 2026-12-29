@@ -4,7 +4,7 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.addViews) return;
-  const h = H.h, esc = h.esc, ic = H.icon;
+  const h = H.h, esc = h.esc, ic = H.icon, plural = h.plural;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const S = H.state.command || (H.state.command = {});
   const NOW = '9:52 AM';
@@ -17,7 +17,6 @@
 
   /* aria-pressed groups (.seg / .chips): mark the pressed one */
   const pressed = (on) => ` aria-pressed="${on ? 'true' : 'false'}"`;
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
   /* add a Daniel entry to the panel log (the shell exposes say() for Helios, not for the user) */
   function logMe(text) {
@@ -49,7 +48,7 @@
     if (S.boards >= 40 || ((H.state.agents || {}).paused || {}).recruiter || H.policy.decision('recruiter','read') !== 'allow') return;
     S.boards++;
     const p = internPct();
-    el.querySelectorAll('[data-live-meta="intern"]').forEach(n => { n.textContent = n.closest('.jb-mini, td') ? S.boards + ' of 40 boards' : n.dataset.long ? S.boards + ' of 40 job boards scanned' : S.boards + ' of 40 boards'; });
+    el.querySelectorAll('[data-live-meta="intern"]').forEach(n => { n.textContent = S.boards + ' of 40 boards'; });
     el.querySelectorAll('[data-live="intern"] i').forEach(n => { n.style.width = p + '%'; });
     el.querySelectorAll('[data-live="intern"] .jb-mpct').forEach(n => { n.textContent = p + '%'; });
     el.querySelectorAll('[data-live-prog="intern"]').forEach(n => {
@@ -421,13 +420,10 @@
   /* ---------- live Jobs: the brain's agent jobs and the requests waiting on Daniel ---------- */
   const CAT = { 'Claude Code': 'cc', Codex: 'codex', Cursor: 'cursor', OpenCode: 'opencode', 'Hermes Agent': 'hermes', 'Local model': 'local' };
   const VERB = { read: 'read a note', 'local.write': 'work outside its workspace', send: 'send an email', 'calendar.write': 'change your calendar', install: 'install something', delete: 'delete files', publish: 'publish', draft: 'draft' };
-  const api = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
-    headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), body && body.stepUp ? { 'X-Helios-StepUp': body.stepUp } : {}),
-    body: body ? JSON.stringify(body.json || {}) : undefined }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status); return j; });
   const remembered = new Set();   /* asks ticked Allow from now on: the page redraws while Daniel decides, and the tick has to survive it */
   async function refreshAsks() {
     try {
-      const next = await api('/api/approvals');
+      const next = await H.call('GET', '/api/approvals');
       if (JSON.stringify(next) !== JSON.stringify(S.asks || [])) { S.asks = next; if (H.current.page === 'jobs') H.rerender(); }
     } catch (e) { /* the connection banner reports an unreachable brain */ }
   }
@@ -437,7 +433,7 @@
       if (window.heliosDesktop && window.heliosDesktop.approve) {
         const r = await window.heliosDesktop.approve(id, decision, { remember });
         if (!r.ok) { if (!r.cancelled) H.toast(r.error); return; }
-      } else await api(`/api/approvals/${encodeURIComponent(id)}`, { stepUp: await H.auth.stepUp(), json: { decision, remember } });
+      } else await H.call('POST', `/api/approvals/${encodeURIComponent(id)}`, { decision, remember }, { 'X-Helios-StepUp': await H.auth.stepUp() });
       H.toast(decision === 'approve' ? 'Approved' : 'Denied');
     } catch (e) { H.toast(e && e.name === 'NotAllowedError' ? 'The passkey check was cancelled. Nothing was approved.' : (e && e.message) || 'Couldn’t send your answer'); }
     refreshAsks();
@@ -509,7 +505,7 @@
         t.disabled = true; await decide(id, act === 'deny' ? 'deny' : 'approve', act !== 'deny' && remember); t.disabled = false;
       } else if (act === 'cancel' || act === 'resume') {
         t.disabled = true;
-        try { await api(`/api/jobs/${encodeURIComponent(id)}/${encodeURIComponent(act)}`, { json: {} }); H.toast(act === 'cancel' ? 'Cancelled the job' : 'Resumed the job'); }
+        try { await H.call('POST', `/api/jobs/${encodeURIComponent(id)}/${encodeURIComponent(act)}`, {}); H.toast(act === 'cancel' ? 'Cancelled the job' : 'Resumed the job'); }
         catch (err) { H.toast(err.message); t.disabled = false; }
       }
     });
@@ -884,38 +880,16 @@
   H.chatText = id => { const c=H.data.list('chats').find(x=>x.id===id); if(!c)return ''; return c.messages ? c.messages.map(m=>m.text).join(' ') : CHATS[id] ? CHATS[id].body().replace(/<[^>]*>/g,' ') : ''; };
   /* the composer's menus are the Helios panel's own (shell/30-panel.js sets H.modelMenu, H.MODELS and H.EFFORTS) */
 
-  const liveChats = new Map();
-  function reconcileChat(live, messages) {
-    if (!live?.nodes.length || live.busy || !messages) return false;
-    let consumed = 0, at = live.baseline.length;
-    while (consumed + 1 < live.nodes.length) {
-      const [user, reply] = live.nodes.slice(consumed, consumed + 2);
-      if (!user.matches('.me') || reply.matches('.me') || reply.querySelector('button')) break;
-      const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply.querySelector(':scope > .md p, :scope > p')?.textContent.trimEnd();   /* the answer, not a thinking fold above it */
-      const start = messages.findIndex((message, i) => i >= at && message.role === 'user' && message.text === prompt &&
-        messages[i + 1]?.role === 'assistant' && messages[i + 1].text === answer);
-      if (start < 0) break;
-      at = start + 2; consumed += 2;
-    }
-    if (!consumed) return false;
-    live.nodes.splice(0, consumed);
-    live.baseline = live.nodes.length ? messages.slice(0, at) : messages;
-    return true;
-  }
-  H.on('navigate', ({section,page}) => { for (const [id,state] of liveChats) if (!state.busy && (section !== 'chats' || page !== id)) liveChats.delete(id); });
   function chatView(id) {
     const currentChat = () => { const record=H.data.list('chats').find(c=>c.id===id); return record && {...CHATS[id],...record}; };
     return {
       live: true,
       render() {
         const c=currentChat(); if(!c)return h.empty('This chat is no longer available.');
-        const live = liveChats.get(id);
-        reconcileChat(live, c.messages);
-        if (live?.nodes.length) c.messages = live.baseline;
         return `<div class="cx-wrap">` +
-          h.pageHead(esc(c.title), esc(c.sub), (H.live ? h.button('Rename', { variant: 'ghost', size: 'sm', attrs: 'data-cx="rename"' }) + h.button('Delete', { variant: 'ghost', size: 'sm', attrs: 'data-cx="delete"' }) : '') + h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
-          `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${Array.isArray(c.messages) ? c.messages.map(m => `<div class="entry ${m.role === 'user' ? 'me' : 'ai'}">${m.target ? `<div class="who">${esc(H.chat.header(m))}</div>` : ''}<p style="white-space:pre-wrap">${esc(m.text)}</p>${m.sources ? `<div class="chat-sources">${H.chat.sources(m.sources)}</div>` : ''}</div>`).join('') : c.body()}<div class="cx-new"></div></div>` +
-          `<div class="cx-dock"><div class="composer cx-composer chat-compose"><div id="cx-ctx"></div><div class="comp-input">` +
+          h.pageHead(esc(c.title), esc(c.sub), h.button('Save to vault', { icon: 'archive', attrs: 'data-cx="save"' })) +
+          `<div class="cx-log" role="log" aria-label="${esc(c.title)}">${c.body()}<div class="cx-new"></div></div>` +
+          `<div class="cx-dock"><div class="composer cx-composer chat-compose"><div class="comp-input">` +
             `<button class="round-btn" type="button" aria-label="Attach context" aria-haspopup="menu" data-tip="Attach a file or this page" data-cx="attach">${ic('plus')}</button>` +
             `<label class="sr-only" for="cx-in">Reply in ${esc(c.title)}</label><textarea id="cx-in" rows="1" placeholder="Ask Helios…" aria-describedby="cx-compose-hint"></textarea>` +
             `<button class="round-btn send" type="button" aria-label="Send" data-cx="send">${ic('arrow-up')}</button>` +
@@ -930,18 +904,7 @@
         const ta = el.querySelector('#cx-in'), log = el.querySelector('.cx-new'), timers = [];
         const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
         ta.addEventListener('input', grow);
-        const live = H.live ? (liveChats.get(id) || { chatId: id, baseline: c.messages || [], nodes: [] }) : null;
-        if (live) { liveChats.set(id, live); if (!live.nodes.length && !live.busy) live.baseline = c.messages || []; live.nodes.forEach(n=>log.appendChild(n)); ta.value=live.draft || ''; ta.addEventListener('input',()=>{live.draft=ta.value;}); }
         grow();
-        H.chat.controls(el.querySelector('.cx-composer'), live || {});
-        function renderNote() {
-          const host=el.querySelector('#cx-ctx'); host.replaceChildren();
-          if (!live || !live.contextNote) return;
-          const chip=document.createElement('span'); chip.className='comp-chip ctx'; chip.textContent=live.contextNote.title;
-          const remove=document.createElement('button'); remove.type='button'; remove.className='x'; remove.textContent='×'; remove.setAttribute('aria-label','Remove note context'); remove.onclick=()=>{live.contextNote=null; renderNote();}; chip.appendChild(remove); host.appendChild(chip);
-        }
-        renderNote();
-        const unbindNotes=live ? H.chat.bindNotes(ta,'cx-note-picker',note=>{live.contextNote=note; renderNote();}) : null;
         const chip=()=>el.querySelector('[data-cx="model"]'), paint=()=>H.paintModelChip(chip(), S.cxModel || H.prefs.model(), S.cxEffort || H.prefs.effort());
         const setEffort=label=>{ S.cxEffort=label; paint(); };
         const setModel=label=>{ S.cxModel=label; paint(); };
@@ -952,46 +915,14 @@
         if (!S.inChat) { S.inChat = true; if (H.panel.isOpen()) { S.chatHidPanel = true; H.panel.close({ instant: true }); } }
         const scroll = () => {
           if (H.current.section !== 'chats' || H.current.page !== id) return;
-          if (reconcileChat(live, currentChat()?.messages)) { H.rerender(); return; }
-          H.chat.controls(document.querySelector('.cx-composer'), live || {});
           const s = document.getElementById('main-scroll'); if (s) s.scrollTop = s.scrollHeight;
         };
         requestAnimationFrame(scroll);
-        if (live && H.voice) H.voice.bind(el.querySelector('[data-cx="mic"]'), () => {
-          let reply;
-          const append = (role, text) => {
-            const node = document.createElement('div'); node.className = 'entry ' + role;
-            const p = document.createElement('p'); p.style.whiteSpace = 'pre-wrap'; p.textContent = text;
-            node.appendChild(p); live.nodes.push(node);
-            if (H.current.section === 'chats' && H.current.page === id) document.querySelector('.cx-new')?.appendChild(node);
-            return p;
-          };
-          return {
-            request: { chatId: id, choice: S.cxModel || H.prefs.model(), effort: S.cxEffort || H.prefs.effort(), forceLocal: S.cxLocal || undefined, context: live.contextNote ? [live.contextNote.ref] : [] },
-            receive(event, data) {
-              if (event === 'heard' && data.text) append('me', data.text);
-              if (event === 'text') {
-                if (!reply) reply = append('ai', '');
-                reply.textContent += data.t;
-              }
-              scroll();
-            }
-          };
-        });
-        if (live && H.voice) H.voice.paint();
         function send() {
           const text = ta.value.trim();
           if (!text) { ta.focus(); return; }
-          if (live && live.busy) return;
           ta.value = '';
           grow();
-          if (live) {
-            liveChats.set(id,live); live.draft='';
-            const user = document.createElement('div'); user.className = 'entry me'; const p=document.createElement('p'); p.textContent=text; p.style.whiteSpace='pre-wrap'; user.appendChild(p); live.nodes.push(user); log.appendChild(user);
-            const host = document.createElement('div'); live.nodes.push(host); log.appendChild(host);
-            H.chat.reply(live, { chatId:id, text, choice:S.cxModel || H.prefs.model(), effort:S.cxEffort || H.prefs.effort(), forceLocal:!!S.cxLocal, context:live.contextNote ? [live.contextNote.ref] : [] }, host, scroll);
-            return;
-          }
           const m = document.createElement('div');
           m.innerHTML = me(NOW, esc(text));
           log.appendChild(m.firstChild);
@@ -1014,13 +945,11 @@
           const b = e.target.closest('[data-cx]');
           if (!b) return;
           const act = b.dataset.cx;
-          if (act === 'send') { if (live && live.busy) live.controller?.abort(); else send(); }
+          if (act === 'send') send();
           else if (act === 'local') { S.cxLocal = !S.cxLocal; b.setAttribute('aria-pressed', String(S.cxLocal)); }
-          else if (act === 'rename') H.openDialog({ title: 'Rename chat', fields: H.dialogField('Name', 'title', '', '', (currentChat() || {}).title || ''), submit: 'Rename', onSubmit(form) { const title = form.querySelector('[name="title"]').value.trim(); if (!title) return 'Give the chat a name.'; H.call('PATCH', '/api/chats/' + encodeURIComponent(id), { title }).catch(e => H.toast(e.message)); return true; } });
-          else if (act === 'delete') { b.disabled = true; H.trashChat(id).finally(() => { b.disabled = false; }); }
           else if (act === 'model') openPicker(b);
           else if (act === 'attach') H.popMenu && H.popMenu(b, [{ label: 'This chat: ' + c.title, sub: 'The whole transcript', icon: 'note' }, { label: 'A file', sub: 'From the Mac Studio', icon: 'attach' }], () => ta.focus());
-          else if (act === 'mic' && !H.live) {
+          else if (act === 'mic') {
             const on = b.getAttribute('aria-pressed') !== 'true';
             b.setAttribute('aria-pressed', String(on)); H.orb.listen(on);
             if (!on && !ta.value.trim()) ta.value = id === 'chat-tri' ? 'Can I swim the day after a long run?' : id === 'chat-print' ? 'Use the Bear Lake print in the hero instead' : 'Which of these pays the most?';
@@ -1035,7 +964,7 @@
           else if (act === 'save') H.toast(`Saved ${esc(c.title)} to Helios vault / Chats`);
         });
         return () => {
-          if (unbindNotes) unbindNotes(); unbindSlash();
+          unbindSlash();
           timers.forEach(clearTimeout);
           setTimeout(() => {
             if (H.current.section === 'chats' && /^chat-/.test(H.current.page)) return;
@@ -1050,12 +979,6 @@
   }
 
   /* Live Command pages use protected APIs; the original renderers remain the mock prototype. */
-  async function commandApi(path, method, signal) {
-    const response = await fetch(path, { method: method || 'GET', credentials: 'same-origin', cache: 'no-store', headers: H.auth.headers(), signal });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Request failed');
-    return data;
-  }
   const decimalGB = value => Number.isFinite(value) ? Number(value.toFixed(2)) + ' GB' : 'Unknown';
   function liveModelsRender() {
     const rows = S.liveModels, hl = HL();
@@ -1072,14 +995,14 @@
     async function refresh() {
       if (refreshing || S.modelBusy) return;
       refreshing = true; const mine = gen;
-      try { const rows = await commandApi('/api/models', 'GET', abort.signal); if (alive && !S.modelBusy && mine === gen) { S.liveModels = rows; el.innerHTML = liveModelsRender(); } }
+      try { const rows = await H.call('GET', '/api/models', undefined, undefined, abort.signal); if (alive && !S.modelBusy && mine === gen) { S.liveModels = rows; el.innerHTML = liveModelsRender(); } }
       catch (e) { if (alive) { S.modelError = e.message; el.innerHTML = liveModelsRender(); } }
       finally { refreshing = false; }
     }
     el.addEventListener('click', async e => {
       const button = e.target.closest('[data-model-action]'); if (!button || S.modelBusy) return;
       S.modelBusy = true; gen++; S.modelError = ''; el.innerHTML = liveModelsRender();
-      try { S.liveModels = await commandApi('/api/models/' + encodeURIComponent(button.dataset.id) + '/' + encodeURIComponent(button.dataset.modelAction), 'POST', abort.signal); }
+      try { S.liveModels = await H.call('POST', '/api/models/' + encodeURIComponent(button.dataset.id) + '/' + encodeURIComponent(button.dataset.modelAction), undefined, undefined, abort.signal); }
       catch (e) { if (alive) S.modelError = e.message; }
       finally { S.modelBusy = false; if (alive) { el.innerHTML = liveModelsRender(); refresh(); } }
     });
@@ -1113,7 +1036,7 @@
     }
     async function install(id) {
       busy.add(id); registry(); status('Downloading ' + name(id) + '…');
-      try { await commandApi('/api/knowledge/' + encodeURIComponent(id) + '/update', 'POST', abort.signal); if (alive) { await refresh(); status(name(id) + ' is ready to search.'); } }
+      try { await H.call('POST', '/api/knowledge/' + encodeURIComponent(id) + '/update', undefined, undefined, abort.signal); if (alive) { await refresh(); status(name(id) + ' is ready to search.'); } }
       catch (e) { status(e.message); }
       finally { busy.delete(id); registry(); }
     }
@@ -1129,13 +1052,13 @@
       status('Searching…');
       el.querySelector('[data-live-results]').innerHTML = h.skeletonRows(3);
       try {
-        const data = await commandApi('/api/knowledge?q=' + encodeURIComponent(q), 'GET', abort.signal);
+        const data = await H.call('GET', '/api/knowledge?q=' + encodeURIComponent(q), undefined, undefined, abort.signal);
         if (!alive || current !== revision) return; found = data; results();
         status(data.offline.length ? 'Unavailable libraries: ' + data.offline.map(name).join(', ') : 'Search complete.');
       } catch (e) { if (alive && current === revision) status(e.message); }
     }
     async function refresh() {
-      try { libraries = await commandApi('/api/knowledge', 'GET', abort.signal); registry(); }
+      try { libraries = await H.call('GET', '/api/knowledge', undefined, undefined, abort.signal); registry(); }
       catch (e) { status(e.message); }
     }
     el.addEventListener('submit', e => { if (e.target.matches('[data-live-knowledge]')) { e.preventDefault(); search(); } });
@@ -1148,7 +1071,7 @@
       const button = e.target.closest('[data-update-library]'); if (!button) return;
       const id = button.dataset.updateLibrary; if (busy.has(id)) return;
       busy.add(id); registry(); status('Updating ' + name(id) + '…');
-      try { await commandApi('/api/knowledge/' + encodeURIComponent(id) + '/update', 'POST', abort.signal); if (alive) { await refresh(); await search(); } }
+      try { await H.call('POST', '/api/knowledge/' + encodeURIComponent(id) + '/update', undefined, undefined, abort.signal); if (alive) { await refresh(); await search(); } }
       catch (e) { status(e.message); }
       finally { busy.delete(id); registry(); }
     });
@@ -1183,7 +1106,6 @@
   H.addViews('command', {
     overview, system, models, knowledge
   });
-  H.on('data',({type})=>{if(type==='chats'&&!(H.live&&H.workspace))H.addViews('chats',Object.fromEntries(H.data.list('chats').map(c=>[c.id,chatView(c.id)])));});
   H.addViews('chats', {
     'chat-print': chatView('chat-print'),
     'chat-intern': chatView('chat-intern'),

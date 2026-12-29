@@ -112,3 +112,14 @@ test('Comms: a local-only thread, missing setup, a failure and Stop', async () =
   assert.match((await s.c.messages('dm-muse')).at(-1)!.text, /Stopped waiting for Muse/);
   assert.equal((await s.c.overview()).working.length, 0);
 });
+
+test('Dot: a deleted Slack thread is replaced by a new one, without sending twice', async () => {
+  const room = { ...DOT, 'dot-slack-channel': 'C0ROOM' }, posts = (w: { reqs: Req[] }) => w.reqs.filter(r => r.body).map(r => r.body.thread_ts);
+  const w = world(room, r => r.body?.thread_ts ? { json: { ok: false, error: 'thread_not_found' } } : r.body ? { json: { ok: true, ts: '5.0' } } : { json: { ok: true, messages: [{ user: 'U0DOT1', ts: '5.1', text: 'Yes' }] } });
+  const x = turn({ room: 'C0ROOM', thread: '1.0' }); await createDot(w.deps).send('hi', x.turn);
+  assert.deepEqual([posts(w), x.said, x.saved], [['1.0', undefined], ['Yes'], [{ room: 'C0ROOM', thread: '5.0' }]]);
+  // Slack may take the post and only then say the thread is gone: it isn't sent again, and the next message starts afresh.
+  const late = world(room, r => r.body ? { json: { ok: true, ts: '5.0' } } : { json: { ok: false, error: 'thread_not_found' } }), y = turn({ room: 'C0ROOM', thread: '1.0' });
+  await assert.rejects(createDot(late.deps).send('hi', y.turn), /thread was deleted/);
+  assert.deepEqual([posts(late), y.saved], [['1.0'], [{ room: 'C0ROOM' }]]);
+});

@@ -90,14 +90,17 @@
       forceLocal:local,context:note ? [note.ref] : []});
 
     /* the saved transcript, then this window's turns until the record holds them. A saved turn replaces every live turn before it:
-       those are saved earlier or never will be (a failed send, a briefing read aloud). A failed turn keeps its Retry while it is the latest. */
+       those are saved earlier or never will be (a failed send, a briefing read aloud). A failed turn keeps its Retry while it is the latest,
+       and a turn offering Ask locally stays live only while it is the last pair in the record. */
     function settle(messages) {
       if (!nodes.length || st.busy || !messages) return;
       let used = 0, at = baseline.length;
       for (let s = 0; s < nodes.length;) {
         const user = nodes[s], reply = nodes[s + 1]?.matches('.me') === false ? nodes[s + 1] : null, end = s + (reply ? 2 : 1);   /* a spoken turn may have no reply */
         const prompt = user.querySelector('p')?.textContent.trimEnd(), answer = reply?._md?.trimEnd() || '';
-        const i = reply?.querySelector(':scope > button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
+        const offer = reply?.querySelector(':scope > .chat-private');
+        let i = !offer && reply?.querySelector(':scope > button') ? -1 : messages.findIndex((m, k) => k >= at && m.role === 'user' && m.text === prompt && messages[k + 1]?.role === 'assistant' && saved(messages[k + 1].text, answer));
+        if (offer && i + 2 >= messages.length) i = -1;
         if (i >= 0) { at = i + 2; used = end; const fold = reply?.querySelector(':scope > .chat-thought:not([hidden])'); if (fold) thoughts.set(messages[i + 1].text, fold); }
         s = end;
       }
@@ -142,9 +145,9 @@
       return u;
     }
     const dock = node.querySelector('.ws-dock');
-    const links = H.workspace.attachTools ? H.workspace.attachTools({ pane: node, dock, textarea: ta, onChange: updateDraft }) : null;
+    const links = H.workspace.attachTools({ pane: node, dock, textarea: ta, onChange: updateDraft });
     const folderLabel = p => String(p || '').split('/').filter(Boolean).pop() || String(p || '');
-    const envBar = H.workspace.createEnvBar ? H.workspace.createEnvBar({
+    const envBar = H.workspace.createEnvBar({
       onTarget(anchor) {
         H.popMenu(anchor, [
           { head: 'Environment' },
@@ -195,15 +198,12 @@
       onPermissions(anchor) {
         H.openPermissionsMenu(anchor, permMode, mode => { permMode = mode; permTouched = true; paintEnv(); win.save(); });
       },
-    }) : null;
-    if (envBar) {
-      composer.prepend(envBar.el);
-      const sendBtn = dock.querySelector('.ws-compose-actions .send');
-      if (sendBtn && envBar.permBtn) sendBtn.before(envBar.permBtn);
-      envBar.placeInTools?.(dock.querySelector('.ws-compose-tools'));
-    }
+    });
+    composer.prepend(envBar.el);
+    dock.querySelector('.ws-compose-actions .send')?.before(envBar.permBtn);
+    envBar.placeInTools(dock.querySelector('.ws-compose-tools'));
     function paintEnv() {
-      envBar?.update({
+      envBar.update({
         target: envTarget,
         folderName: folderPath ? folderLabel(folderPath) : '',
         folderPath,
@@ -274,8 +274,8 @@
     async function send() {
       if (modelLookup) await modelLookup;
       if (disposed) return;
-      if (links?.reading()) { H.toast('Wait for the file to finish loading'); return; }
-      const linked = links?.format() || '';
+      if (links.reading()) { H.toast('Wait for the file to finish loading'); return; }
+      const linked = links.format();
       const raw = ta.value.trim();
       const text = (/^\/debate(?:\s|$)/i.test(raw) ? [raw, linked] : [linked, raw]).filter(Boolean).join('\n\n');
       if (!text) { ta.focus(); return; }
@@ -283,7 +283,7 @@
       if (folderPath && H.live) {
         creatingProject = true;
         const savedRaw = ta.value;
-        const pendingLinks = links?.take();
+        const pendingLinks = links.take();
         ta.value = ''; updateDraft();
         const effortMap = { Low: 'low', Medium: 'medium', High: 'high', 'Extra high': 'xhigh', Max: 'max' };
         const backend = local && !/^Local /.test(model) ? 'Local general' : model;
@@ -304,7 +304,7 @@
           H.workspace.open({ kind: 'project', id: created.id }, hasExistingChat ? 'tab' : 'focus');
         } catch (err) {
           if (disposed) return;
-          links?.restore(pendingLinks);
+          links.restore(pendingLinks);
           ta.value = [savedRaw,ta.value].filter(Boolean).join('\n\n'); updateDraft();
           H.toast(err.message);
         } finally {
@@ -312,23 +312,19 @@
         }
         return;
       }
-      links?.clear();
+      links.clear();
       ta.value = ''; updateDraft();
-      turn(text);
-      H.chat.reply(st, {...options(),text}, live, scroll);   /* it renders the Markdown itself */
+      ask({...options(),text});
+    }
+    function ask(request) {
+      turn(request.text);
+      H.chat.reply(st, request, live, scroll, undefined, ask);   /* it renders the Markdown itself */
       const r = live.lastElementChild;   /* the reply itself carries _md, which settle() compares with the record */
       nodes.push(r); r.dataset.wsReply = '';
-      if (local) r.dataset.wsLocal = '';   /* a forced-local turn stays local even if the chip is turned off */
+      if (request.forceLocal) r.dataset.wsLocal = '';   /* a forced-local turn stays local even if the chip is turned off */
       scroll();
     }
-    function renderNote() {
-      const box = node.querySelector('.ws-ctx'); box.replaceChildren();
-      if (!note) return;
-      const c = document.createElement('span'), x = document.createElement('button');
-      c.className = 'comp-chip ctx'; c.textContent = note.title;
-      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); win.save(); };
-      c.appendChild(x); box.appendChild(c);
-    }
+    const renderNote = () => H.chat.noteChip(node.querySelector('.ws-ctx'), note, () => { note = null; renderNote(); win.save(); });
     const openPicker = async (focusEffort=false) => {
       if (modelLookup) await modelLookup;
       if (disposed) return;
@@ -380,7 +376,7 @@
     const offPrefs = H.on('prefs', ({ key }) => {
       if (key === 'localPermissions' && !permTouched) { permMode = H.prefs.localPermissions(); paintEnv(); }
     });
-    const find = H.workspace.chatFind ? H.workspace.chatFind(node, log) : null;
+    const find = H.workspace.chatFind(node, log);
     const patch = (body, done) => H.call('PATCH', '/api/chats/' + encodeURIComponent(st.chatId), body).then(() => done && H.toast(done), e => H.toast(e.message));
     const transcript = () => (record()?.messages || []).map(m => `**${m.role === 'user' ? 'Daniel' : 'Helios'}:** ${m.text}`).join('\n\n');
     function copy() {
@@ -459,7 +455,7 @@
         copy();
       },
       saveNote,
-      findInChat: () => find?.open(),
+      findInChat: () => find.open(),
       getSummaryData() {
         const msgs = record()?.messages || [];
         return {
@@ -475,7 +471,7 @@
       extraMenu: () => {
         const r = record();
         return [
-          { label: 'Find in chat', icon: 'search', disabled: !find || !st.chatId || !r, run: () => find.open() },
+          { label: 'Find in chat', icon: 'search', disabled: !st.chatId || !r, run: () => find.open() },
           { label: 'Save as note', disabled: !st.chatId || !r, run: saveNote },
           ...(st.chatId && r ? [{ label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }] : []),
         ];
@@ -487,7 +483,7 @@
         return [
         chooseFolder,
         { label: 'Rename', run: renameChat },
-        { label: 'Find in chat', icon: 'search', disabled: !find, run: () => find.open() },
+        { label: 'Find in chat', icon: 'search', run: () => find.open() },
         { label: r.pinned ? 'Unpin chat' : 'Pin chat', icon: 'pin', run: () => patch({ pinned: !r.pinned }, r.pinned ? 'Chat unpinned' : 'Chat pinned') },
         { label: 'Branch to new chat', run: branch },
         { label: 'Copy link', run: () => H.workspace.copyConversationLink(st.chatId) },
@@ -499,7 +495,7 @@
         ];
       },
       appendDraft(text) { ta.value += text; updateDraft(); ta.focus(); },
-      chooseMode: () => envBar?.permBtn.click(),
+      chooseMode: () => envBar.permBtn.click(),
       level: () => local ? 'local' : record()?.sensitivity || 'cloud',
       takesLocal: () => true,
       forceLocal() { local = true; paintChips(); win.save(); },
@@ -525,7 +521,7 @@
         if (typeof saved.note?.ref === 'string' && typeof saved.note?.title === 'string') { note = saved.note; renderNote(); }
         if (ta.value) requestAnimationFrame(grow);
       },
-      destroy() { disposed=true; off(); offPrefs(); unbindNotes(); unbindSlash(); find?.destroy(); links?.dispose(); }
+      destroy() { disposed=true; off(); offPrefs(); unbindNotes(); unbindSlash(); find.destroy(); links.dispose(); }
     };
   });
 })();

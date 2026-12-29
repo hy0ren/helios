@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Vault } from '../vault.ts';
+import { createQueue } from '../queue.ts';
+import { readBounded } from '../read-bounded.ts';
 
 export interface VoiceSettings { voice: string; speed: number; wakeWord: boolean; wakeThreshold: number }
 export interface SpeechOptions { signal?: AbortSignal }
@@ -23,13 +25,8 @@ function localUrl(value: string): URL {
 }
 async function bytes(response: Response, limit: number): Promise<Buffer> {
   if (!response.ok) { await response.body?.cancel(); throw new Error(`Speech service returned ${response.status}`); }
-  const parts: Buffer[] = []; let size = 0;
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Empty speech service response');
-  try {
-    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > limit) throw new Error('Speech response too large'); parts.push(Buffer.from(value)); }
-  } finally { await reader.cancel().catch(() => {}); }
-  return Buffer.concat(parts);
+  if (!response.body) throw new Error('Empty speech service response');
+  return readBounded(response.body, limit, () => new Error('Speech response too large'));
 }
 function convert(audio: Buffer, executable: string, signal: AbortSignal): Promise<Buffer> {
   signal.throwIfAborted();
@@ -53,7 +50,7 @@ export function createSpeech(config: SpeechConfig): Speech {
   const signalFor = (options: SpeechOptions) => options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
   const readSettings = () => config.vault.read('System/Voice.md').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return undefined; throw e; });
   const settings = async () => values((await readSettings())?.fm);
-  let saving: Promise<unknown> = Promise.resolve();
+  const serial = createQueue();
   function values(fm: Record<string, unknown> = {}): VoiceSettings {
     return {
       voice: typeof fm.voice === 'string' && /^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(fm.voice) ? fm.voice : DEFAULT_VOICE_SETTINGS.voice,
@@ -71,14 +68,12 @@ export function createSpeech(config: SpeechConfig): Speech {
           ('wakeThreshold' in patch && !validThreshold(patch.wakeThreshold)) ||
           (patch.voice !== undefined && (typeof patch.voice !== 'string' || !/^[abefhijpz][fm]_[a-z0-9_]{1,48}$/.test(patch.voice))) ||
           (patch.speed !== undefined && (typeof patch.speed !== 'number' || !Number.isFinite(patch.speed) || patch.speed < 0.5 || patch.speed > 2))) throw new Error('Invalid voice settings');
-      const update = saving.then(async () => {
+      return serial(async () => {
         const previous = await readSettings();
         const next = { ...values(previous?.fm), ...patch };
         await config.vault.write('System/Voice.md', { ...(previous?.fm ?? { id: 'voice', type: 'settings', source: { kind: 'user' as const, ref: 'voice-settings' } }), sensitivity: 'local', ...next }, previous?.body ?? '');
         return next;
       });
-      saving = update.catch(() => {});
-      return update;
     },
     async stt(audio, mime, options = {}) {
       const signal = signalFor(options); signal.throwIfAborted();

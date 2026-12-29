@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, mkdirSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checkDirectory, readPrivate, writeAtomic } from './private-file.mjs';
 
 const maxActions = 24, maxSize = 256 * 1024;
 const idPattern = /^[0-9a-f-]{36}$/;
@@ -65,33 +66,18 @@ export async function readT3Actions(checkout) {
 
 export function projectActions(userData, now = Date.now) {
   const dir = join(userData, 'project-actions');
-  function checkDirectory() {
-    const info = lstatSync(dir);
-    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
-      throw Error('The project actions folder is not private');
-    }
-  }
   const file = project => join(dir, createHash('sha256').update(project).digest('hex') + '.json');
   const backgroundFile = project => file(project) + '.background';
   function readFile(path, missing) {
-    let fd;
+    let step = 'open';
     try {
-      checkDirectory();
-      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      checkDirectory(dir);
+      step = 'read';
+      return JSON.parse(readPrivate(path, maxSize));
     } catch (e) {
       if (e.code === 'ENOENT') return missing;
-      throw Error('Could not open saved project actions');
+      throw Error('Could not '+(e.syscall === 'open' ? 'open' : step)+' saved project actions');
     }
-    try {
-      const info = fstatSync(fd);
-      if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0 || info.size > maxSize) throw Error('Invalid action file');
-      const data = Buffer.alloc(maxSize + 1);
-      let offset = 0, count;
-      while (offset < data.length && (count = readSync(fd, data, offset, data.length - offset))) offset += count;
-      if (offset > maxSize) throw Error('Invalid action file');
-      return JSON.parse(data.toString('utf8', 0, offset));
-    } catch { throw Error('Could not read saved project actions'); }
-    finally { closeSync(fd); }
   }
   function read(project) {
       const actions = readFile(file(project), []);
@@ -103,18 +89,13 @@ export function projectActions(userData, now = Date.now) {
       return actions;
   }
   function writeFile(path, actions) {
-    const temp = path + '.' + randomUUID();
     const contents = JSON.stringify(actions);
     if (Buffer.byteLength(contents) > maxSize) throw Error('Saved project actions exceed the storage limit');
     try {
       mkdirSync(dir, { mode:0o700, recursive:true });
-      checkDirectory();
-      writeFileSync(temp, contents, { mode:0o600, flag:'wx' });
-      renameSync(temp, path);
-    } catch {
-      try { rmSync(temp, { force:true }); } catch {}
-      throw Error('Could not save project actions');
-    }
+      checkDirectory(dir);
+      writeAtomic(path, contents);
+    } catch { throw Error('Could not save project actions'); }
     return actions;
   }
   const write = (project, actions) => writeFile(file(project), actions);

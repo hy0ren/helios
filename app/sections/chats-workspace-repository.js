@@ -27,12 +27,7 @@
       }).slice(0,20);
     } catch { return []; }
   }
-  const node = (tag,text,cls) => {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  };
+  const node = (tag,text,cls) => H.h.el(tag,cls,text);
   const button = (label,action) => {
     const el = node('button',label,'btn sm');
     el.type = 'button';

@@ -2,6 +2,7 @@ import { lstat, mkdir, readdir, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
 import type { Note, Vault } from './vault.ts';
+import { safeFolder as safe, slug } from './projects.ts';
 import { moveToTrash, notesUnder, restoreFromTrash } from './trash.ts';
 
 // Sections and pillars Daniel adds in the app. System/Spaces.md lists them; each is a folder under Spaces/, each page a
@@ -11,8 +12,6 @@ export interface Space { id: string; kind: 'section' | 'pillar'; label: string; 
 type Fail = { error: string; status: number };
 type Done<T> = { result: T; paths: string[] };
 const FILE = 'System/Spaces.md', ROOT = 'Spaces';
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-const safe = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);
 const named = (v: unknown, max = 80) => typeof v === 'string' && v.trim() !== '' && v.length <= max && !!safe(v) && !!slug(v);
 const icon = (v: unknown) => typeof v === 'string' && /^[a-z-]{1,30}$/.test(v);
 const fail = (error: string, status = 400): Fail => ({ error, status });

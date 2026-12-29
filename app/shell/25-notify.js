@@ -43,8 +43,7 @@
       const ids = LIST.filter(n => !n.read && (id == null || n.id === id)).map(n => n.id);
       LIST.forEach(n => { if (id == null || n.id === id) n.read = true; }); changed();
       /* live: the brain records it (one notify.read event), so read state survives reloads and reaches the phone */
-      if (H.live && ids.length) fetch('/api/notifications/read', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers()), body: JSON.stringify(id == null ? {} : { ids }) }).catch(() => {});
+      if (H.live && ids.length) H.call('POST', '/api/notifications/read', id == null ? {} : { ids }).catch(() => {});
     },
     sync: changed   /* after shared state (an approval) changes what counts as unread */
   };

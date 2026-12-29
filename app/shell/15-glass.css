@@ -9,7 +9,6 @@
   --glass-hi:color-mix(in srgb,var(--ink) 22%,transparent);
   --glass-fill:color-mix(in srgb,var(--ink) 8%,transparent);
   --glass-fill-2:color-mix(in srgb,var(--ink) 13%,transparent);
-  --swing:cubic-bezier(.34,1.22,.64,1);
 }
 
 .app{position:relative;z-index:1;background:var(--bezel)}

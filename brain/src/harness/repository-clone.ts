@@ -4,9 +4,9 @@ import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { credentialPattern, deniedByPolicy, protectionPolicy } from './protected.ts';
-import { inside, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
+import { inside, lstatIfExists, protection, protectedRoots, resolve, type ScopeContext } from './scope.ts';
 import { developerDir, profile } from './tools/sandbox.ts';
-import { fetchGitPack } from './pull-fetch.ts';
+import { fetchGitPack, gitAuth, gitEnv } from './pull-fetch.ts';
 import { installGitDirectory } from './git-directory.ts';
 
 const exec = promisify(execFile);
@@ -61,7 +61,7 @@ export async function planRepositoryClone(allowed: Pick<ScopeContext,'protectedP
     throw Error('Choose a parent folder outside protected Helios data and Git metadata');
   }
   await resolve('.',scope);
-  if (await lstat(path).catch(error=>{ if(error.code!=='ENOENT')throw error; })) throw Error('A file or folder already exists at this destination');
+  if (await lstatIfExists(path)) throw Error('A file or folder already exists at this destination');
   const info=await lstat(parent,{bigint:true});
   if (!info.isDirectory() || await realpath(parent)!==parent) throw Error('The parent folder changed. Review it again.');
   const identity=[String(info.dev),String(info.ino)] as const;
@@ -93,14 +93,11 @@ export function createRepositoryClone(token: (provider:CloneProvider)=>Promise<s
     const developer=await developerDir();
     if (!developer) throw Error('Cloning a repository requires Apple developer tools');
     const git=await realpath(join(developer,'usr/bin/git')), key=await token(source.provider);
-    const env={PATH:dirname(git)+':/usr/bin:/bin',HOME:'/dev/null',LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',
-      GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_ALLOW_PROTOCOL:'https'};
-    const auth=key ? {GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'http.'+source.origin+'/.extraHeader',
-      GIT_CONFIG_VALUE_0:'Authorization: Basic '+Buffer.from(source.username+':'+key).toString('base64')} : {};
+    const env=gitEnv(git);
     const settings=['-c','core.hooksPath=/dev/null','-c','core.protectHFS=true','-c','core.protectNTFS=true'];
     await fetchGitPack(git,[...settings,
       '-c','http.followRedirects=false','-c','credential.helper=',
-      'clone','--quiet','--template=','--no-checkout','--no-recurse-submodules','--',source.address+'.git',checkout],dirname(checkout),{...env,...auth},
+      'clone','--quiet','--template=','--no-checkout','--no-recurse-submodules','--',source.address+'.git',checkout],dirname(checkout),{...env,...gitAuth(source.origin,source.username,key)},
       'Could not clone the '+source.label+' repository. Check access and the download limit (256 MiB per file).',signal);
     // Git can materialize tracked fixtures such as .env.example. The fresh checkout is its only writable folder.
     const policy=protectionPolicy();

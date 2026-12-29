@@ -61,6 +61,23 @@ try {
   await page.locator('.toast', { hasText: 'Deleted Coffee with Marcus' }).getByRole('button', { name: 'Undo' }).click();
   await added.waitFor();
 
+  // an event can end at midnight, and still be edited afterwards
+  await page.locator('[data-c="new"]').click();
+  await dlg.locator('[name="title"]').fill('Late show');
+  await dlg.locator('[name="date"]').fill('2026-10-23');
+  await dlg.locator('[name="s"]').fill('22:00');
+  await dlg.locator('[name="e"]').fill('00:00');
+  await dlg.locator('button[type="submit"]').click();
+  const late = page.locator('.cal-col[data-slot="2026-10-23"] .cal-ev', { hasText: 'Late show' });
+  await late.waitFor();
+  await late.click();
+  await page.locator('.cal-pop [data-p="edit"]').click();
+  assert.equal(await dlg.locator('[name="e"]').inputValue(), '00:00');
+  await dlg.locator('[name="title"]').fill('Late show, moved');
+  await dlg.locator('button[type="submit"]').click();
+  await page.locator('.cal-ev', { hasText: 'Late show, moved' }).waitFor();
+  assert.equal(await page.evaluate(() => Helios.data.list('events').find(e => e.title === 'Late show, moved').e), 1440);
+
   // approve a proposal -> becomes a normal event
   const prop = page.locator('.cal-ev.prop', { hasText: 'Long run, 19 mi' });
   assert.equal(await prop.count(), 1, 'proposal shows dashed in the grid');

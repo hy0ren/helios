@@ -1,13 +1,7 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import type { ConnectorDef } from './base.ts';
+import { createHelper, type HelperOptions } from './helper.ts';
 
 export interface Contact { contactId: string; name: string; birthday: string | null; groups: string[]; phones: string[]; emails: string[] }
-interface Options { run?: (bin: string) => Promise<string>; binPath?: string }
-// export.swift exits with this code when Contacts access is denied.
-const DENIED = 3;
 const strings = (v: unknown) => Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [];
 
 export function normalizePhone(raw: string): string {
@@ -20,19 +14,11 @@ export function normalizePhone(raw: string): string {
 }
 export const normalizeEmail = (raw: string) => raw.trim().toLowerCase();
 
-export function createContacts(o: Options = {}) {
-  const bin = o.binPath ?? join(process.env.HELIOS_BIN_DIR ?? join(homedir(), 'Helios', 'bin'), 'helios-contacts');
-  const run = o.run ?? (async (file: string) => (await promisify(execFile)(file, [], { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 })).stdout);
+export function createContacts(o: HelperOptions = {}) {
+  const run = createHelper('Contacts', o);
 
   async function readContacts(): Promise<Contact[]> {
-    let out: string;
-    try { out = await run(bin); }
-    catch (e) {
-      const code = (e as { code?: unknown }).code;
-      if (code === 'ENOENT') throw new Error(`Contacts helper missing: run bash tools/contacts/build.sh`);
-      if (code === DENIED) throw new NeedsSignIn({ need: 'Needs Contacts access: System Settings › Privacy & Security › Contacts › allow helios-contacts' });
-      throw new Error('Contacts export failed');
-    }
+    const out = await run();
     let list: unknown; try { list = JSON.parse(out); } catch { list = null; }
     if (!Array.isArray(list)) throw new Error('Contacts export unreadable');
     return list.flatMap((c: any): Contact[] => {

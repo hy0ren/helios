@@ -262,5 +262,5 @@
       });
     }
   });
-  H.motion = { animate, enter, switchView, ghostOf, pageSwap, carry, figures, settle, exit, disclosure, dialog, reduced, easing };
+  H.motion = { animate, enter, switchView, ghostOf, pageSwap, carry, figures, settle, exit, disclosure, dialog, reduced };
 })();

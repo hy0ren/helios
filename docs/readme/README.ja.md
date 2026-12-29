@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>できること</b></a> &nbsp;
+<a href="#try"><b>試す</b></a> &nbsp;
+<a href="#need"><b>必要なもの</b></a> &nbsp;
+<a href="#works"><b>対応サービス</b></a> &nbsp;
+<a href="#privacy"><b>プライバシー</b></a> &nbsp;
+<a href="#questions"><b>よくある質問</b></a>
+</p>
+
 Helios は、チャット、コーディングエージェント、ノート、カレンダー、メール、市場情報を 1 つの Brain にまとめます。Brain はあなたの Mac の中にあります。Mac アプリでもスマートフォンでもターミナルでも、同じ会話の続きから始められます。 **[2 分で試す](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="机の上の小さな Mac。モニターとスマートフォンに Helios が表示されている"></picture>
 
 <p align="center"><sub>机の風景は AI で生成したものです。画面のアプリは本物で、サンプルデータで動いています。</sub></p>
+
+<a id="do"></a>
 
 ## 任せられること
 
@@ -55,6 +66,17 @@ Helios と過ごす、ある火曜日です。画像はすべてサンプルデ�
 フォルダーを開くと、プロジェクトチャットがその中で動きます。Claude、Codex、ローカルモデル、その他のコーディングツールを使えます。チェックポイント、Git レビュー、ターミナル、後続メッセージのキューもあります。対応するツールなら、実行中に方向を変えることもできます。
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="プロジェクトチャット。依頼、それによるコードの変更、次の予定"></picture>
+
+### ターミナルでも使える
+
+どのフォルダでも `helios` を実行すれば、同じ Brain につながります。ファイルの編集やコマンドの実行前には確認を求めます。`-p` を付ければスクリプトでも使えます。
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Helios のターミナルクライアント。編集とテスト実行の前に確認し、変更内容を報告する"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Marcus の誕生日は金曜日で、もう 5 週間会っていません。ワ�
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="実行中と待機中のすべてのジョブ"></picture><br>実行中と待機中のすべてのジョブ</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="応募と締め切り"></picture><br>応募と締め切り</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## 何が Mac の外に出るのかを把握する
 
 Helios は、すべてのリクエストを実行前に次のルールで確認します。
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+開いたら、`⌘K` で検索し、**Agents** で街をのぞき、**Settings** で見た目を変えてみてください。
+
 ## 実際に動かす
 
 Brain を起動し、別のターミナルで Mac アプリをビルドして開きます。コマンドは Homebrew の `node@24` を前提としています。
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+`helios` コマンドを使うには、クローンしたフォルダで次を実行します。`~/.local/bin` が `PATH` に含まれている必要があります。
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 ノートは `~/Helios/Vault` に保存されます。場所は `HELIOS_VAULT` で変更できます。そのフォルダーが Git リポジトリやクラウド同期フォルダーの中にあると、Brain は起動しません。ローカルモデル、音声、外部サービスは任意で、それぞれ設定が必要です。スマートフォンからの接続、バックアップ、ログイン時の自動起動は [`ops/README.md`](../../ops/README.md) を参照してください。
+
+<a id="need"></a>
+
+## 必要なものだけ追加する
+
+一度にすべて設定する必要はありません。特に記載がなければ、各行は下の行がなくても動きます。
+
+| 追加するもの | 使えるもの |
+| --- | --- |
+| なし | サンプルデータで動くアプリ全体 |
+| サインイン済みの `claude` または `codex` コマンド | チャット、プロジェクトチャット、`/debate`、ターミナルクライアント |
+| `llama-server` とローカルモデル | 非公開ノート、朝のブリーフィング、メールの要約、オフラインでの回答 |
+| Google でのサインイン | カレンダーとドキュメント。メールにはローカルモデルも必要です |
+| Tailscale | スマートフォンで使える Helios。パスキーと通知に対応 |
+| Whisper と Kokoro、または Voicebox | Mac 上で処理される音声入力と読み上げ |
+
+<a id="works"></a>
+
+## 使い慣れたツールと一緒に
+
+| 用途 | 対応 |
+| --- | --- |
+| チャット | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| コーディング | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| コードレビュー | GitHub, GitLab, Bitbucket |
+| 日常 | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| 健康 | Apple Health, Strava, Garmin |
+| お金とプロジェクト | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| 音声 | Whisper, Kokoro, Voicebox |
+
+接続したサービスは読み取り専用です。例外は Google カレンダーと Gmail で、あなたが編集または承認したときだけ書き込みます。
+
+<a id="questions"></a>
+
+## よくある質問
+
+<details>
+<summary><b>料金はかかりますか？</b></summary>
+
+Helios 自体に料金はありません。すでに契約している Claude や ChatGPT のプランを公式のコマンドラインツール経由で使うか、Mac 上のモデル、または Groq、Gemini、OpenRouter の無料枠を使います。Anthropic や OpenAI の API キーを求めることはありません。
+
+</details>
+
+<details>
+<summary><b>どんな Mac が必要ですか？</b></summary>
+
+クラウドモデルなら、macOS と Node.js 24 が動く Mac で十分です。ローカルモデルにはサイズに見合うメモリが必要です。標準モデルのダウンロードは 111 GB ですが、アプリ内で Hugging Face からより小さな GGUF モデルを選べます。
+
+</details>
+
+<details>
+<summary><b>プランの上限に達したら？</b></summary>
+
+**Auto** ではローカルモデルに切り替わり、読み込まれていなければ無料のプロバイダーを使います。Claude や Codex を自分で選んだ場合は、上限がリセットされるまで待ちます。
+
+</details>
+
+<details>
+<summary><b>オフラインで使えますか？</b></summary>
+
+はい。ローカルモデルを読み込んであれば、チャット、ノート、検索はそのまま使えます。各サービスはオンラインに戻ると同期します。
+
+</details>
+
+<details>
+<summary><b>エージェントが無断でファイルを変えることは？</b></summary>
+
+プロジェクトは、編集とコマンドの前に確認するモードで始まり、プロジェクトごとに変更できます。`ops/grant-folder.sh` で許可したフォルダでは、Cursor、OpenCode、Hermes、Antigravity が確認なしで作業します。
+
+</details>
+
+<details>
+<summary><b>Windows や Linux で動きますか？</b></summary>
+
+いいえ。Brain は macOS のサンドボックスを使います。ただし、同じ Tailscale ネットワークの別の端末からブラウザで Helios を開けます。
+
+</details>
+
+<details>
+<summary><b>Brain が起動しません。何を確認すればいいですか？</b></summary>
+
+`node --version` が 24 であることと、Vault が Git リポジトリや同期フォルダの中にないことを確認してください。原因はターミナルに表示されます。起動していれば `curl -s 127.0.0.1:4100/api/health` に応答があります。
+
+</details>
 
 ## 変更を確認する
 

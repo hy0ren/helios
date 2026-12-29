@@ -50,9 +50,8 @@
     // Persist only effective values, so protected rules cannot be weakened through storage or editing.
     Object.keys(saved[id]).forEach(a => { saved[id][a] = decision(id,a); });
     try { localStorage.setItem(KEY,JSON.stringify({version:1,limits:saved})); } catch (_) { H.toast('Permissions saved for this session. Browser storage is unavailable.'); }
-    H.emit('policy',{id});
   }
-  H.policy = {actions,decision,execute,request,set,validate,audit:()=>audit.slice(),reason};
+  H.policy = {actions,decision,execute,request,set,audit:()=>audit.slice(),reason};
   const esc = H.h.esc;
   function permissionView(ctx) {
     const id = ctx.page.split(':')[1], agent = H.data.list('agents').find(a => a.id === id);

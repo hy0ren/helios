@@ -2,7 +2,7 @@
 
 Read this with `style/FLIGHTDECK.md` (the approved direction) and `style/flightdeck.html` (the approved Command center screen). The shell already implements everything below. `DIRECTION.md` describes the rejected v2 look and is superseded. Ignore it.
 
-Your files are `sections/<unit>.css` and `sections/<unit>.js`. Never edit `shell.html` or `shell/*`. Build with `python3 assemble.py --only <unit>`. Verify with `bash check.sh dist/helios.html '#/<section>/<page>'` (it must print OK) and `bash shot.sh dist/helios.html '#/<section>/<page>' shots/x.png [w] [h]`.
+Your files are `sections/<unit>.css` and `sections/<unit>.js`. Never edit `shell.html` or `shell/*`. Build with `python3 assemble.py`. Verify with `bash check.sh dist/helios.html '#/<section>/<page>'` (it must print OK) and `bash shot.sh dist/helios.html '#/<section>/<page>' shots/x.png [w] [h]`.
 
 ## 1. The rules that matter on every page
 
@@ -41,13 +41,13 @@ Use only two families. **Barlow** (400/500/600, `--ui`) sets all UI text. **Barl
 
 | Size | Role | Class or helper |
 |---|---|---|
-| 32px/600 | Command center greeting, clock (30px at 1360 or less) | Overview h1, `.t-2xl` (`--t-2xl`) |
+| 32px/600 | Command center greeting, clock (30px at 1360 or less) | Overview h1 (`--t-2xl`) |
 | 22px/600 | Page title (20px at 1360 or less) | `h.pageHead` h1 (`--t-h1`) |
-| 24px/600 num | Primary readout (job %, counters); `.stat.lg` is 28px. Big figures stay 24 to 28px | `h.stat`, `.t-xl`, `.pl .pct` |
+| 24px/600 num | Primary readout (job %, counters); `.stat.lg` is 28px. Big figures stay 24 to 28px | `h.stat`, `.pl .pct` |
 | 15px | Live caption, event times, market values, gauge values, dialog titles | `.t-lg`, `.ev time`, `.mk .n b` |
-| 13px | Body, rows, tree rows, menu items, status line under the title, display titles (600) | default, `.t-md`, `.t-body` (68ch max), `.page-head .sub`, `.mfd-head h3`, `.t-title` |
-| 12px | Dense text: meta, row meta, buttons (600), chips, seg | `.t-sm`, `.t-meta`, `.btn` |
-| 11px | Readouts, units, instrument labels, timestamps, table headers, tree group heads | `.t-xs`, `.ro` |
+| 13px | Body, rows, tree rows, menu items, status line under the title, display titles (600) | default, `.t-body` (68ch max), `.page-head .sub`, `.mfd-head h3` |
+| 12px | Dense text: meta, row meta, buttons (600), chips, seg | `.t-sm`, `.btn` |
+| 11px | Readouts, units, instrument labels, timestamps, table headers, tree group heads | `.ro` |
 
 The scale was tightened on Oct 23 (about 15 to 20% smaller than before). Don't size section text above these roles; a hard-coded 15px body or 34px title in a section is a bug.
 
@@ -213,9 +213,9 @@ Heights line up: `.btn.sm` and panel tabs are 24px, `.btn`, `.seg` (outer) and i
 
 Use these before writing a section-local version. A section keeps only layout (width, margin, grid placement) under its own class. Tints are one formula: the tone at `--tint` (15%) over what's behind.
 
-- `.badge`: a short label in a tinted 22px rounded rectangle (`--r-ctl`). Tones: none (neutral), `.go`, `.stop`/`.warn`, `.arc`, `.ember`; modifiers `.with-dot` (leading dot; not `.dot`, which is the shared 7px dot), `.sm` (18px), `.num` (number font). Use it for counts, access levels, "in 14 days", "On pace"/"Behind". `.pill` stays the dot-plus-word status.
+- `.badge`: a short label in a tinted 22px rounded rectangle (`--r-ctl`). Tones: none (neutral), `.go`, `.stop`/`.warn`, `.arc`, `.ember`; modifiers `.sm` (18px), `.num` (number font). Use it for counts, access levels, "in 14 days", "On pace"/"Behind". `.pill` stays the dot-plus-word status.
 - `.delta.tile`: a signed change in a tinted tile (go up, stop down). `h.delta(pct, digits, suffix, {tile:true})`.
-- `.meter`: a progress track with `--r-sharp` ends; `i` is the fill (width %), an optional `u` is a plan or target tick. Tones `.go`, `.stop`, `.ember` (default arc); `.thin` is 4px.
+- `.meter`: a progress track with `--r-sharp` ends; `i` is the fill (width %). The default tone is arc; `.stop` is the other; `.thin` is 4px.
 - `.segbar`: shares of a whole, `i.go|arc|ember|stop|flat` with `flex:N`. Always pair it with readable counts.
 - `.stat-card`: an `h.stat` readout, optionally with a `.meter`. No card; give its grid a 20px gap or more.
 - `.daybadge`: a date number over its weekday (`small`) in a 46px tile; `.today` adds a hairline ring, `.past` dims it.
@@ -233,8 +233,8 @@ Build all of these with the helpers in section 4, not by hand.
 
 - `.stat` holds `.stat-value` (24px num), `.stat-label` and `.stat-sub`. `.stat.run` and `.stat.need` colour the value; `.stat.lg` makes it 28px.
 - `.empty` holds a `p` (direction) and `.acts` (buttons).
-- `.stack` is a flex column with `--gap`. `.hstack` is a centred row with a 10px gap. `.deck` is a grid with `--gap` and no columns, so set `grid-template-columns` in your scoped CSS. `.cols.cols-2|3|4` is an equal-column grid (use both classes). 3 and 4 columns become 2 when the canvas is 760px or narrower, and everything becomes 1 at 560px or narrower. `.span-2` and `.span-all` span columns.
-- Text helpers: `.t-2xl .t-xl .t-lg .t-md .t-sm .t-xs .t-title .t-body .t-meta .num .muted .faint .ember .arc .up .down .nw .cents`, plus `.delta.up|down|flat` and `code`.
+- `.stack` is a flex column with `--gap`. `.cols.cols-2` is a two-column grid (use both classes); it becomes one column when the canvas is 560px or narrower.
+- Text helpers: `.t-lg .t-sm .t-body .num .muted .faint .ember .arc .up .down .nw .cents`, plus `.delta.up|down|flat` and `code`.
 - Composer context: an attached item shows as a full-width chip above the composer text (`#hp-ctx`), never squeezed into the button row.
 - Transcript (any conversation on a page): a `.day` divider, then `.entry.ai` or `.entry.me`, each holding `.who` (`<b>Helios</b><span>9:41 AM</span>`) and `p`. Use `ul > li > b` for counted lists and `.acts` for secondary buttons. `.task-card` is a job card inside a transcript, holding `.tc-title`, `.tc-meta` and `h.progress(…, {size:'sm'})`. Never use bubbles.
 - `.sr-only` hides text visually but keeps it for screen readers.
@@ -249,12 +249,12 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `ai(desc, kind?, actions?)` | Attribute string with a leading space: ` data-ai="…" data-ai-kind="…" data-ai-actions="A\|B"` (`actions` may be an array). Returns `''` when `desc` is empty |
 | `icon(name, cls?)` | `<svg class="ic [cls]">`. 18px, stroke 1.5, `currentColor`. Size classes are `s14`, `s16` and `s20` |
 | `pageHead(title, sub?, actionsHtml?)` | `<header class="page-head">` with an h1 (22px; 20px at 1360 or less; the Command center greeting is 32px), `p.sub` (13px status line, balanced, 62ch max) and `.actions` on the right. `title` is not escaped |
-| `panel(title, meta?, bodyHtml?, opts?)` | `<section class="mfd" data-s="ok">` with `.mfd-head` (`h3` plus `.ro` meta) and the body. opts: `status` (`ok` default, `run`, `you` (adds `.attn` and an ember readout), `warn`, `off`, `none`); `head` (HTML in `.mfd-actions`); `foot` (HTML in `.mfd-foot`); `bare`; `cls`; `id`; `ai`, `kind` and `actions` (makes the display itself right-clickable and focusable). The head is omitted when title, meta and head are all empty |
+| `panel(title, meta?, bodyHtml?, opts?)` | `<section class="mfd" data-s="ok">` with `.mfd-head` (`h3` plus `.ro` meta) and the body. opts: `status` (`ok` default, `run`, `you` (adds `.attn` and an ember readout), `warn`, `off`, `none`); `head` (HTML in `.mfd-actions`); `foot` (HTML in `.mfd-foot`); `cls`; `id`; `ai`, `kind` and `actions` (makes the display itself right-clickable and focusable). The head is omitted when title, meta and head are all empty |
 | `button(label, opts?)` | `<button type="button" class="btn …">`. variant: `quiet` or `secondary` (default), `primary`, `ai` or `arc` (ember outline), `ghost`, `danger`, `icon` (28px square; add `aria-label` via attrs). Other opts: `size` (`sm` or `lg`), `icon` (name, drawn before the label), `glyph` (small ember ring mark), `attrs` (raw attribute string, e.g. `'data-act="send" aria-label="…"'`), `cls` |
 | `pill(text, tone?)` | `<span class="pill [tone]">`, a dot plus a word. tone: none, `run`, `need`, `done`, `block`, `warn`, `sched`, `tag` |
 | `avatar(initials, tone?, size?)` | `<span class="avatar">`, `aria-hidden`. tone `ember` or `arc`; size `xs` or `lg` |
 | `token(label, {ai, kind, attrs}?)` | `<span class="token" tabindex="0" role="button" data-ai>`. `ai` defaults to the label |
-| `spark(seed, up=true, w=56, h=22)` | `<svg class="spark">` with a deterministic series for `seed` (number or string), a dashed baseline at the start value, and the end point above or below it as `up` says, with a green or red end dot |
+| `spark(seed, up)` | `<svg class="spark">` with a deterministic series for `seed` (number or string), a dashed baseline at the start value, and the end point above or below it as `up` says, with a green or red end dot |
 | `progress(pct, {steps, meta, label, size}?)` | `.pl`: the 5px arc bar with one tick per step (`steps`, else every 10%), a 24px `pct%` and an optional `.pmeta` line. `label` sets the `aria-label` on `role="progressbar"`. `size:'sm'` gives an 18px pct |
 | `gauge(frac, value, unit?, label?, attrs?)` | `.gauge`: a 270° arc (fill to `frac` 0..1, ticks every 5%, majors at 0/50/100, redline 90–100%, white needle), the value over the unit, and the label. Add `role="meter" aria-label aria-valuenow…` via `attrs` |
 | `strip({w, q, x, n})` | `.strip`, `aria-hidden`: `w` working, `q` waiting on you, `x` failed, `n` idle segments. Always pair it with readable counts (`h.stat`) |
@@ -263,8 +263,8 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `empty(text, actionsHtml?)` | `.empty`: one line of direction plus actions. No art, no card |
 | `money(n, {cents=true, sign}?)` | `<span class="num">$1,284<span class="cents">.17</span></span>`; negatives use `−`, and `sign` prefixes `+` |
 | `delta(pct, digits=2, suffix='%', opts?)` | `<span class="delta up\|down\|flat">+0.42%</span>`; `{tile:true}` adds the tinted `.tile` |
-| `badge(text, tone?, cls?)` | `.badge` (kit). tone `go`, `stop`, `warn`, `arc`, `ember`; cls adds `with-dot`, `sm`, `num` or a section hook. `text` is not escaped |
-| `meter(frac, opts?)` | `.meter` (kit) with fill `frac` (0 to 1). opts: `tone`, `thin`, `mark` (plan tick, 0 to 1), `cls`, `attrs` (e.g. `role="progressbar"` and aria values) |
+| `badge(text, tone?, cls?)` | `.badge` (kit). tone `go`, `stop`, `warn`, `arc`, `ember`; cls adds `sm`, `num` or a section hook. `text` is not escaped |
+| `meter(frac, opts?)` | `.meter` (kit) with fill `frac` (0 to 1). opts: `tone`, `thin`, `cls`, `attrs` (e.g. `role="progressbar"` and aria values) |
 | `segbar(parts, label, cls?)` | `.segbar` (kit), `role="img"` with `label`. parts `[[count, tone]]`; empty parts are dropped |
 
 `Helios.gaugeSvg(frac)` returns the bare gauge `<svg>` if you need it at another size.
@@ -288,12 +288,12 @@ Pass any text that did not come from you through `h.esc`. Every helper below is 
 | `Helios.openMiniChat({title, context, anchor, kind, question})` | A floating mini chat. `anchor` is an element, a DOMRect or `{x, y}`. Passing a `[data-ai]` element reuses its label and context and draws the lock-on and tether. `question` is asked at once. Returns `{el, close(), ask(q)}` |
 | `Helios.assist` | `open(el, {x, y}?)` opens the right-click menu for an element, `close()`, and `info(el)` returns `{label, ctx, kind, custom}` as the menu reads it |
 | `Helios.makeOrb(canvas, barsCanvas \| null, {count})` | Starts the locked orb renderer on a canvas you size with CSS. `count` defaults to 1100 particles; use about 320 for orbs under 60px. The bars canvas draws the voice bars. It disposes itself when the canvas leaves the DOM. Never restyle or re-implement it |
-| `Helios.orb` | `state` (`idle`, `talking` or `listening`), `talk(seconds)`, `stop()`, `listen(on)`, `isListening()`. Every orb follows the global state |
+| `Helios.orb` | `state` (`idle`, `talking` or `listening`), `talk(seconds)`, `stop()`, `listen(on)`. Every orb follows the global state |
 | `Helios.on(evt, fn)`, `Helios.emit(evt, data)` | Events: `start`; `navigate` `{section, page}`; `render` `{section, page, el, query}`; `orb` (state string); `panel` `{open}`. Handlers that throw are recorded, never fatal. `on` has no `off`, so subscribe once at file load, not inside `mount` |
-| `Helios.icon(name, cls?)`, `Helios.icons[name]` | Inline SVG strings |
+| `Helios.icon(name, cls?)` | Inline SVG string |
 | `Helios.dialogs` | `addSection()`, `addPillar()`, `addProject()` (the shell's own dialogs) |
 
-**Icons** (24px grid, 1.5 stroke, round caps): `command briefing pillars projects agents building flag plus chevron-right chevron-left chevron-down chevron-up x send arrow-up arrow-down mic reticle lines help folder folder-plus note eye search panel-right sidebar maximize minimize copy check external pause play message user users mail calendar card chart clock pin location settings more heart wallet activity book cpu database globe warning info refresh filter grip grid sun moon briefcase tools shirt video map archive plane home camera link pen attach bolt history trash dot plug puzzle terminal bell studio download`. `sparkle` is an alias that draws the reticle, and unknown names draw `dot`. Reserve `reticle` for "ask Helios" affordances.
+**Icons** (24px grid, 1.5 stroke, round caps): `command briefing pillars projects agents building flag plus chevron-right chevron-left chevron-down x send arrow-up arrow-down mic reticle lines help folder folder-plus note eye search panel-right sidebar copy check external pause play message user users mail calendar card chart clock pin location settings more heart wallet activity book cpu database globe warning info refresh filter grid sun moon briefcase tools shirt video map archive plane home camera link pen attach bolt history trash dot plug puzzle terminal bell studio download`. `sparkle` is an alias that draws the reticle, and unknown names draw `dot`. Reserve `reticle` for "ask Helios" affordances.
 
 ## 5a. Helios panel chat tabs
 

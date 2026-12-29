@@ -71,3 +71,22 @@ test('invisible fields are checked', () => {
     assert.throws(() => validateChatRequest(ask('x', bad)), /Invalid chat request/);
   assert.throws(() => validateChatRequest({ ...ask('x'), invisible: undefined, history: [] }), /Invalid/, 'a saved chat’s history comes from the vault, never the page');
 });
+
+test('notes found for an invisible chat follow its level, are never saved, and /research tells the window it turned private', async t => {
+  const asked: any[] = [], secret = { lib: 'Vault', t: 'Salary', ref: 'Pillars/Financial/s.md', s: 'SECRET pay', sensitivity: 'local' };
+  const f = await fixture(t, { notes: async (_q: string, o: any) => { asked.push(o); return o.local ? { passages: [secret], private: 0 } : { passages: [], private: 1 }; } });
+  const before = await files(f.dir);
+  const cloud = await collect(f.chat, ask('What is my pay?'));
+  assert.equal(cloud[0].data.privateMatches, 1); assert.equal(cloud[0].data.level, 'cloud');
+  assert.doesNotMatch(f.claude[0].prompt, /SECRET/);
+  const history = [{ role: 'user', text: 'EARLIER_TURN' }, { role: 'assistant', text: 'ok' }];
+  const found = await collect(f.chat, ask('/research my pay', { choice: 'Local general', history, level: 'cloud' }));
+  assert.equal(found.at(-1).event, 'done', JSON.stringify(found.at(-1)));
+  const metas = found.filter(e => e.event === 'meta');
+  assert.equal(metas[0].data.level, 'cloud');
+  assert.equal(metas.at(-1)!.data.level, 'local', 'the next turn must stay on local models');
+  assert.match(JSON.stringify(f.local), /EARLIER_TURN/, 'research sees the conversation so far');
+  assert.deepEqual(asked.map(o => o.exclude), asked.map(() => []));
+  assert.deepEqual(await files(f.dir), before);
+  assert.equal(f.index.list('chats').length, 0);
+});

@@ -394,5 +394,102 @@ try {
    assert.equal((await file).suggestedFilename(),'Helios.'+format.toLowerCase());
    assert.equal(await (await file).failure(),null);
  }
+ // Cited notes: numbered buttons that open the passage, and the private-match row. The meta events are scripted.
+ await vault.write('Projects/Print shop.md', {id:'note-print-shop',type:'note',title:'Print shop',folder:'projects/print',sensitivity:'cloud',source:{kind:'user',ref:'fixture'}}, 'We picked Atlas Knit.');
+ index.upsertNote(await vault.read('Projects/Print shop.md'));
+ const cite=(t,ref,s='We picked <b>Atlas Knit</b> for the print shop.')=>({lib:'Vault',t,ref,s});
+ const cited=[]; let privateMatches=3;
+ await page.route('**/api/chat',route=>{
+   cited.push(route.request().postDataJSON());
+   const meta={chatId:'chat-cited',target:'claude',reason:'Auto'};
+   const events=[['meta',{...meta,sources:[cite('Replaced later','Projects/Old.md')],...(cited.at(-1).forceLocal?{}:{privateMatches})}],
+     ['meta',{...meta,sources:[cite('Print shop','Projects/Print shop.md'),cite('Gone note','Projects/Gone.md'),cite('<img src=x onerror=alert(1)>','Projects/Evil.md')]}],
+     ['text',{t:'Atlas Knit [1].'}],['done',{}]];
+   return route.fulfill({contentType:'text/event-stream',body:events.map(([e,d])=>`event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('')});
+ });
+ await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
+ await box.fill('/rese'); await slash.filter({hasText:'/research'}).waitFor(); await box.press('Enter');
+ assert.equal(await box.inputValue(),'/research ','/research fills the box and waits'); assert.equal(cited.length,0);
+ await box.fill('What did we decide about the print shop?'); await page.locator('#hp-send').click();
+ const thread=page.locator('#hp-thread'), source=thread.getByRole('button',{name:'[1] Print shop',exact:true});
+ await source.waitFor();
+ assert.equal(await thread.getByText('Replaced later').count(),0,'a later meta replaces the sources');
+ assert.match(await thread.innerText(),/\[3\] <img src=x onerror=alert\(1\)>/);
+ assert.equal(await thread.locator('img').count(),0);
+ const reader=page.getByRole('dialog',{name:'Vault note'});
+ const looked=page.waitForResponse(r=>r.url().includes('/api/search'));
+ await source.press('Enter'); await reader.waitFor();
+ assert.match(await reader.innerText(),/Print shop[\s\S]+Projects\/Print shop\.md[\s\S]+We picked <b>Atlas Knit<\/b> for the print shop\./);
+ await (await looked).finished(); await page.evaluate(()=>new Promise(r=>setTimeout(r)));
+ assert.doesNotMatch(await reader.innerText(),/Search can’t find/);
+ await page.keyboard.press('Escape'); await reader.waitFor({state:'detached'});
+ assert.equal(await source.evaluate(b=>document.activeElement===b),true,'Escape returns focus to the source');
+ await thread.getByRole('button',{name:'[2] Gone note'}).click();
+ await reader.getByText('Search can’t find this note. It may have been moved, renamed or deleted.').waitFor();
+ assert.match(await reader.innerText(),/Atlas Knit/,'the passage stays');
+ await reader.getByRole('button',{name:'Close'}).click(); await reader.waitFor({state:'detached'});
+ await thread.getByText('3 private notes also matched.').waitFor();
+ await thread.getByRole('button',{name:'Ask locally',exact:true}).dblclick();
+ await page.waitForFunction(()=>!Helios.panel.tabs.list().some(t=>t.status==='run'));
+ await thread.getByRole('button',{name:'Ask locally'}).waitFor({state:'detached'});
+ assert.equal(cited.length,2,'a double click sends once'); assert.equal(cited[1].forceLocal,true); assert.equal(cited[1].text,cited[0].text);
+ assert.equal(await thread.getByText('Atlas Knit [1].').count(),2,'the first answer stays and the local one follows');
+ assert.equal(await thread.locator('.entry.me',{hasText:cited[0].text}).count(),2,'the question shows again'); assert.equal(await thread.getByText('also matched').count(),0);
+ privateMatches=1; await box.fill('And the price?'); await page.locator('#hp-send').click();
+ await thread.getByText('1 private note also matched.').waitFor();
+ await page.unroute('**/api/chat');
+ // Real saved turns from here, with a private count added to the stream.
+ let failNext=false, offerNext=null;
+ await page.route('**/api/chat',async route=>{
+   const body=route.request().postDataJSON(), events=[];
+   if (failNext) events.push({event:'meta',data:{chatId:body.chatId,target:'claude',reason:'Auto',sources:[],privateMatches:2}},{event:'error',data:{message:'Injected failure'}});
+   else for await (const e of chat.stream(body,new AbortController().signal)) events.push(e);
+   const meta=events.find(e=>e.event==='meta'); if(offerNext??!body.forceLocal) meta.data={...meta.data,privateMatches:2};
+   return route.fulfill({contentType:'text/event-stream',body:events.map(e=>`event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`).join('')});
+ });
+ const idle=()=>page.waitForFunction(()=>!Helios.panel.tabs.list().some(t=>t.status==='run'));
+ const phone=async(chatId,text)=>{ for(let tries=0;;tries++) try { for await (const e of chat.stream({chatId,text,choice:'Local general',effort:'Low',context:[]},new AbortController().signal)) {} return; }
+   catch(e) { if(tries>50 || e.message!=='Chat already running') throw e; await new Promise(r=>setTimeout(r,100)); } };   /* the last turn is still closing */
+ await page.evaluate(()=>{Helios.panel.open(); Helios.panel.tabs.open();});
+ await box.fill('Panel saved question'); await page.locator('#hp-send').click();
+ const askLocal=thread.getByRole('button',{name:'Ask locally'}); await askLocal.waitFor(); await idle();
+ // Branch leaves the private row behind.
+ await thread.locator('[data-act="branch"]').last().click();
+ await thread.getByText('Branched from').waitFor();
+ assert.equal(await askLocal.count(),0,'a branch has no dead Ask locally'); assert.equal(await thread.getByText('also matched').count(),0);
+ // A failed reply offers Retry locally only.
+ failNext=true; await box.fill('Failing question'); await page.locator('#hp-send').click();
+ await thread.getByRole('button',{name:'Retry locally'}).waitFor(); await idle(); failNext=false;
+ assert.equal(await askLocal.count(),0,'never both buttons');
+ // The panel's rebuild from the record keeps the sources.
+ await page.evaluate(()=>Helios.panel.tabs.open());
+ await box.fill('Rebuild question'); await page.locator('#hp-send').click(); await askLocal.waitFor(); await idle();
+ const panelId=await page.evaluate(()=>Helios.panel.selection().chatId);
+ await phone(panelId,'Sent from the phone to the panel');
+ await thread.getByText('Sent from the phone to the panel').waitFor();
+ assert.equal(await thread.locator('.chat-sources a',{hasText:'Safe source'}).count(),2,'a rebuilt thread keeps its sources');
+ // The chats window: a private-row turn doesn't hide what is saved later, and Ask locally adds a turn below.
+ await page.evaluate(id=>Helios.navigate('chats',id),panelId);
+ const win=page.locator('.ws-win.focus'), send=async text=>{ await win.getByRole('textbox',{name:'Message'}).fill(text); await win.getByRole('button',{name:'Send',exact:true}).click(); };
+ await send('Window question'); await win.getByRole('button',{name:'Ask locally'}).waitFor();
+ await phone(panelId,'Sent from the phone to the window');
+ await win.getByText('Sent from the phone to the window').waitFor();
+ await send('Second window question'); await win.getByRole('button',{name:'Ask locally'}).waitFor();
+ await win.getByRole('button',{name:'Ask locally'}).click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.ws-win.focus .entry.me')].filter(e=>e.textContent.includes('Second window question')).length===2);
+ assert.equal(await win.getByRole('button',{name:'Ask locally'}).count(),0);
+ // The mini chat: Ask locally adds a turn and keeps the first answer.
+ offerNext=true;
+ await page.evaluate(()=>Helios.navigate('pillars','financial:Checking')); await page.waitForFunction(()=>Helios.current.page==='financial:Checking');
+ await page.locator('#main-scroll [data-ai]').first().click({button:'right'}); await page.locator('.cm-ask input').fill('Mini question'); await page.locator('.cm-ask input').press('Enter');
+ const mini=page.locator('.minichat'); await mini.getByRole('button',{name:'Ask locally'}).waitFor(); offerNext=false;
+ const beforeMini=requests.length;
+ await mini.getByRole('button',{name:'Ask locally'}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('.minichat .chat-reply').length===2 && document.querySelectorAll('.minichat .chat-reply')[1].textContent.includes('complete'));
+ assert.equal(requests.length,beforeMini+1); assert.equal(requests.at(-1).forceLocal,true);
+ assert.match(await mini.locator('.chat-reply').first().innerText(),/complete/,'the first answer stays');
+ assert.equal(await mini.locator('.entry.me',{hasText:'Mini question'}).count(),2);
+ await mini.locator('[data-mc="close"]').click();
+ await page.unroute('**/api/chat');
  assert.deepEqual(errors,[]); console.log('chat: PASS');
 } finally { await browser?.close(); await server.close(); await rm(dir,{recursive:true,force:true}); }

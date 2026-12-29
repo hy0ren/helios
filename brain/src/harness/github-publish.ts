@@ -1,25 +1,12 @@
+import { boundedReviewBody } from './pull-review.ts';
+
 const api = 'https://api.github.com';
 const uncertain = 'GitHub may have created this repository. Check GitHub before trying again.';
 
 export const githubPublishName = (name:unknown):name is string => typeof name === 'string' &&
   /^[a-z0-9_.-]{1,100}$/.test(name) && name !== '.' && name !== '..' && !name.endsWith('.git');
 
-async function boundedJson(response:Response) {
-  const reader = response.body?.getReader();
-  if (!reader) throw Error('Empty response');
-  const chunks:Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > 65_536) throw Error('Response too large');
-      chunks.push(part.value);
-    }
-  } finally { void reader.cancel().catch(() => {}); }
-  return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
-}
+const readJson = async (response:Response) => JSON.parse((await boundedReviewBody(response,'GitHub',65_536)).toString('utf8'));
 
 export function createGithubPublish({token, fetch:request = fetch}:{token:()=>Promise<string|null>; fetch?:typeof fetch}) {
   return async () => {
@@ -31,7 +18,7 @@ export function createGithubPublish({token, fetch:request = fetch}:{token:()=>Pr
     try {
       response = await request(api+'/user', {headers, redirect:'error', cache:'no-store', signal:AbortSignal.timeout(12_000)});
       if (!response.ok) { void response.body?.cancel().catch(() => {}); throw Error(); }
-      user = await boundedJson(response);
+      user = await readJson(response);
     } catch { throw Error('Could not verify the GitHub account. Check the GITHUB_PUSH token and connection.'); }
     const owner = typeof user?.login === 'string' ? user.login.toLowerCase() : '';
     if (!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(owner) || owner.includes('--')) {
@@ -52,7 +39,7 @@ export function createGithubPublish({token, fetch:request = fetch}:{token:()=>Pr
         throw Error('GitHub did not allow repository creation. Check the GITHUB_PUSH token permissions.');
       }
       try {
-        const repo = await boundedJson(result);
+        const repo = await readJson(result);
         if (typeof repo?.full_name !== 'string' || repo.full_name.toLowerCase() !== owner+'/'+name || repo?.private !== isPrivate) throw Error();
       } catch { throw Error(uncertain); }
     }};

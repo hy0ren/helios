@@ -5,7 +5,6 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.on) return;
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
   /* ---------- typing: the frame around a field (its own border, or a composer's) glows with each keystroke ---------- */
@@ -20,7 +19,7 @@
   };
   document.addEventListener('input', (e) => {
     const field = e.target.closest && e.target.closest(FIELD);
-    if (!field || calm()) return;
+    if (!field || H.motion.reduced()) return;
     const box = frameOf(field), run = box.getAnimations().find(a => a.id === 'fx-key');
     if (run) { run.currentTime = 0; return; }
     const arc = token('--arc');
@@ -48,7 +47,7 @@
   }
   document.addEventListener('input', (e) => {
     const ta = e.target;
-    if (calm() || !ta.matches || !ta.matches('.comp-input textarea') || e.isComposing) return;
+    if (H.motion.reduced() || !ta.matches || !ta.matches('.comp-input textarea') || e.isComposing) return;
     if (e.inputType !== 'insertText' || !e.data || e.data.length > 2 || /\s/.test(e.data)) return;
     const end = ta.selectionStart, at = end - e.data.length;
     if (at < 0) return;
@@ -111,7 +110,7 @@
     const units = [...el.querySelectorAll(UNIT)].slice(0, 400), nums = [...el.querySelectorAll(NUM)].slice(0, 400), sels = [...el.querySelectorAll(SEL)];
     const prev = last;
     last = { id, skeleton: !!el.querySelector('.sk-page'), units: new Set(units.map(name)), nums: nums.map(text), sels: new Set(sels.map(text)) };
-    if (!prev || prev.id !== id || calm()) return;
+    if (!prev || prev.id !== id || H.motion.reduced()) return;
     if (prev.skeleton) { if (!last.skeleton) el.classList.add('fx-reveal'); return; }
     let i = 0;
     units.forEach(u => {

@@ -104,6 +104,33 @@ test('pull suggestions search the checkout repository and resolve older exact nu
   assert.deepEqual(older,[{number:143,title:'Older pull request',state:'Merged',url:'https://github.com/fixture/repository/pull/143'}]);
   assert.equal(f.harness.get(id).pullRequests,undefined);
 });
+test('a failing log never hides a GitHub error, and stops an action whose approval it could not record',{skip:process.platform!=='darwin'},async t=>{
+  let blocked='action';
+  const sent:string[]=[], revision='a'.repeat(40)+'.'+'b'.repeat(40), link='https://github.com/fixture/repository/pull/1';
+  const refuse=(name:string)=>async(...args:any[])=>{
+    await args.findLast(arg=>typeof arg==='function')('file.ts');
+    sent.push(name);
+    throw Error('GitHub refused the '+name);
+  };
+  const githubPull=Object.assign(async()=>({}),{submit:refuse('review'),reply:refuse('reply'),requestReviewers:refuse('request')}) as unknown as NonNullable<Parameters<typeof createHarness>[0]['githubPull']>;
+  const f=await fixture(t,undefined,{githubPull}), checkout=await realpath(await mkdtemp(join(tmpdir(),'helios-log-failure-')));
+  t.after(()=>rm(checkout,{recursive:true,force:true}));
+  execFileSync('git',['init','-q'],{cwd:checkout});
+  execFileSync('git',['remote','add','origin','https://github.com/fixture/repository'],{cwd:checkout});
+  const {id}=await f.harness.create({cwd:checkout,backend:'Local coder',mode:'plan'});
+  const append=f.deps.log.append.bind(f.deps.log);
+  f.deps.log.append=async event=>{ if(event.type===blocked)throw Error('Log is full'); return append(event); };
+  const attempts=(body:string)=>[
+    ()=>f.harness.submitPullSubmission(id,{link,revision,event:'COMMENT',body,notes:[]},'desktop'),
+    ()=>f.harness.submitReviewReply(id,{link,revision,comment:1,body},'desktop'),
+    ()=>f.harness.submitReviewerRequest(id,{link,revision,reviewers:[body],teams:[]},'desktop'),
+  ];
+  for(const attempt of attempts('first'))await assert.rejects(attempt,/GitHub refused/);
+  assert.deepEqual(sent.splice(0),['review','reply','request']);
+  blocked='approval';
+  for(const attempt of attempts('second'))await assert.rejects(attempt,/Log is full/);
+  assert.deepEqual(sent,[]);
+});
 test('Git review selects only a saved additional directory', {skip:process.platform!=='darwin'}, async t => {
   const f=await fixture(t), root=await realpath(await mkdtemp(join(tmpdir(),'helios-git-select-')));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -214,9 +241,9 @@ test('creating a project session with a first message saves and runs exactly one
 });
 test('a project screenshot reaches the selected model for one turn and only its marker is stored', async t => {
   const jpeg = Buffer.from([0xff,0xd8,0xff,0xe0,0,2,0xff,0xd9]).toString('base64');
-  const seen: (string|undefined)[] = [];
+  const seen: (string[]|undefined)[] = [];
   const f = await fixture(t, () => ({ async *turn(_history:unknown, _text:string, ctx:HarnessContext) {
-    seen.push(ctx.image);
+    seen.push(ctx.images);
     yield {t:'text',v:'reply'};
   }, close() {} }));
   const {id} = await f.harness.create({cwd:f.dir,backend:'Codex',mode:'plan'});
@@ -227,7 +254,7 @@ test('a project screenshot reaches the selected model for one turn and only its 
   await idle(f.harness,id);
   await f.harness.send(id,'continue');
   await idle(f.harness,id);
-  assert.deepEqual(seen,[jpeg,undefined]);
+  assert.deepEqual(seen,[[jpeg],undefined]);
   const log = await readFile(await f.vault.resolve(`System/Harness/${id}.jsonl`),'utf8');
   assert(!log.includes(jpeg));
   assert(f.harness.events(id).some(e=>e.t==='user' && e.turnId===turnId && e.screenshot===true));

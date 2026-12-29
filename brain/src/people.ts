@@ -6,12 +6,13 @@ import { moveToTrash } from './trash.ts';
 import type { Index } from './index-db.ts';
 import { normalizeEmail, normalizePhone, type Contact } from './connectors/contacts.ts';
 import type { LastContact } from './connectors/imessage.ts';
+import { occurrences } from './calendar.ts';
 
 type Via = 'imessage' | 'calendar' | 'manual';
 interface Deps { vault: Vault; index: Index; contacts: () => Promise<Contact[]>; lastContacts: () => Promise<Map<string, LastContact> | null> }
 
-const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-const safeName = (name: string) => name.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+/, '').trim().slice(0, 100) || 'Person';
+export const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+export const safeName = (name: string) => name.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+/, '').trim().slice(0, 100) || 'Person';
 const newer = (a: unknown, b: string) => {
   const t = Date.parse(b);
   return !Number.isNaN(t) && !(Date.parse(String((a as { at?: unknown } | undefined)?.at)) >= t);
@@ -183,18 +184,25 @@ function endOf(fm: Record<string, any>): Date | null {
 
 // R11: past calendar events with a person (attendee email, full name or unique first name in the title) count as contact.
 // ponytail: rescans every past event each pull; window it by date if the calendar grows large.
+// The same local time, as many calendar days later.
+const shift = (end: Date, from: string, to: string) => { const d = new Date(end); d.setDate(d.getDate() + Math.round((Date.parse(to) - Date.parse(from)) / 864e5)); return d; };
 export async function hangoutsFromCalendar(d: { vault: Vault; index: Index; now?: () => number }): Promise<{ updated: number }> {
   const now = d.now?.() ?? Date.now(), today = new Date(now).toLocaleDateString('sv');
-  const people = (await peopleNotes(d.vault)).notes.filter(n => n.fm.type === 'person' && typeof n.fm.name === 'string');
-  const firsts = new Map<string, number>();
-  for (const p of people) { const f = words(typeof p.fm.name === 'string' ? p.fm.name : '')[0]; if (f) firsts.set(f, (firsts.get(f) ?? 0) + 1); }
   const events: Record<string, any>[] = [];
   for (const r of d.index.list('events') as any[]) {
     if (!(r.date <= today) || typeof r.provenance?.ref !== 'string') continue;
     const fm = await d.vault.read(r.provenance.ref).then(n => n.fm, () => null);
     const end = fm && endOf(fm);
-    if (end && end.getTime() <= now) events.push({ ...fm, end });
+    if (!end || end.getTime() > now) continue;
+    events.push({ ...fm, end });
+    // A series counts again each time: its latest finished day, under its own id.
+    const last = occurrences(fm, String(fm.date), today).map(date => ({ date, end: shift(end, String(fm.date), date) })).findLast(o => o.end.getTime() <= now);
+    if (last && last.date !== fm.date) events.push({ ...fm, id: `${fm.id}@${last.date}`, ...last });
   }
+  // Read after the events, so an edit Daniel makes meanwhile isn't written over.
+  const people = (await peopleNotes(d.vault)).notes.filter(n => n.fm.type === 'person' && typeof n.fm.name === 'string');
+  const firsts = new Map<string, number>();
+  for (const p of people) { const f = words(typeof p.fm.name === 'string' ? p.fm.name : '')[0]; if (f) firsts.set(f, (firsts.get(f) ?? 0) + 1); }
   let updated = 0;
   for (const p of people) {
     const handles = new Set(arr(p.fm.handles)), name = words(typeof p.fm.name === 'string' ? p.fm.name : ''), seen = arr(p.fm.hangouts) as string[];

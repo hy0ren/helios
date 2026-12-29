@@ -6,8 +6,8 @@ export type Item = { turnId: string } & (
   | { kind: 'tool'; id: string; name: string; input: any; ok?: boolean; summary?: string; diff?: string; started: number; ended?: number; sub?: string }
   | { kind: 'note'; text: string; tone: 'error' | 'info' });
 export interface Permission { id: string; name: string; input: any; reason: string }
-export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; reason: string; outcome?: string; context: number | null }
-export const emptyView = (): View => ({ items: [], seq: 0, state: 'idle', permission: null, backend: '', backendSeq: 0, reason: '', context: null });
+export interface View { items: Item[]; seq: number; state: string; permission: Permission | null; backend: string; backendSeq: number; context: number | null }
+export const emptyView = (): View => ({ items: [], seq: 0, state: 'idle', permission: null, backend: '', backendSeq: 0, context: null });
 
 export function apply(view: View, e: WireEvent, now = Date.now()): View {
   if (e.t === 'context') return { ...view, context: e.percent };
@@ -17,7 +17,7 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
   // A subagent's own conversation (sub-tagged text and messages) belongs to its window in the app, not this transcript.
   if ((e.t === 'text' || e.t === 'user') && e.sub !== undefined) return v;
   switch (e.t) {
-    case 'user': v.items.push({ kind: 'you', text: e.v, turnId:e.turnId }); v.outcome = undefined; break;
+    case 'user': v.items.push({ kind: 'you', text: e.v, turnId:e.turnId }); break;
     case 'queue_state':
       if (e.paused) v.items.push({ kind: 'note', text: 'Queued messages paused. Use /resume queue to continue.', tone: 'info', turnId: e.turnId });
       break;
@@ -28,7 +28,6 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
     case 'rewind': {
       const removed = new Set(e.removed);
       v.items = v.items.filter(item => !removed.has(item.turnId));
-      v.outcome = undefined;
       v.permission = null;
       v.state = 'idle';
       break;
@@ -50,11 +49,10 @@ export function apply(view: View, e: WireEvent, now = Date.now()): View {
     case 'permission': v.permission = { id: e.id, name: e.name, input: e.input, reason: e.reason }; break;
     case 'permission_resolved': if (v.permission?.id === e.id) v.permission = null; break;
     case 'status': v.state = e.state; if (e.state === 'idle') v.permission = null; break;
-    case 'backend': v.backend = e.target; v.backendSeq = e.seq; v.reason = e.reason; break;
+    case 'backend': v.backend = e.target; v.backendSeq = e.seq; break;
     // An outward action (send, publish, install) waits for Daniel in the app or on the phone; the terminal can't approve it.
     case 'approval': v.items.push({ kind: 'note', text: `Waiting for your approval in Helios: ${e.action} (${String(e.detail).slice(0, 120)})`, tone: 'info', turnId:e.turnId }); break;
     case 'error': v.items.push({ kind: 'note', text: e.message, tone: 'error', turnId:e.turnId }); break;
-    case 'done': v.outcome = e.outcome; break;
   }
   return v;
 }

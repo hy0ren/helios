@@ -4,7 +4,7 @@ import type { Member, Team } from './teams.ts';
 // team did on that kind over the last 30 days ranks them; sensitivity, connectivity and caps then move members off
 // cloud models. Every adjustment is a line in `why`.
 export type Kind = 'code' | 'review' | 'research' | 'writing';
-export interface TeamRun { team: string; kind: Kind; outcome: 'success' | 'error' | 'interrupted' | 'permission_denied'; at: string; capHit?: boolean }
+export interface TeamRun { team: string; kind: Kind; outcome: 'success' | 'error' | 'interrupted' | 'permission_denied'; at: string }
 interface Ctx { cwd: string; sensitivity: 'cloud' | 'summary' | 'local'; internet: boolean; caps: { capped(target: string): boolean } }
 
 const KINDS: [Kind, RegExp][] = [
@@ -22,7 +22,7 @@ export function proposeTeam(task: string, ctx: Ctx, teams: Team[], runs: TeamRun
   const kind = taskKind(task), why: string[] = [];
   const recent = runs.filter(r => r.kind === kind && +now - Date.parse(r.at) <= WINDOW * DAY);
   const score = (t: Team) => (taskKind(`${t.name} ${t.when}`) === kind ? 3 : 0)
-    + recent.filter(r => r.team === t.name).reduce((s, r) => s + (r.outcome === 'success' ? 0.5 : r.outcome === 'error' ? -1 : 0) - (r.capHit ? 0.5 : 0), 0);
+    + recent.filter(r => r.team === t.name).reduce((s, r) => s + (r.outcome === 'success' ? 0.5 : r.outcome === 'error' ? -1 : 0), 0);
   const ranked = teams.map((t, i) => ({ t, i, s: score(t) })).sort((a, b) => b.s - a.s || a.i - b.i), best = ranked[0].t;
   why.push(`${kind[0].toUpperCase() + kind.slice(1)} task: ${best.name} fits${best.when ? ` (${best.when})` : ''}`);
   for (const { t } of ranked) {

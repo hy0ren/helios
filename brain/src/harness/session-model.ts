@@ -1,5 +1,5 @@
 /* The harness's session types, input checks and transcript helpers, shared by session.ts and session-github.ts. */
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import type { Team, Teams } from './teams.ts';
 import type { Vault, Sensitivity, Note } from '../vault.ts';
 import type { Index } from '../index-db.ts';
@@ -91,7 +91,6 @@ export interface HarnessContext {
   readLinkedProjectHistory?(id:string): Promise<ProjectHistory>;
   onModelCall?(call:ModelCall): Promise<void>;   // the window's own calls only, never a subagent's
   prepareProjectUploads?(scratch:string): Promise<void>;
-  image?: string;
   images?: string[];
   runTool(name: string, input: unknown): Promise<unknown>;
   emit(event: HarnessEvent): Promise<void>;
@@ -110,7 +109,7 @@ export interface Backend { steering?:true; turn(history: readonly WireEvent[], t
   // The Context panel and compaction. Absent: the tool keeps its own context (Cursor, OpenCode, Hermes, Antigravity).
   measure?(): Promise<ContextMeasure>; summarize?(history: readonly Readonly<HistoryMessage>[], o: { signal: AbortSignal; getSensitivity(): Sensitivity }): Promise<string> }
 export interface Dependencies {
-  vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string; folderIndexer?: string;
+  vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
   writeGitDraft?: (kind:'commit'|'pull'|'guide',patch:string,signal:AbortSignal)=>Promise<string>;
@@ -221,13 +220,12 @@ export function priorTurns(s: Pick<Session,'events'|'messages'>, before?: Messag
   return {reset,prior,compacted,kept:compacted?prior.slice(at.get(compacted.through)!+1):prior};
 }
 
-export function linkedProjectHistory(source: Session): ProjectHistoryMessage[] {
-  const {latest,turns:sections}=conversationSections(source.events);
-  const eligible=completedTurns(source).filter(turn=>sections.get(turn.id)===latest);
-  const byTurn=new Map(eligible.map(turn=>[turn.id,[] as WireEvent[]]));
+// The prompts and replies of these turns, in order, with steers as prompts of their own. Callers choose the turns.
+export function projectHistory(source: Pick<Session,'events'>, turns: readonly Pick<Message,'id'|'text'>[]): ProjectHistoryMessage[] {
+  const byTurn=new Map(turns.map(turn=>[turn.id,[] as WireEvent[]]));
   for (const event of source.events) byTurn.get(event.turnId)?.push(event);
   const history: ProjectHistoryMessage[]=[];
-  for (const turn of eligible) {
+  for (const turn of turns) {
     history.push({role:'user',text:turn.text});
     let reply: string[]=[];
     const finishReply=()=>{
@@ -242,6 +240,12 @@ export function linkedProjectHistory(source: Session): ProjectHistoryMessage[] {
     finishReply();
   }
   return history;
+}
+
+export function linkedProjectHistory(source: Session): ProjectHistoryMessage[] {
+  const {latest,turns:sections}=conversationSections(source.events);
+  const eligible=completedTurns(source).filter(turn=>sections.get(turn.id)===latest);
+  return projectHistory(source,eligible);
 }
 
 export function forkConversation(source:Session,turnId:string,before:boolean) {

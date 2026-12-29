@@ -1,17 +1,18 @@
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { SKILL_NAME, type McpServer, type ToolState, type Master } from '../master.ts';
 import { copySkill, inside, listSkillFiles } from '../skill-files.ts';
+import { writeAtomic } from '../../write-atomic.ts';
 
 // Shared by the five adapters: read a tool's files, and write back only what changed, atomically.
 export const readText = (p: string) => readFile(p, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
 export async function writeIfChanged(p: string, text: string): Promise<void> {
   if (await readText(p) === text) return;
   await mkdir(dirname(p), { recursive: true });
-  const tmp = `${p}.tmp-${process.pid}-${randomUUID()}`;
-  try { await writeFile(tmp, text, { flag: 'wx' }); await rename(tmp, p); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+  // These can hold keys: a private file (~/.claude.json is 0600) stays private.
+  const mode = await stat(p).then(s => s.mode & 0o777, (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return undefined; throw e; });
+  await writeAtomic(p, text, mode);
 }
 
 export async function listSkills(dir: string | null): Promise<string[]> {

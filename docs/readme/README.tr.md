@@ -19,11 +19,22 @@
 <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+<p align="center">
+<a href="#do"><b>Neler yapar</b></a> &nbsp;
+<a href="#try"><b>Dene</b></a> &nbsp;
+<a href="#need"><b>Ne gerekir</b></a> &nbsp;
+<a href="#works"><b>Neyle çalışır</b></a> &nbsp;
+<a href="#privacy"><b>Gizlilik</b></a> &nbsp;
+<a href="#questions"><b>Sorular</b></a>
+</p>
+
 Helios sohbetlerinizi, kod ajanlarınızı, notlarınızı, takviminizi, e-postanızı ve piyasaları Mac’inizde yaşayan tek bir Brain’de toplar. Mac uygulamasında, telefonda ya da terminalde açın, aynı konuşmaya kaldığınız yerden devam edin. **[İki dakikada deneyin](#try)**
 
 <picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/desk-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/desk-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/desk.dark.webp"><img src="assets/desk.light.webp" width="100%" alt="Küçük bir Mac’in durduğu masa. Monitörde ve telefonda Helios açık"></picture>
 
 <p align="center"><sub>Masa görseli yapay zekâ ile üretildi. Ekranlardaki uygulama gerçektir ve örnek verilerle çalışır.</sub></p>
+
+<a id="do"></a>
 
 ## Neleri devredebilirsiniz
 
@@ -55,6 +66,17 @@ Ajanlardan biri olan Herald onu 5:30’da yazar: etkinlikleriniz, yanıt bekleye
 Bir klasör açın, proje sohbeti Claude, Codex, yerel bir model ya da başka bir kod aracıyla o klasörün içinde çalışsın. Kontrol noktaları, Git incelemesi, terminal ve sıraya alınmış mesajlar hazırdır. Araç destekliyorsa, çalışırken yönünü değiştirebilirsiniz.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/chat.dark.webp"><img src="assets/chat.light.webp" width="100%" alt="Proje sohbeti: bir istek, yol açtığı kod değişikliği ve sıradaki adım"></picture>
+
+### Ya da terminalde kalın
+
+Herhangi bir klasörde `helios` komutunu çalıştırın, aynı Brain ile konuşursunuz. Bir dosyayı değiştirmeden veya komut çalıştırmadan önce sorar. Betiklerde kullanmak için `-p` ekleyin.
+
+<picture><source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/terminal-still.dark.webp"><source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal-still.light.webp"><source media="(prefers-color-scheme: dark)" srcset="assets/terminal.dark.webp"><img src="assets/terminal.light.webp" width="100%" alt="Helios terminal istemcisi: bir dosyayı değiştirmeden ve testleri çalıştırmadan önce sorar, sonra neyin değiştiğini söyler"></picture>
+
+```sh
+helios
+git diff | helios -p "review this"
+```
 
 <img src="assets/sun-0952.svg" width="100%" alt="09:52">
 
@@ -113,6 +135,8 @@ Her iş alanının bir binası, her katın bir ekibi var. Mavi, ajanın çalış
 <tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-jobs.dark.webp"><img src="assets/more-jobs.light.webp" width="100%" alt="Çalışan ya da bekleyen tüm işler"></picture><br>Çalışan ya da bekleyen tüm işler</td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/more-work.dark.webp"><img src="assets/more-work.light.webp" width="100%" alt="Başvurular ve son tarihler"></picture><br>Başvurular ve son tarihler</td></tr>
 </table>
 
+<a id="privacy"></a>
+
 ## Mac’inizden neyin çıktığını bilin
 
 Helios her isteği çalıştırmadan önce bu kurallarla denetler.
@@ -151,6 +175,8 @@ python3 app/assemble.py --out app/dist/index.html
 open app/dist/index.html
 ```
 
+Uygulama açılınca aramak için `⌘K` tuşlarına basın, şehri gezmek için **Agents** bölümünü açın ve görünümü **Settings** içinden değiştirin.
+
 ## Gerçekten çalıştırın
 
 Brain’i başlatın, ardından ikinci bir terminalde Mac uygulamasını derleyip açın. Komutlar Homebrew’daki `node@24` sürümünü bekler.
@@ -164,7 +190,98 @@ npm ci --prefix desktop
 PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run desktop
 ```
 
+`helios` komutu için klonladığınız klasörde şunu çalıştırın. `~/.local/bin`, `PATH` içinde olmalıdır.
+
+```sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/cli/bin/helios" ~/.local/bin/helios
+```
+
 `HELIOS_VAULT` ayarlamadıysanız notlarınız `~/Helios/Vault` içinde durur. Bu klasör bir Git deposunun ya da bulutla eşitlenen bir klasörün içindeyse Brain başlamaz. Yerel modeller, ses ve bağlı servisler isteğe bağlıdır ve her birinin ayrı kurulumu vardır. Telefondan erişim, yedekler ve oturum açılışında başlatma için [`ops/README.md`](../../ops/README.md) belgesini izleyin.
+
+<a id="need"></a>
+
+## Yalnızca gerekeni ekleyin
+
+Her şeyi bir anda kurmanız gerekmez. Aksi belirtilmedikçe her satır, altındakiler olmadan da çalışır.
+
+| Eklediğiniz | Elde ettiğiniz |
+| --- | --- |
+| Hiçbir şey | Örnek verilerle uygulamanın tamamı |
+| Oturum açılmış `claude` veya `codex` komutu | Sohbet, proje sohbetleri, `/debate` ve terminal istemcisi |
+| `llama-server` ve bir yerel model | Özel notlar, sabah brifingi, e-posta özetleri ve çevrimdışı yanıtlar |
+| Google oturumu | Takviminiz ve belgeleriniz. E-posta için yerel model de gerekir |
+| Tailscale | Geçiş anahtarı ve bildirimlerle telefonunuzda Helios |
+| Whisper ve Kokoro ya da Voicebox | Mac’inizde işlenen dikte ve sesli yanıtlar |
+
+<a id="works"></a>
+
+## Zaten kullandıklarınızla çalışır
+
+| Alan | Birlikte çalışır |
+| --- | --- |
+| Sohbet | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Kod | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
+| Kod inceleme | GitHub, GitLab, Bitbucket |
+| Günlük hayat | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
+| Sağlık | Apple Health, Strava, Garmin |
+| Para ve projeler | Plaid, GitHub, LinkedIn, YouTube Analytics, Etsy |
+| Ses | Whisper, Kokoro, Voicebox |
+
+Bağlı hizmetler salt okunurdur. Google Takvim ve Gmail hariç: Helios bunlara yalnızca siz bir şeyi düzenlediğinizde veya onayladığınızda yazar.
+
+<a id="questions"></a>
+
+## Sorular
+
+<details>
+<summary><b>Ücretli mi?</b></summary>
+
+Helios’un kendi aboneliği yoktur. Mevcut Claude ve ChatGPT planlarınızı kendi komut satırı araçlarıyla, Mac’inizdeki modelleri ya da Groq, Gemini ve OpenRouter’ın ücretsiz kotalarını kullanır. Anthropic veya OpenAI API anahtarı asla istemez.
+
+</details>
+
+<details>
+<summary><b>Nasıl bir Mac gerekir?</b></summary>
+
+Bulut modelleri için macOS ve Node.js 24 çalıştıran bir Mac yeterlidir. Yerel model, boyutuna uygun bellek ister: varsayılan model 111 GB’lık bir indirmedir, uygulama içinden Hugging Face’ten daha küçük bir GGUF modeli seçebilirsiniz.
+
+</details>
+
+<details>
+<summary><b>Plan sınırına ulaşınca ne olur?</b></summary>
+
+**Auto** seçiliyse Helios yerel modele, yüklü yerel model yoksa ücretsiz bir sağlayıcıya geçer. Claude veya Codex’i kendiniz seçtiyseniz sınırın sıfırlanmasını bekler.
+
+</details>
+
+<details>
+<summary><b>Çevrimdışı çalışır mı?</b></summary>
+
+Evet, yüklü bir yerel modelle. Sohbet, notlar ve arama çalışmaya devam eder; hizmetler bağlantı gelince güncellenir.
+
+</details>
+
+<details>
+<summary><b>Bir ajan sormadan dosyalarımı değiştirebilir mi?</b></summary>
+
+Projeler, düzenleme ve komutlardan önce soran bir modda başlar; bunu her proje için değiştirebilirsiniz. `ops/grant-folder.sh` ile izin verdiğiniz bir klasörde Cursor, OpenCode, Hermes ve Antigravity sormadan çalışır.
+
+</details>
+
+<details>
+<summary><b>Windows veya Linux’ta çalışır mı?</b></summary>
+
+Hayır. Brain, macOS korumalı alanına dayanır. Yine de Helios’u Tailscale ağınızdaki başka bir cihazın tarayıcısında açabilirsiniz.
+
+</details>
+
+<details>
+<summary><b>Brain başlamıyor. Neye bakmalıyım?</b></summary>
+
+`node --version` çıktısının 24 olduğunu ve kasanızın bir Git deposunda ya da eşitlenen bir klasörde olmadığını kontrol edin. Nedeni terminalde yazar. Çalışıyorsa `curl -s 127.0.0.1:4100/api/health` yanıt verir.
+
+</details>
 
 ## Değişikliklerinizi denetleyin
 

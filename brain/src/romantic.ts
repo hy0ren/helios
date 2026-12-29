@@ -1,5 +1,6 @@
 import type { Vault } from './vault.ts';
 import { randomUUID } from 'node:crypto';
+import { addDays } from './calendar.ts';
 import { peopleNotes } from './people.ts';
 import { localDay } from './dates.ts';
 
@@ -13,7 +14,6 @@ const validDate = (date: unknown): date is string => {
 
 const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const count = (n: number, unit: string) => `${WORDS[n] ?? n} ${unit}${n === 1 ? '' : 's'}`;
-const plusDays = (date: string, n: number) => { const [y, m, d] = date.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
 
 // `since` is 'YYYY-MM'; whole months elapsed from its first day to `today` ('YYYY-MM-DD').
 export function together(since: string, today: string): string {
@@ -35,7 +35,7 @@ export async function romanticView(vault: Vault, today: string, personId?: strin
     ...(validDate(n.fm.date) ? { date: n.fm.date } : {}),
     ...(n.fm.kind === 'memory' || n.fm.kind === 'date' ? { note: n.body.trim().slice(0, 2000) } : {}),
   }));
-  const until = plusDays(today, 30);
+  const until = addDays(today, 30);
   const undated = (kind: string) => items.filter(i => !i.date && i.kind === kind);
   const since = person?.since ?? null;
   return {

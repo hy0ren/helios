@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readBounded } from '../read-bounded.ts';
 import type { PullMergeMethod, ReviewEvent } from './pull-submit.ts';
 
 const API = 'https://api.github.com';
@@ -98,22 +99,8 @@ export const githubPullTarget=(link:string)=>githubItemTarget(link,'pull');
 export const githubIssueTarget=(link:string)=>githubItemTarget(link,'issues');
 
 export async function boundedReviewBody(response:Response,provider:string,limit:number) {
-  const reader = response.body?.getReader();
-  if (!reader) throw Error(provider+' returned an empty response');
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > limit) throw Error(provider+' response is too large to preview');
-      chunks.push(value);
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  return Buffer.concat(chunks);
+  if (!response.body) throw Error(provider+' returned an empty response');
+  return readBounded(response.body,limit,()=>Error(provider+' response is too large to preview'));
 }
 
 export async function boundedJson(response: Response,provider='GitHub') {
@@ -473,22 +460,7 @@ export function createGithubPullReview({ fetch: get = fetch, token = async () =>
       const posted=await reserve();
       if(posted!==null)return posted;
       const uncertain='GitHub may have received this review. Check GitHub before submitting again.';
-      let response;
-      try {
-        response=await get(API+pull+'/reviews',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
-          headers:{...headers,'content-type':'application/json'},
-          body:JSON.stringify({...review,commit_id:pr.head.sha})});
-      }catch{throw Error(uncertain);}
-      if(!response.ok){
-        void response.body?.cancel().catch(()=>{});
-        if([400,401,403,404,409,422,429].includes(response.status)){
-          throw new GithubReviewRejected(response.status===422?'GitHub rejected the review or its line anchors'
-            :[401,403,404].includes(response.status)?'The GitHub review token needs pull request write access for this repository'
-            :'GitHub rejected the review ('+response.status+')');
-        }
-        throw Error(uncertain);
-      }
-      const result=await boundedJson(response).catch(()=>null);
+      const result=await postPullChange(pull+'/reviews',headers,{...review,commit_id:pr.head.sha},uncertain,'GitHub rejected the review or its line anchors');
       if(!count(result?.id)||result.commit_id!==pr.head.sha||!result.submitted_at)throw Error(uncertain);
       return result.id as number;
     },

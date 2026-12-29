@@ -1,32 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, linkSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkDirectory, readPrivate } from './private-file.mjs';
 
 export function projectActionReceipts(userData, now = Date.now) {
   const dir = join(userData, 'action-receipts');
-  function checkDirectory(path, privateMode) {
-    const info = lstatSync(path);
-    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & privateMode)) throw Error('Unsafe action receipt directory');
-  }
   mkdirSync(userData, {recursive:true,mode:0o700});
   checkDirectory(userData, 0o022);
   try { mkdirSync(dir, {mode:0o700}); } catch (error) { if (error.code !== 'EEXIST') throw error; }
-  const check = () => { checkDirectory(userData, 0o022); checkDirectory(dir, 0o077); };
+  const check = () => { checkDirectory(userData, 0o022); checkDirectory(dir); };
   check();
   function readFile(path) {
-    let fd;
-    try {
-      check();
-      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const info = fstatSync(fd);
-      if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) || info.nlink !== 1 || info.size > 64) throw Error('Unsafe action receipt');
-      const buffer = Buffer.alloc(info.size + 1);
-      let offset = 0, count;
-      while (offset < buffer.length && (count = readSync(fd, buffer, offset, buffer.length - offset))) offset += count;
-      if (offset !== info.size) throw Error('Invalid action receipt');
-      return buffer.toString('utf8', 0, offset);
-    } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-    finally { if (fd !== undefined) closeSync(fd); }
+    try { check(); return readPrivate(path, 64, {nlink:1}); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
   function syncDirectory() {
     const fd = openSync(dir, constants.O_RDONLY | constants.O_NOFOLLOW);

@@ -268,3 +268,15 @@ test('reactions: Daniel toggles one of the fixed set on any live message', async
   await assert.rejects(comms.react('general', m.id, 42), /Pick a reaction/);
   assert.equal((await comms.messages('general')).find(x => x.id === m.id)!.reactions, undefined);
 });
+
+test('an archived channel’s name can be used again; agents reach the new one by name, and the old messages stay apart', async () => {
+  const { comms } = await setup();
+  await comms.createChannel({ name: 'drops' }); await comms.post('drops', { text: 'old' }); await comms.archiveChannel('drops');
+  const c = await comms.createChannel({ name: 'drops' });
+  assert.deepEqual([c.id, c.name], ['drops-2', 'drops']);
+  await assert.rejects(comms.createChannel({ name: 'drops' }), /already exists/);
+  const agent = def('scout', 'Scout');
+  assert.equal((await comms.agentPost(ctx('job-x', agent), { channel: 'drops', text: 'new' })).status, 'ok');
+  assert.deepEqual((await comms.agentRead(ctx('job-x', agent), { channel: 'drops' })).messages.map((m: any) => m.text), ['new']);
+  assert.deepEqual((await comms.messages('drops')).map((m: any) => m.text), ['old']);
+});

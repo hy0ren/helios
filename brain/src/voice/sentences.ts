@@ -6,6 +6,8 @@ export class SentenceSplitter {
   private word = '';
   private droppingWord = false;
   private mode: 'text' | 'label' | 'afterLabel' | 'destination' | 'inline' | 'code' = 'text';
+  private cite: string | null = null;   // a label that may only be citation numbers, held until it's known
+  private cited = false;
   private depth = 0;
   private destinationEscape = false;
   private codeLine = '';
@@ -25,6 +27,7 @@ export class SentenceSplitter {
 
   flush(): string[] {
     this.output = [];
+    this.settle(false);
     this.finishTicks();
     this.finishWord();
     if (this.prefix) this.append(this.prefix);
@@ -33,7 +36,7 @@ export class SentenceSplitter {
     this.depth = this.fence = this.ticks = 0;
     this.destinationEscape = false;
     this.prefix = '';
-    this.list = false;
+    this.list = this.cited = false;
     return this.output;
   }
 
@@ -46,6 +49,13 @@ export class SentenceSplitter {
       } else if (this.codeLine.length < LIMIT) this.codeLine += char;
       else this.codeOverflow = true;
       return;
+    }
+    if (this.cite !== null) {
+      if (this.mode === 'label') {
+        if (char === ']') { this.mode = 'afterLabel'; return; }
+        if (/[\d,; \t–—-]/.test(char) && this.cite.length < 64) { this.cite += char; return; }
+      }
+      this.settle(char === '(');
     }
     if ((char === '`' || char === '~') && this.mode !== 'destination'
       && (this.mode !== 'inline' || char === this.marker)) {
@@ -68,7 +78,7 @@ export class SentenceSplitter {
     if (this.mode === 'label' && char === ']') {
       this.finishWord(); this.mode = 'afterLabel'; return;
     }
-    if (char === '[') { this.finishWord(); this.mode = 'label'; return; }
+    if (char === '[') { this.finishWord(); this.mode = 'label'; this.cite = ''; return; }
     if (this.prefix !== null) {
       if (/^[ \t\d.)*+#>-]$/.test(char) && this.prefix.length < 32) {
         this.prefix += char; return;
@@ -80,7 +90,7 @@ export class SentenceSplitter {
     }
     if (char === '\n') {
       this.finishWord();
-      if (this.list && this.sentence.trim() && !/[.!?]$/.test(this.sentence.trim())) this.append('.');
+      if (this.list && this.sentence.trim() && !/[.!?]$/.test(this.sentence.trim())) { this.word = '.'; this.finishWord(); }
       this.append(' ');
       this.prefix = ''; this.list = false;
     } else if (/\s/.test(char)) {
@@ -89,6 +99,19 @@ export class SentenceSplitter {
       if (this.word.length < LIMIT) this.word += char;
       else this.droppingWord = true;
     }
+  }
+
+  // Citation numbers like [1, 3] are dropped; anything else, or a link's text, is spoken after all.
+  private settle(link: boolean) {
+    const held = this.cite;
+    if (held === null) return;
+    this.cite = null;
+    if (this.mode === 'afterLabel' && !link && /\d/.test(held)) { this.cited = true; return; }
+    const mode = this.mode;
+    this.mode = 'label';
+    for (const char of held) this.character(char);
+    if (mode === 'afterLabel') this.finishWord();
+    this.mode = mode;
   }
 
   private finishTicks() {
@@ -112,6 +135,10 @@ export class SentenceSplitter {
   private finishWord() {
     const word = this.word;
     this.word = '';
+    if (this.cited && word) {
+      if (/^[.,;:!?)…。、](?!\d)/.test(word)) this.sentence = this.sentence.trimEnd();
+      this.cited = false;
+    }
     if (!this.droppingWord && !/^[<(]*(?:https?:\/\/|www\.)/i.test(word)) this.append(word);
     this.droppingWord = false;
   }

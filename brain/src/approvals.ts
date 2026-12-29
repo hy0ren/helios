@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { EventLog, Action } from './log.ts';
 import type { Approval } from './policy.ts';
 import type { Agents } from './agents.ts';
+import { createQueue } from './queue.ts';
 
 // rememberable: a saved limit means exactly what this prompt asks. Only a plain in-realm policy prompt does; realm, tool and question prompts don't.
 export interface ApprovalRequest { agent: string; action: Action; detail: string; why: string; jobId?: string; rememberable?: boolean; projectSessionId?: string }
@@ -16,12 +17,7 @@ const protectedAction = (action: Action) => ['install', 'purchase', 'money.move'
 export function createApprovals(d: { log: EventLog; agents: Pick<Agents, 'get' | 'patch'>; jobs?: JobControl; now?: () => number }) {
   const now = d.now ?? Date.now;
   const pending = new Map<string, PendingApproval & { settle(r: ApprovalResult): void; timer: ReturnType<typeof setTimeout> }>();
-  let chain: Promise<unknown> = Promise.resolve();
-  const mutate = <T>(fn: () => Promise<T>): Promise<T> => {
-    const next = chain.then(fn);
-    chain = next.catch(() => {});
-    return next;
-  };
+  const mutate = createQueue();
   const ended = (jobId?: string) => !!(jobId && d.jobs && !d.jobs.isRunning(jobId));
 
   // Resolves once the request is recorded and pending (its id is then safe to hand to the agent); `result` waits for Daniel.

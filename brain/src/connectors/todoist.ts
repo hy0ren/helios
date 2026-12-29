@@ -1,10 +1,13 @@
 import { NeedsSignIn, timeoutSignal, type ConnectorDef } from './base.ts';
 import { mirror } from './mirror.ts';
 import { remindersNotes, type ReminderList } from './reminders.ts';
+import { localDay } from '../dates.ts';
 
 const API = 'https://api.todoist.com/api/v1/';
 const str = (v: unknown, max = 2000) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 // Todoist p1 (4) to p3 (2) onto the EventKit scale remindersNotes reads: high, medium, low.
+// A moment in UTC (…Z) as local date and time; a floating one is already local.
+const local = (v: string) => { const d = new Date(v); return /T.*Z$/.test(v) && Number.isFinite(+d) ? `${localDay(d)}T${d.toTimeString().slice(0, 5)}` : v; };
 const PRIORITY: Record<number, number> = { 4: 1, 3: 5, 2: 9 };
 
 // Read only: open tasks and the last week of completed ones, one note per project. A personal API token (Todoist › Settings › Integrations › Developer) in .env as TODOIST.
@@ -35,14 +38,14 @@ export function createTodoist(o: { fetch?: typeof fetch; now?: () => Date } = {}
       for (const t of await all('tasks')) {
         const list = lists.get(t?.project_id), title = str(t?.content, 500).replace(/\s*\n\s*/g, ' ');
         if (!list || !title) continue;
-        const due = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?/.exec(str(t.due?.date))?.[0] ?? null;
+        const due = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?/.exec(local(str(t.due?.date)))?.[0] ?? null;
         list.reminders.push({ listId: list.id, title, notes: str(t.description), due, done: null, priority: PRIORITY[t.priority] ?? 0 });
       }
       const until = now(), since = new Date(until.getTime() - 7 * 86_400_000);
       for (const t of await all('tasks/completed/by_completion_date', `&since=${encodeURIComponent(since.toISOString())}&until=${encodeURIComponent(until.toISOString())}`)) {
         const list = lists.get(t?.project_id), title = str(t?.content, 500).replace(/\s*\n\s*/g, ' ');
         if (!list || !title) continue;
-        const done = /^\d{4}-\d{2}-\d{2}/.exec(str(t.completed_at))?.[0] ?? '';
+        const done = /^\d{4}-\d{2}-\d{2}/.exec(local(str(t.completed_at)))?.[0] ?? '';
         list.reminders.push({ listId: list.id, title, notes: str(t.description), due: null, done, priority: 0 });
       }
       await mirror(vault, { folder: 'Todoist', ref: 'todoist', type: 'todoist', sensitivity: 'summary' }, remindersNotes([...lists.values()], 'Todoist'));

@@ -7,7 +7,6 @@
   const wsp = H._wsp = { list: [] };
   const esc = H.h.esc, BASE = '/api/harness/sessions', GONE = "That subagent isn't running any more.";
   const MODES = H.LOCAL_PERMISSIONS;
-  const PERM_SVG = H.PERM_SVG;
   const openPermissionsMenu = H.openPermissionsMenu;
   const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
   const flagOf = s => ({ flag: k => k === 'thinking' ? s.thinking !== false : !!s[k] });   /* a window's switches: Thinking is on until its config says false */
@@ -32,7 +31,7 @@
     session?.worktreeSetup !== other?.worktreeSetup;
   const displayTitle = session => record(session.id)?.title || session.title;
   const isProject = id => wsp.list.some(s => s.id === id) || record(id)?.type === 'harness';
-  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const el = H.h.el;
   const arg = input => {
     const i = input && typeof input === 'object' ? input : {}, v = ['file_path', 'path', 'command', 'pattern', 'query', 'message'].map(k => i[k]).find(x => typeof x === 'string') ?? JSON.stringify(input ?? {});
     return v.length > 120 ? v.slice(0, 119) + '…' : v;
@@ -1857,7 +1856,7 @@
   }
 
   Object.assign(wsp, {
-    esc, BASE, GONE, MODES, PERM_SVG, openPermissionsMenu, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
+    esc, BASE, GONE, MODES, openPermissionsMenu, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
     openBesideProject, folder, cap, turnLabel, draftSeparator, record,
     organizationChanged, displayTitle, isProject, el, arg, ownerChatReferences, ownerUploadReferences, openStoredProjectUpload, projectChat,
     composer, installPromptStash, follow, writer, requestProjectResource, showUploadPreview, uploadPreviewKind,

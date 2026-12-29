@@ -7,6 +7,7 @@ import type { ConnectorCache, TransactionRow } from '../connector-cache.ts';
 import { NeedsSignIn, type ConnectorDef } from './base.ts';
 import { accountRecord, holdingRecord, cardRecord } from '../finance.ts';
 import { localDay } from '../dates.ts';
+import { createQueue } from '../queue.ts';
 
 // Read-only by construction: these are the only Plaid endpoints Helios ever calls.
 const ENDPOINTS = ['/link/token/create', '/item/public_token/exchange', '/accounts/get', '/investments/holdings/get', '/transactions/sync', '/liabilities/get'] as const;
@@ -21,8 +22,7 @@ const num = (v: unknown): number | null => typeof v === 'number' && Number.isFin
 
 export function createPlaid(o: Options) {
   const fetcher = o.fetch ?? fetch, now = o.now ?? (() => new Date());
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  const serial = createQueue();
 
   async function client() {
     const raw = await o.secrets.get('plaid-client').catch(() => null);
@@ -77,7 +77,7 @@ export function createPlaid(o: Options) {
   // After a complete snapshot, this item's notes Plaid no longer lists (sold, closed) are marked gone and leave the
   // totals. The note stays, with anything Daniel added to it.
   async function close(folder: string, collection: string, itemId: string, seen: Set<string>) {
-    for (const n of await o.vault.list(`Pillars/Financial/${folder}`).catch(() => [] as Note[])) {
+    for (const n of await o.vault.list(`Pillars/Financial/${folder}`, () => {})) {
       if (n.fm.item !== itemId || n.fm.gone || seen.has(String(n.fm.id))) continue;
       await o.vault.write(n.path, { ...n.fm, gone: true } as never, n.body); o.index.remove(collection, String(n.fm.id));
     }

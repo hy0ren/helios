@@ -151,7 +151,6 @@
 }
 
 /* the lead: where Daniel is. Its 24-hour curve is the page's one bold element */
-.view-weather .wx-lead .mfd-head h2{display:flex;align-items:center;gap:8px}
 .view-weather .wx-lead-body .wx-hero{padding:2px 0 14px}
 .view-weather .wx-lead-body .wx-hero .wx-g{width:40px;height:40px}
 .view-weather .wx-lead-body .wx-curve{height:104px}
@@ -275,7 +274,7 @@
 /* ---------- the sky where Daniel is (Daniel's call, Dec 5): the temperature stands on the next day's temperature line, its
    shadow cast by the real sun or moon over that city; the timeline under it plays the hours and carries his calendar. Its own
    wxs- names keep it apart from the cities' smaller skies. Big Shoulders Display sets the headline and the figure. ---------- */
-.view-weather{--wx-show:'Big Shoulders Display','Avenir Next Condensed','Barlow Semi Condensed',var(--ui);--wx-sx:6px;--wx-sy:6px;--wx-sa:.4;--wx-hl:-1px}
+.view-weather{--wx-show:'Big Shoulders Display','Avenir Next Condensed','Barlow Semi Condensed',var(--ui)}
 /* the header grammar every part shares: a quiet line that says where, a huge line that says what, a cue that says how */
 .view-weather .wxs-act{display:flex;flex-direction:column;gap:12px}
 .view-weather .wxs-act+.wxs-act{margin-top:64px}

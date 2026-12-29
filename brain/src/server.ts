@@ -28,6 +28,7 @@ import { activityReport, searchActivity, recommendAgents } from './activity.ts';
 import { backupStatus } from './backup-status.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
 import { syncNote } from './watch.ts';
+import { createQueue } from './queue.ts';
 import { addPage, createNote, createSpace, noteRecord, patchNote, patchSpace, renamePage, restoreItem, trashNote, trashPage, trashSpace } from './spaces.ts';
 import { emptyTrash, listTrash, moveToTrash, purgeFromTrash } from './trash.ts';
 import { createUsage } from './usage.ts';
@@ -58,11 +59,13 @@ import type { Hub } from './hub/sync.ts';
 import type { City } from './city.ts';
 import { SCOPES, type IngestAuth } from './ingest-auth.ts';
 import { createAgentApi, type WindowTokens } from './agent-api.ts';
+import type { NoteSearch } from './note-search.ts';
 
 // A connector's own OAuth sign-in (Strava, Etsy): connect gives the provider URL; its callback carries a one-time state.
 interface OAuthFlow { connect(): Promise<string>; callback(params: URLSearchParams): Promise<void> }
 export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
+  notes?: NoteSearch;
   restart?: () => void;
   policy: ReturnType<typeof createPolicy>; appDir: string;
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
@@ -174,6 +177,8 @@ async function prepareSocket(path: string) {
   await unlink(path);
 }
 
+const badItems = (v: unknown) => !Array.isArray(v) || !v.length || v.length > 500 || v.some(x => typeof x !== 'string' || x.length > 200);
+
 export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth; close(): Promise<void> }> {
   const { config, index } = deps;
   const hosts = new Set(config.hosts);
@@ -201,7 +206,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     } catch { throw new HttpError(404,'This project checkout is unavailable for a terminal'); }
   }
   const terminals = deps.harness ? createRemoteTerminals({folder:terminalFolder,protectedPaths:[deps.vault.root,config.dataDir]}) : undefined;
-  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}) }) : undefined;
+  const agentApi = deps.approvals ? createAgentApi({ vault: deps.vault, log: deps.log, policy: deps.policy, approvals: deps.approvals, ...(deps.gmail ? { sendDraft: deps.gmail.sendDraft } : {}), ...(deps.teamRuns ? { delegate: deps.teamRuns.delegate } : {}), ...(deps.comms ? { comms: deps.comms } : {}), ...(deps.notes ? { notes: deps.notes } : {}) }) : undefined;
 
   // Only content-addressed build assets can skip revalidation.
   // The desktop socket gets it plain; Electron's proxy passes bodies through untouched.
@@ -231,10 +236,35 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     res.writeHead(200, headers).end(data);
   }
 
-  async function body(req: IncomingMessage, limit = 64 * 1024): Promise<unknown> {
+  async function raw(req: IncomingMessage, limit: number, message = 'Request too large'): Promise<Buffer<ArrayBuffer>> {
     let size = 0; const chunks: Buffer[] = [];
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > limit) { req.resume(); throw new HttpError(413, 'Request too large'); } chunks.push(chunk); }
-    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid request'); }
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > limit) { req.resume(); throw new HttpError(413, message); } chunks.push(chunk); }
+    return Buffer.concat(chunks);
+  }
+  async function body(req: IncomingMessage, limit = 64 * 1024): Promise<unknown> {
+    const data = await raw(req, limit);
+    try { return JSON.parse(data.toString('utf8')); } catch { throw new HttpError(400, 'Invalid request'); }
+  }
+
+  // Daniel confirming in person: a passkey step-up in a browser. On the socket only Electron's main process sets
+  // x-helios-* (the proxy strips them from the renderer), after its native dialog.
+  const confirmOwner = async (req: IncomingMessage, local: boolean) => {
+    if (!local) return auth.requireStepUp(req);
+    if (req.headers['x-helios-approver'] !== 'desktop') throw new HttpError(403, 'Confirm in the Helios app');
+  };
+
+  // Heartbeats for an open event stream. Each beat checks the session again, so signing a device out ends its stream.
+  function keepAlive(req: IncomingMessage, res: ServerResponse, local: boolean, cleanup: () => void) {
+    const hb = setInterval(() => {
+      if ((!local && !auth.sessionActive(req)) || res.destroyed || res.writableEnded) {
+        clearInterval(hb); cleanup();
+        if (!res.destroyed && !res.writableEnded) res.end();
+        return;
+      }
+      res.write(': hb\n\n');
+    }, deps.heartbeatMs ?? 15_000);
+    hb.unref();
+    res.once('close', () => { clearInterval(hb); cleanup(); });
   }
 
   async function voiceEvents(res: ServerResponse, events: (signal: AbortSignal) => AsyncIterable<{ event: string; data: unknown }>) {
@@ -259,12 +289,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const usage = createUsage();
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
   // Space edits share one manifest and may move the folders where page notes are saved.
-  let spaceWrites: Promise<unknown> = Promise.resolve();
-  function queueSpaceWrite<T>(write: () => Promise<T>): Promise<T> {
-    const next = spaceWrites.then(write);
-    spaceWrites = next.catch(() => {});
-    return next;
-  }
+  const queueSpaceWrite = createQueue();
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
     const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|(preview|preview-revision)\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
     if (projectPreview) {
@@ -331,12 +356,11 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.gmail) return json(res, 503, { error: 'Mail unavailable' });
       await auth.requireStepUp(req);
-      let input: any, size = 0; const chunks: Buffer[] = [];
+      let input: any;
       try {
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > 4096) { req.resume(); return json(res, 413, { error: 'Request too large' }); } chunks.push(chunk); }
-        input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        input = JSON.parse((await raw(req, 4096)).toString('utf8'));
         if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => k !== 'version') || typeof input.version !== 'string') throw new Error();
-      } catch { return json(res, 400, { error: 'Invalid send request' }); }
+      } catch (e) { if (e instanceof HttpError) throw e; return json(res, 400, { error: 'Invalid send request' }); }
       const result = await deps.gmail.send(mailSend[1], input.version, async detail => ({ id: randomUUID(), agent: 'triage', action: 'send', detail, at: new Date(deps.now?.() ?? Date.now()).toISOString(), by: 'passkey' }));
       return json(res, 200, result);
     }
@@ -347,9 +371,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.harness) return json(res, 503, { error: 'Harness unavailable' });
       res.setHeader('cache-control', 'no-store');
       if (action === 'submit') {
-        if (local) {
-          if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
-        } else await auth.requireStepUp(req);
+        await confirmOwner(req, local);
       }
       const input = await body(req, 32 * 1024);
       try {
@@ -379,9 +401,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.harness) return json(res,503,{error:'Harness unavailable'});
       res.setHeader('cache-control','no-store');
       if (submitting) {
-        if (local) {
-          if (req.headers['x-helios-approver']!=='desktop') return json(res,403,{error:'Confirm in the Helios app'});
-        } else await auth.requireStepUp(req);
+        await confirmOwner(req, local);
       }
       const value=await body(req,2 * 1024 * 1024);
       if (!value || typeof value!=='object' || Array.isArray(value)) return json(res,400,{error:'Invalid project file edit'});
@@ -412,9 +432,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.harness) return json(res, 503, { error: 'Harness unavailable' });
       res.setHeader('cache-control', 'no-store');
       if (submitting) {
-        if (local) {
-          if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' });
-        } else await auth.requireStepUp(req);
+        await confirmOwner(req, local);
       }
       try {
         const input = await body(req, 32 * 1024) as Record<string, unknown>;
@@ -496,9 +514,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.setHeader('cache-control','no-store');
       const submitting=path.endsWith('/submit-clone');
       if (submitting) {
-        if (local) {
-          if (req.headers['x-helios-approver']!=='desktop') return json(res,403,{error:'Confirm in the Helios app'});
-        } else await auth.requireStepUp(req);
+        await confirmOwner(req, local);
       }
       try {
         const input=await body(req,8192) as Record<string, unknown>;
@@ -685,14 +701,12 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (path === '/api/hub/plan' && req.method === 'GET') return json(res, 200, await deps.hub.sync.plan());
       if (path === '/api/hub/import' && req.method === 'POST') {
         const input = await body(req, 64 * 1024) as any, items = input?.items;
-        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || (items !== undefined && (!Array.isArray(items) || !items.length
-          || items.length > 500 || items.some((x: unknown) => typeof x !== 'string' || x.length > 200)))) return json(res, 400, { error: 'Give the items to add' });
+        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || (items !== undefined && badItems(items))) return json(res, 400, { error: 'Give the items to add' });
         const r = await deps.hub.importAll(items); await deps.hub.refresh(); return json(res, 200, r);
       }
       if (path === '/api/hub/apply' && req.method === 'POST') {
         const input = await body(req, 64 * 1024) as any;
-        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || !Array.isArray(input.items) || !input.items.length
-          || input.items.length > 500 || input.items.some((x: unknown) => typeof x !== 'string' || x.length > 200)) return json(res, 400, { error: 'Give the items to sync' });
+        if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'items') || badItems(input.items)) return json(res, 400, { error: 'Give the items to sync' });
         try { const r = await deps.hub.sync.apply(input.items); await deps.hub.refresh(); return json(res, 202, r); }
         catch (e) { return json(res, 409, { error: (e as Error).message }); }
       }
@@ -742,8 +756,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     if (passkeyRoute) {
       if (req.method === 'PATCH') { await auth.renamePasskey(passkeyRoute, (await body(req, 4 * 1024) as any)?.name); return json(res, 200, { ok: true }); }
       if (req.method !== 'DELETE') return json(res, 405, { error: 'Method not allowed' });
-      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
-      else await auth.requireStepUp(req);
+      await confirmOwner(req, local);
       return json(res, 200, { signedOut: await auth.removePasskey(passkeyRoute) });
     }
     if (path === '/api/approvals') {
@@ -753,9 +766,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     const approvalId = /^\/api\/approvals\/([0-9a-f-]{36})$/.exec(path)?.[1];
     if (approvalId) {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      // Socket: only Electron's main process sets x-helios-* (the proxy strips them from the renderer), after its native dialog.
-      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
-      else await auth.requireStepUp(req);
+      await confirmOwner(req, local);
       if (!deps.approvals) return json(res, 503, { error: 'Approvals unavailable' });
       const input = await body(req, 8 * 1024) as any;
       if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['decision', 'remember', 'note'].includes(k))
@@ -781,10 +792,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.professional) return json(res, 503, { error: 'Professional unavailable' });
       if (!/^application\/(zip|x-zip-compressed|octet-stream)$/.test(String(req.headers['content-type'] ?? '').split(';')[0])) return json(res, 415, { error: 'Upload the LinkedIn export zip' });
-      let size = 0; const chunks: Buffer[] = [];
-      for await (const chunk of req.iterator({ destroyOnReturn: false })) { size += chunk.length; if (size > 20 * 1024 * 1024) { req.resume(); return json(res, 413, { error: 'That file is too large for a LinkedIn export' }); } chunks.push(chunk); }
+      const zip = await raw(req, 20 * 1024 * 1024, 'That file is too large for a LinkedIn export');
       const queue = deps.peopleQueue ?? (fn => fn());
-      try { return json(res, 200, await queue(() => deps.professional!.importLinkedIn(Buffer.concat(chunks)))); }
+      try { return json(res, 200, await queue(() => deps.professional!.importLinkedIn(zip))); }
       catch (e) { return json(res, 400, { error: /LinkedIn export/.test((e as Error).message) ? (e as Error).message : 'Couldn’t read that LinkedIn export' }); }
     }
     // Ingest tokens: minted after a passkey step-up (browser) or the desktop app's native dialog (socket), shown once; listing never shows a token.
@@ -792,9 +802,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.ingestAuth) return json(res, 503, { error: 'Ingest unavailable' });
       if (req.method === 'GET') return json(res, 200, await deps.ingestAuth.list());
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      // Browser: a passkey step-up. Desktop (socket): only Electron's main process sets x-helios-approver, after its native dialog.
-      if (local) { if (req.headers['x-helios-approver'] !== 'desktop') return json(res, 403, { error: 'Confirm in the Helios app' }); }
-      else await auth.requireStepUp(req);
+      await confirmOwner(req, local);
       const input = await body(req, 1024) as any;
       if (!input || typeof input !== 'object' || Object.keys(input).some(k => k !== 'scope') || !SCOPES.includes(input.scope)) return json(res, 400, { error: 'Give a scope: health' });
       return json(res, 201, await deps.ingestAuth.mint(input.scope));
@@ -1163,13 +1171,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
           ...(params.has('chatId') ? { chatId: params.get('chatId') } : {}), ...(params.has('forceLocal') ? { forceLocal: JSON.parse(params.get('forceLocal')!) } : {}), context: params.has('context') ? JSON.parse(params.get('context')!) : [] };
         const maxContext = 1024 * 1024;
         const limit = MAX_AUDIO_BYTES + (multipart ? maxContext + 4096 : 0);
-        let size = 0; const chunks: Buffer[] = [];
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-          size += chunk.length;
-          if (size > limit) { req.resume(); return json(res, 413, { error: 'Voice request too large' }); }
-          chunks.push(chunk);
-        }
-        audio = Buffer.concat(chunks);
+        audio = await raw(req, limit, 'Voice request too large');
         let inlineContext: unknown;
         if (multipart) {
           // Page context can contain private text. Keep it in the authenticated body alongside the recording.
@@ -1183,7 +1185,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
           inlineContext = JSON.parse(context);
         }
         input = validateChatRequest({ ...request, inlineContext });
-      } catch { return json(res, 400, { error: 'Invalid voice request' }); }
+      } catch (e) { if (e instanceof HttpError) throw e; return json(res, 400, { error: 'Invalid voice request' }); }
       return voiceEvents(res, signal => deps.voice!.stream(audio, mime, input, signal));
     }
     // A note's body read aloud (Briefings "Read it to me"): Vault.resolve keeps noteId inside the vault; no chat turn.
@@ -1226,31 +1228,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const send = (event: string, data: unknown) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
       const offs = want.map(([chatId, after]) => deps.chat!.follow(chatId, Number(after), (e, seq) => send(e.event, { id: chatId, seq, data: e.data })) ?? send('gone', { id: chatId }));
       res.write(': ok\n\n');
-      const hb = setInterval(() => {
-        if ((!local && !auth.sessionActive(req)) || res.destroyed || res.writableEnded) {
-          clearInterval(hb); offs.forEach(off => off?.());
-          if (!res.destroyed && !res.writableEnded) res.end();
-          return;
-        }
-        res.write(': hb\n\n');
-      }, deps.heartbeatMs ?? 15_000);
-      hb.unref();
-      res.once('close', () => { clearInterval(hb); offs.forEach(off => off?.()); });
-      return;
+      return keepAlive(req, res, local, () => offs.forEach(off => off?.()));
     }
     if (path === '/api/chat') {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.chat) return json(res, 503, { error: 'Chat unavailable' });
       let input;
       try {
-        let size = 0; const chunks: Buffer[] = [];
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-          size += chunk.length;
-          if (size > 1024 * 1024) { req.resume(); return json(res, 413, { error: 'Chat request too large' }); }
-          chunks.push(chunk);
-        }
-        input = validateChatRequest(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch { return json(res, 400, { error: 'Invalid chat request' }); }
+        input = validateChatRequest(JSON.parse((await raw(req, 1024 * 1024, 'Chat request too large')).toString('utf8')));
+      } catch (e) { if (e instanceof HttpError) throw e; return json(res, 400, { error: 'Invalid chat request' }); }
       // Once the turn is saved (meta) the reply is the brain's: a client going away no longer stops it, /api/chat/stop does.
       const controller = new AbortController(); let saved = false; const abort = () => { if (!saved) controller.abort(); };
       res.on('close', abort);
@@ -1375,17 +1361,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': ok\n\n');
       clients.set(res, local ? null : req);
-      const hb = setInterval(() => {
-        if ((!local && !auth.sessionActive(req)) || res.destroyed || res.writableEnded) {
-          clearInterval(hb); clients.delete(res);
-          if (!res.destroyed && !res.writableEnded) res.end();
-          return;
-        }
-        res.write(': hb\n\n');
-      }, deps.heartbeatMs ?? 15_000);
-      hb.unref();
-      res.once('close', () => { clearInterval(hb); clients.delete(res); });
-      return;
+      return keepAlive(req, res, local, () => { clients.delete(res); });
     }
     if (path === '/api/health') return json(res, 200, {...await health(),backup:await backupStatus(deps.config.dataDir),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
@@ -1519,18 +1495,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
         if (req.headers['content-type'] !== 'audio/wav') return json(res, 415, { error: 'Unsupported audio type' });
         if ((await deps.studio.state()).state === 'paused') return json(res, 409, { error: 'Wake word is paused' });
-        let size = 0; const chunks: Buffer[] = [];
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-          size += chunk.length;
-          if (size > MAX_STUDIO_AUDIO_BYTES) { req.resume(); return json(res, 413, { error: 'Audio too large' }); }
-          chunks.push(chunk);
-        }
-        if (!size) return json(res, 400, { error: 'Missing audio' });
+        const audio = await raw(req, MAX_STUDIO_AUDIO_BYTES, 'Audio too large');
+        if (!audio.length) return json(res, 400, { error: 'Missing audio' });
         const controller = new AbortController(), abort = () => controller.abort();
         res.once('close', abort);
         if (res.destroyed) abort();
         try {
-          const result = await deps.studio.turn(Buffer.concat(chunks), (state, text) => broadcast('voice', { state, text }),
+          const result = await deps.studio.turn(audio, (state, text) => broadcast('voice', { state, text }),
             AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]));
           if (result === 'busy') return json(res, 409, { error: 'A Studio turn is already running' });
           if (result === 'paused') return json(res, 409, { error: 'Wake word is paused' });

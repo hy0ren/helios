@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activityRows, filteredRows } from '../src/activity-filter.ts';
+import { filteredRows } from '../src/activity-filter.ts';
 import { activityReport, searchActivity } from '../src/activity.ts';
 
 const at = '2026-12-10T01:00:00Z', jobId = 'job-aaaaaaaa-0000-0000-0000-000000000001';
@@ -21,8 +21,8 @@ test('activity prefilter keeps jobs and approvals with or without the helper',as
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,'events');
   await writeFile(file,marker.repeat(18000)+'broken\n'+events.map(e=>JSON.stringify(e)).join('\n'));
-  assert.deepEqual(await activityRows(file),events);
-  assert.deepEqual(await activityRows(file,join(dir,'missing')),events);
+  assert.deepEqual(await filteredRows([file],'activity'),events);
+  assert.deepEqual(await filteredRows([file],'activity',join(dir,'missing')),events);
 });
 
 test('activity batches sparse files through one helper and parses dense files directly',async t=>{
@@ -64,9 +64,6 @@ test('the Rust helper reserves protocol markers and completes an unterminated la
       const stream = spawnSync(helperBinary,['--stream-v1','activity'],{input,encoding:'utf8'});
       assert.equal(stream.status,0,stream.stderr);
       assert.equal(stream.stdout,[header,row,trailer,''].join('\n'));
-      const legacy = spawnSync(helperBinary,[],{input,encoding:'utf8'});
-      assert.equal(legacy.status,0,legacy.stderr);
-      assert.equal(legacy.stdout,input);
     }
   });
 

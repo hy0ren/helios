@@ -12,7 +12,18 @@ import { MODES } from './tui/theme.ts';
 
 function choice(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback;
-  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, local, coder, general, free, auto`); return found;
+  const found = choiceFor(raw); if (!found) throw new Error(`--model must be one of: claude, codex, antigravity, local, coder, general, free, auto`); return found;
+}
+
+function modeOf(args: string[]): string {
+  const mode = value(args, '--mode') ?? 'default';
+  if (!(MODES as readonly string[]).includes(mode)) throw new Error(`--mode must be one of: ${MODES.join(', ')}`);
+  return mode;
+}
+function outputOf(args: string[]): 'text' | 'json' | 'stream-json' {
+  const output = value(args, '--output') ?? 'text';
+  if (output !== 'text' && output !== 'json' && output !== 'stream-json') throw new Error('--output must be text, json or stream-json');
+  return output;
 }
 
 async function withAbort<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -49,25 +60,24 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   if (args[0] === 'ask' && args.length === 2 && args[1].trim()) {
-    const controller = new AbortController(), abort = () => controller.abort();
-    process.once('SIGINT', abort); process.once('SIGTERM', abort);
-    let chatId = '';
-    try {
-      let done = false;
-      for await (const event of brain.stream('/api/chat', { method: 'POST', body: { text: args[1], choice: 'Auto', effort: 'Medium', context: [] }, signal: controller.signal })) {
-        if (event.event === 'meta' && typeof event.data.chatId === 'string') chatId = event.data.chatId;
-        if (event.event === 'text') {
-          if (typeof event.data.t !== 'string') throw new Error('Invalid Helios text event');
-          process.stdout.write(event.data.t);
-        } else if (event.event === 'error') throw new Error(typeof event.data.message === 'string' ? event.data.message : 'Helios reply failed');
-        else if (event.event === 'done') { done = true; break; }
+    await withAbort(async signal => {
+      let chatId = '';
+      try {
+        let done = false;
+        for await (const event of brain.stream('/api/chat', { method: 'POST', body: { text: args[1], choice: 'Auto', effort: 'Medium', context: [] }, signal })) {
+          if (event.event === 'meta' && typeof event.data.chatId === 'string') chatId = event.data.chatId;
+          if (event.event === 'text') {
+            if (typeof event.data.t !== 'string') throw new Error('Invalid Helios text event');
+            process.stdout.write(event.data.t);
+          } else if (event.event === 'error') throw new Error(typeof event.data.message === 'string' ? event.data.message : 'Helios reply failed');
+          else if (event.event === 'done') { done = true; break; }
+        }
+        if (!done) throw new Error('Helios reply ended before completion');
+        process.stdout.write('\n');
+      } finally {
+        if (signal.aborted && chatId) await brain.post('/api/chat/stop', { chatId }).catch(() => {});   /* once saved, a reply runs on unless stopped */
       }
-      if (!done) throw new Error('Helios reply ended before completion');
-      process.stdout.write('\n');
-    } finally {
-      process.removeListener('SIGINT', abort); process.removeListener('SIGTERM', abort);
-      if (controller.signal.aborted && chatId) await brain.post('/api/chat/stop', { chatId }).catch(() => {});   /* once saved, a reply runs on unless stopped */
-    }
+    });
     return;
   }
   // helios run --team <name> "<task>": one-shot like -p, with a team leading on its orchestrator model.
@@ -76,13 +86,11 @@ async function main(args: string[]): Promise<void> {
     if (!team || !task.trim()) throw new Error('Usage: helios run [--bg] --team <name> "<task>" [--mode <mode>] [--model <name>] [--output text|json|stream-json]');
     // --bg: a background team run as an agent user in its own workspace (Task 12); this folder is never touched.
     if (args.includes('--bg')) { console.log(await startBackground(brain, { team, task, cwd: await realpath(process.cwd()) })); return; }
-    const runMode = value(args, '--mode') ?? 'default', output = value(args, '--output') ?? 'text';
-    if (!(MODES as readonly string[]).includes(runMode)) throw new Error(`--mode must be one of: ${MODES.join(', ')}`);
-    if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
+    const mode = modeOf(args), output = outputOf(args);
     const api = sessions(), found = (await api.teams()).find(t => t.name === team);
     if (found && 'error' in found) throw new Error(found.error);
     const runCwd = await realpath(process.cwd());
-    process.exitCode = await withAbort(signal => runPrint(api, { task, cwd: runCwd, mode: runMode, team, backend: choice(value(args, '--model'), found?.orchestrator.model ?? 'Auto'), output: output as any },
+    process.exitCode = await withAbort(signal => runPrint(api, { task, cwd: runCwd, mode, team, backend: choice(value(args, '--model'), found?.orchestrator.model ?? 'Auto'), output },
       { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, signal));
     return;
   }
@@ -91,15 +99,11 @@ async function main(args: string[]): Promise<void> {
     process.exitCode = await withAbort(signal => followJob(brain, args[1], line => console.log(line), { signal }));
     return;
   }
-  const mode = value(args, '--mode') ?? 'default';
-  if (!(MODES as readonly string[]).includes(mode)) throw new Error(`--mode must be one of: ${MODES.join(', ')}`);
-  const backend = choice(value(args, '--model'), 'Auto'), cwd = await realpath(process.cwd());
+  const mode = modeOf(args), backend = choice(value(args, '--model'), 'Auto'), cwd = await realpath(process.cwd());
   if (args.includes('-p')) {
-    const output = value(args, '--output') ?? 'text';
-    if (!['text', 'json', 'stream-json'].includes(output)) throw new Error('--output must be text, json or stream-json');
-    const piped = await readStdin(process.stdin), task = [inlineTask(args), piped].filter(s => s.trim()).join('\n\n');
+    const output = outputOf(args), piped = await readStdin(process.stdin), task = [inlineTask(args), piped].filter(s => s.trim()).join('\n\n');
     if (!task.trim()) throw new Error('Usage: helios -p "<task>"');
-    process.exitCode = await withAbort(signal => runPrint(sessions(), { task, cwd, mode, backend, output: output as any }, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, signal));
+    process.exitCode = await withAbort(signal => runPrint(sessions(), { task, cwd, mode, backend, output }, { out: s => process.stdout.write(s), err: s => process.stderr.write(s) }, signal));
     return;
   }
   const takesValue = new Set(['--resume', 'attach', '--theme', '--model', '--mode']);

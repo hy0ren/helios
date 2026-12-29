@@ -23,33 +23,26 @@
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
     const paintChips = () => { H.paintModelChip(chip, model, effort, version); localChip.setAttribute('aria-pressed', String(local)); };
     const scroll = () => { if (disposed) return; H.chat.controls(composer, st); win.refresh(); log.scrollTop = log.scrollHeight; };
-    async function send() {
-      const text = ta.value.trim();
+    async function send(again) {   /* again: Ask locally repeats a message as a turn of its own */
+      const text = again ? again.text : ta.value.trim();
       if (!text) { ta.focus(); return; }
       if (st.busy) return;
-      ta.value = ''; grow();
+      if (!again) { ta.value = ''; grow(); }
       const history = turns.filter(t => t.reply).flatMap(t => [{ role: 'user', text: t.user }, { role: 'assistant', text: t.reply }]);
       const turn = { user: text, reply: '' }; turns.push(turn);
       const asked = document.createElement('div'), words = asked.appendChild(document.createElement('p'));
       asked.className = 'entry me'; words.style.whiteSpace = 'pre-wrap'; words.textContent = text;
       live.appendChild(asked);
       let reply;
-      const done = H.chat.reply(st, { invisible: true, history, text, choice: model, model: version || undefined, effort, forceLocal: local, context: note ? [note.ref] : [] },
-        live, scroll, () => { turn.reply = reply._md; });
+      const done = H.chat.reply(st, { invisible: true, history, text, choice: model, model: version || undefined, effort, forceLocal: local || !!again, context: again ? again.context : note ? [note.ref] : [] },
+        live, scroll, () => { turn.reply = reply._md; }, send);
       reply = live.lastElementChild;
       scroll();
       await done;
       if (!turn.reply) turn.reply = reply._md.trim();   /* a stopped reply still counts as what was said */
       if (!disposed) scroll();
     }
-    function renderNote() {
-      const box = node.querySelector('.ws-ctx'); box.replaceChildren();
-      if (!note) return;
-      const c = document.createElement('span'), x = document.createElement('button');
-      c.className = 'comp-chip ctx'; c.textContent = note.title;
-      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove note context'); x.onclick = () => { note = null; renderNote(); };
-      c.appendChild(x); box.appendChild(c);
-    }
+    const renderNote = () => H.chat.noteChip(node.querySelector('.ws-ctx'), note, () => { note = null; renderNote(); });
     const openPicker = (focusEffort = false) => H.modelMenu(chip, model, null, effort, null, null, { chat: true, model: version, apply(selection) {
       model = selection.provider;
       version = H.acceptsChatModel(selection.provider, selection.model) ? selection.model : '';

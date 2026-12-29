@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_SCREENSHOTS, validScreenshot } from './image.ts';
+import { readPrivateJson, writePrivateJson } from './private-json.ts';
+import { projectChatId } from './project-references.ts';
 
 type Excerpt = {name:string;text:string;at?:number} & ({kind?:undefined} | {kind:'file'|'diff';comment?:string} | {kind:'paste'} | {kind:'upload';uploadId:string} | {kind:'reply';source:number;comment?:string;localOnly?:boolean});
 type PromptImage = {kind:'attachment'|'preview';data:string};
@@ -82,37 +82,22 @@ function draft(value: unknown): PromptDraft {
 
 export function promptStashStore(dataDir: string) {
   function path(session: string) {
-    if (!session.startsWith('chat-') || !uuid.test(session.slice(5))) throw Error('Invalid project session');
+    if (!projectChatId.test(session)) throw Error('Invalid project session');
     return join(dataDir, `prompt-stash-${session}.json`);
   }
   async function list(session: string): Promise<StashedPrompt[]> {
-    const file = await open(path(session), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
-      if (error.code === 'ENOENT') return null;
-      throw Error('Could not read saved prompts');
-    });
-    if (!file) return [];
-    try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size > MAX_BYTES) throw Error('Invalid saved prompts file');
-      const value = JSON.parse(await file.readFile('utf8'));
+    return await readPrivateJson(path(session), MAX_BYTES, 'Could not read saved prompts', value => {
       if (!Array.isArray(value) || value.length > MAX_ENTRIES || !value.every(e => e && typeof e.id === 'string' && uuid.test(e.id)
         && typeof e.createdAt === 'string' && Number.isFinite(Date.parse(e.createdAt)))
         || new Set(value.map(e => e.id)).size !== value.length) throw Error('Invalid saved prompts');
       return value.map(entry => ({ ...draft(entry), id:entry.id, createdAt:entry.createdAt }));
-    } catch { throw Error('Could not read saved prompts'); }
-    finally { await file.close(); }
+    }) ?? [];
   }
   async function write(session: string, entries: StashedPrompt[]) {
-    const file = path(session), temp = file + '.' + randomUUID() + '.tmp';
+    const file = path(session);
     const contents = JSON.stringify(entries);
     if (Buffer.byteLength(contents) > MAX_BYTES) throw Error('Saved prompts are full. Restore one before saving another.');
-    try {
-      await writeFile(temp, contents, { flag: 'wx', mode: 0o600 });
-      await rename(temp, file);
-    } catch {
-      await unlink(temp).catch(() => {});
-      throw Error('Could not save prompts');
-    }
+    await writePrivateJson(file, contents, 'Could not save prompts');
   }
   return {
     list,

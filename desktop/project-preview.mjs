@@ -1,6 +1,6 @@
 import { clipboard, ipcMain, session, WebContentsView } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { nativeBounds } from './native-view.mjs';
+import { lockSession, nativeBounds } from './native-view.mjs';
 import { pickPreviewElement } from './preview-picker.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -36,11 +36,6 @@ function readDiagnostic(feed,version) {
   if (!feed || !Number.isSafeInteger(version)) return denied();
   const next=feed.version;
   return {ok:true,version:next,...(version!==next ? {messages:feed.messages,discarded:feed.discarded} : {})};
-}
-function clearDiagnostic(feed) {
-  feed.messages.length=0;
-  feed.discarded=0;
-  feed.version++;
 }
 function previewAddress(input) {
   if (typeof input !== 'string' || !input || input.length > 2048) return null;
@@ -113,15 +108,7 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
     isolated.webRequest.onBeforeRedirect(request=>recordNetwork(slot.entry,request));
     isolated.webRequest.onCompleted(request=>recordNetwork(slot.entry,request));
     isolated.webRequest.onErrorOccurred(request=>recordNetwork(slot.entry,request,true));
-    isolated.setPermissionRequestHandler((_wc,_name,done)=>done(false));
-    isolated.setPermissionCheckHandler(()=>false);
-    isolated.setDevicePermissionHandler(()=>false);
-    isolated.setDisplayMediaRequestHandler((_request,done)=>done({}));
-    isolated.on('will-download',event=>event.preventDefault());
-    for (const name of ['select-hid-device','select-usb-device']) {
-      isolated.on(name,(event,_device,done)=>{event.preventDefault(); done();});
-    }
-    isolated.on('select-serial-port',(event,_ports,_wc,done)=>{event.preventDefault(); done('');});
+    lockSession(isolated);
     return slot;
   }
   const pickerScript = `(${pickPreviewElement})()`;
@@ -403,12 +390,16 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
     if (entry.box) place(entry,entry.box);
     return {ok:true};
   });
-  ipcMain.handle('helios:preview-console',(event,handle,version)=>{
-    return readDiagnostic(bound(event,handle)?.console,version);
-  });
-  ipcMain.handle('helios:preview-network',(event,handle,version)=>{
-    return readDiagnostic(bound(event,handle)?.network,version);
-  });
+  for (const kind of ['console','network']) {
+    ipcMain.handle('helios:preview-'+kind,(event,handle,version)=>readDiagnostic(bound(event,handle)?.[kind],version));
+    ipcMain.handle('helios:preview-clear-'+kind,(event,handle)=>{
+      const entry=bound(event,handle);
+      if (!entry) return denied();
+      if (kind==='network') entry.pendingNetwork.clear();
+      Object.assign(entry[kind],{messages:[],discarded:0,version:entry[kind].version+1});
+      return {ok:true};
+    });
+  }
   ipcMain.handle('helios:preview-find',(event,handle,query,direction)=>{
     const entry=bound(event,handle);
     if (!entry?.visible || entry.wc.isLoadingMainFrame() || !accepts(entry,entry.wc.getURL()) ||
@@ -425,19 +416,6 @@ export function registerProjectPreview({getWindow,isMainPage,remoteOwner=()=>nul
   ipcMain.on('helios:preview-stop-find',(event,handle)=>{
     const entry=bound(event,handle);
     if (entry) clearFind(entry);
-  });
-  ipcMain.handle('helios:preview-clear-console',(event,handle)=>{
-    const entry=bound(event,handle);
-    if (!entry) return denied();
-    clearDiagnostic(entry.console);
-    return {ok:true};
-  });
-  ipcMain.handle('helios:preview-clear-network',(event,handle)=>{
-    const entry=bound(event,handle);
-    if (!entry) return denied();
-    entry.pendingNetwork.clear();
-    clearDiagnostic(entry.network);
-    return {ok:true};
   });
   ipcMain.handle('helios:preview-screenshot',async (event,handle,target='clipboard')=>{
     const entry=bound(event,handle);

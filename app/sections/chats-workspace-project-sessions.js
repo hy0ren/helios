@@ -1211,7 +1211,7 @@
 
   H.workspace.refreshProjects = refresh;
   Object.assign(wsp, {
-    versionField, modelVersion, selectedModel, modelCaps, noModelCaps, capsKey,
+    modelCaps, noModelCaps, capsKey,
     requestModelCaps, suggestWorktreeBranch, refresh, cacheSession,
     firstMessageDrafts, projectFind
   });

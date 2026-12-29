@@ -1,5 +1,6 @@
 /* GitHub for project windows: the pull request watch loop, inbox, issue and pull sessions, review, publish and push. */
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname } from 'node:path';
+import type { Action } from '../log.ts';
 import { createGitWorktree, githubPullCheckout, githubPullDraftPatch, githubPullSource, githubRepositories, prepareGithubBranchPush, prepareGithubPublishSource } from './git-review.ts';
 import { GithubRateLimit, GithubReviewRejected, githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type GithubInboxQuery, type PullPart } from './pull-review.ts';
 import { pullWatchUpdate, terminalPull, type PullWatch } from './pull-monitor.ts';
@@ -10,17 +11,21 @@ import { pullCreationInput, pullMergeInput, reviewAttempts, reviewerInput, revie
 import { pushRepository } from './github-push.ts';
 import { githubPublishName } from './github-publish.ts';
 import { checkedSessionWorktree, maxPullLinks, maxIssueLinks, canonicalPullLink, type ProjectOrganization, type PullOrigin, type LinkedIssue, type PullTracking, type HarnessConfig, type Dependencies, type Session } from './session-model.ts';
+export type LogApproval = (action: Action, by: 'desktop' | 'passkey', title: string, detail: string, link?: [string, string]) => Promise<void>;
+export type LogAction = (action: Action, outcome: 'done' | 'fail', title: string, detail?: string, link?: [string, string]) => Promise<void>;
 type GithubHost = {
   isClosed(): boolean; getSession(id: string): Session; inheritConfig(source: Session, cwd: string, dirs: readonly string[]): Promise<HarnessConfig>;
-  mergingPulls: Set<string>; requestingReviewers: Set<string>; publishing: Set<string>; sessions: Map<string, Session>;
+  sessions: Map<string, Session>;
   mutate<T>(fn: () => Promise<T>): Promise<T>; now(): number; projectOrganization(): Promise<ProjectOrganization[]>;
   projectScope(cwd: string): { cwd: string; dirs: string[]; protectedPaths: string[] }; requireSavedSession(id: string): Promise<string>;
-  reviewDrafts: ReturnType<typeof pullDraftStore>; submissions: ReturnType<typeof reviewAttempts>; viewedFiles: ReturnType<typeof pullViewedStore>;
+  submissions: ReturnType<typeof reviewAttempts>; logApproval: LogApproval; logAction: LogAction;
   save(s: Session): Promise<void>; saveGithubSession(config: HarnessConfig, label: string, title: string, worktreeCreatedAt?: number): Promise<Session>;
   settleIdleChats(): Promise<void>; summary(s: Session): object;
 };
 export function githubMethods(deps: Dependencies, h: GithubHost) {
-  const { getSession, inheritConfig, mergingPulls, mutate, now, projectOrganization, projectScope, publishing, requestingReviewers, requireSavedSession, reviewDrafts, save, saveGithubSession, sessions, settleIdleChats, submissions, summary, viewedFiles, isClosed } = h;
+  const { getSession, inheritConfig, mutate, now, projectOrganization, projectScope, requireSavedSession, save, saveGithubSession, sessions, settleIdleChats, submissions, summary, logApproval, logAction, isClosed } = h;
+  const viewedFiles=pullViewedStore(deps.dataDir), reviewDrafts=pullDraftStore(deps.dataDir);
+  const mergingPulls=new Set<string>(), requestingReviewers=new Set<string>(), publishing=new Set<string>();
   const activeWatch=(s:Session,row:PullTracking)=>row.watch?.enabled&&!s.organization?.archived;
   function watchStatus(s:Session,link:string|null) {
     const row=link?s.pullTracking.get(link):undefined, watch=row?.watch;
@@ -343,8 +348,7 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
         await pack(async path=>{
           await mutate(async()=>{
             await recheck();
-            await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-              title:'Approved publishing a GitHub repository',detail:revision});
+            await logApproval('publish',by,'Approved publishing a GitHub repository',revision);
           });
           await account.create(name,isPrivate);
           created=true;
@@ -357,16 +361,14 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
           if(remote.branches.size)throw Error('The new repository already has branches.');
           await remote.send(branch,null,head,path);
         });
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-          title:'Published a GitHub repository',detail:revision,link:[url,'GitHub repository']}).catch(()=>{});
+        await logAction('publish','done','Published a GitHub repository',revision,[url,'GitHub repository']);
         return {url,head};
       } catch(error) {
         if(!created)throw error;
         const warning=attached
           ? 'GitHub created the repository and Helios added origin. The branch push is unconfirmed. Use Push branch to check or retry.'
           : 'GitHub created the repository. Helios could not attach origin or push the branch. Check the local Git configuration before continuing.';
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub repository publication incomplete',detail:revision,link:[url,'GitHub repository']}).catch(()=>{});
+        await logAction('publish','fail','GitHub repository publication incomplete',revision,[url,'GitHub repository']);
         return {url,head,warning};
       } finally {publishing.delete(local.common);}
     },
@@ -384,18 +386,15 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
             if(current.cwd!==local.cwd||current.branch!==branch||current.head!==head||!current.repositories.includes(repository)){
               throw Error('The local branch changed. Review the push again.');
             }
-            await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-              title:'Approved GitHub branch push',detail:revision});
+            await logApproval('publish',by,'Approved GitHub branch push',revision);
             approved=true;
           });
           await remote.send(branch,previous,head,path);
         });
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',title:'Pushed a GitHub branch',detail:revision,
-          link:[url,'GitHub commit']}).catch(()=>{});
+        await logAction('publish','done','Pushed a GitHub branch',revision,[url,'GitHub commit']);
         return {url,head};
       }catch(error){
-        if(approved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub branch push was not confirmed',detail:revision}).catch(()=>{});
+        if(approved)await logAction('publish','fail','GitHub branch push was not confirmed',revision);
         throw error;
       }
     },
@@ -525,17 +524,14 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
           const source=getSession(await requireSavedSession(id));
           if(source.config.cwd!==cwd)throw Error('The project checkout changed. Review the merge again.');
           await githubPullCheckout(projectScope(cwd),target.repository);
-          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-            title:'Approved GitHub pull request merge',detail:confirmation,link:[url,'GitHub pull request']});
+          await logApproval('publish',by,'Approved GitHub pull request merge',confirmation,[url,'GitHub pull request']);
           approved=true;
         });
         const result=await merge();
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-          title:'Merged a GitHub pull request',detail:confirmation,link:[url,'GitHub pull request']}).catch(()=>{});
+        await logAction('publish','done','Merged a GitHub pull request',confirmation,[url,'GitHub pull request']);
         return result;
       }catch(error){
-        if(approved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub pull request merge was not confirmed',detail:confirmation,link:[url,'GitHub pull request']}).catch(()=>{});
+        if(approved)await logAction('publish','fail','GitHub pull request merge was not confirmed',confirmation,[url,'GitHub pull request']);
         throw error;
       }finally{mergingPulls.delete(url);}
     },
@@ -550,8 +546,7 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
           !current.repositories.includes(repository)||!current.repositories.includes(preview.headRepository)) {
           throw Error('The local branch changed. Review the pull request again.');
         }
-        await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-          title:'Approved GitHub pull request creation',detail:revision});
+        await logApproval('publish',by,'Approved GitHub pull request creation',revision);
         return submissions.reserve(reservation,'GitHub may have created this pull request. Check GitHub before trying again.');
       });
       if(approved!==null)return {url:githubPullUrl({repository,number:approved}),branchMoved:false};
@@ -559,13 +554,11 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
         const {number,branchMoved}=await submit();
         const url=githubPullUrl({repository,number});
         await submissions.posted(reservation,number).catch(()=>{});
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-          title:'Created a GitHub pull request',detail:revision,link:[url,'GitHub pull request']}).catch(()=>{});
+        await logAction('publish','done','Created a GitHub pull request',revision,[url,'GitHub pull request']);
         return {url,branchMoved};
       }catch(error){
         if(error instanceof GithubReviewRejected)await submissions.rejected(reservation).catch(()=>{});
-        await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub pull request creation failed',detail:revision}).catch(()=>{});
+        await logAction('publish','fail','GitHub pull request creation failed',revision);
         throw error;
       }
     },
@@ -607,8 +600,7 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
         const comment=await service.reply(target,input.revision,input.comment,input.body,visible,path=>mutate(async()=>{
           const latest=await reviewReplyScope(id,request);
           if(!await latest.visible(path))throw Error('This review comment is unavailable');
-          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-            title:'Approved GitHub review reply',detail:reviewHash([id,input.revision,key]),link:[url+'#discussion_r'+input.comment,'GitHub review comment']});
+          await logApproval('publish',by,'Approved GitHub review reply',reviewHash([id,input.revision,key]),[url+'#discussion_r'+input.comment,'GitHub review comment']);
           const prior=await submissions.reserve(key,'This review reply may have been sent. Check GitHub before trying again.');
           reserved=prior===null;
           return prior;
@@ -616,14 +608,12 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
         const replyUrl=url+'#discussion_r'+comment;
         if(reserved){
           await submissions.posted(key,comment).catch(()=>{});
-          await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-            title:'Posted GitHub review reply',link:[replyUrl,'GitHub review reply']}).catch(()=>{});
+          await logAction('publish','done','Posted GitHub review reply',undefined,[replyUrl,'GitHub review reply']);
         }
         return {url:replyUrl};
       }catch(error){
-        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
-        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub review reply failed',detail:key,link:[url,'GitHub pull request']});
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key).catch(()=>{});
+        if(reserved)await logAction('publish','fail','GitHub review reply failed',key,[url,'GitHub pull request']);
         throw error;
       }
     },
@@ -642,22 +632,19 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
       try{
         const result=await github.requestReviewers(target,input.revision,input,()=>mutate(async()=>{
           await githubInboxScope(id,target.repository);
-          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-            title:'Approved GitHub reviewer request',detail:reviewHash([id,key]),link:[url,'GitHub pull request']});
+          await logApproval('publish',by,'Approved GitHub reviewer request',reviewHash([id,key]),[url,'GitHub pull request']);
           const posted=await submissions.reserve(key,'This reviewer request may have been sent. Check GitHub before trying again.');
           reserved=posted===null;
           return posted;
         }));
         if(reserved){
           await submissions.posted(key,target.number).catch(()=>{});
-          await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-            title:'Requested GitHub reviewers',link:[url,'GitHub pull request']}).catch(()=>{});
+          await logAction('publish','done','Requested GitHub reviewers',undefined,[url,'GitHub pull request']);
         }
         return result;
       }catch(error){
-        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
-        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub reviewer request failed',detail:key,link:[url,'GitHub pull request']});
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key).catch(()=>{});
+        if(reserved)await logAction('publish','fail','GitHub reviewer request failed',key,[url,'GitHub pull request']);
         throw error;
       }finally{requestingReviewers.delete(url);}
     },
@@ -670,26 +657,20 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
         reviewId=await github.submit(target,input.revision,payload,()=>mutate(async()=>{
           const latest=await prepareReview(id,request);
           if(latest.cwd!==cwd||latest.key!==key)throw Error('Review drafts changed. Reload the pull request review.');
-          await deps.log.append({type:'approval',agent:'owner',action:'publish',outcome:'done',by,
-            title:'Approved GitHub pull request review',detail:reviewHash([id,key]),link:[url,'GitHub pull request']});
+          await logApproval('publish',by,'Approved GitHub pull request review',reviewHash([id,key]),[url,'GitHub pull request']);
           const posted=await submissions.reserve(key);
           reserved=posted===null;
           return posted;
         }));
       }catch(error){
-        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key);
-        if(reserved)await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'fail',
-          title:'GitHub review submission failed',detail:key,link:[url,'GitHub pull request']});
+        if(reserved&&error instanceof GithubReviewRejected)await submissions.rejected(key).catch(()=>{});
+        if(reserved)await logAction('publish','fail','GitHub review submission failed',key,[url,'GitHub pull request']);
         throw error;
       }
       const reviewUrl=url+'#pullrequestreview-'+reviewId;
       if(reserved)await submissions.posted(key,reviewId).catch(()=>{});
-      const cleared=await mutate(async()=>{
-        await reviewDrafts.removeSubmitted(id,url,input.notes);
-        return true;
-      }).catch(()=>false);
-      await deps.log.append({type:'action',agent:'owner',action:'publish',outcome:'done',
-        title:'Submitted GitHub pull request review',link:[reviewUrl,'GitHub review']}).catch(()=>{});
+      const cleared=await mutate(()=>reviewDrafts.removeSubmitted(id,url,input.notes)).then(()=>true,()=>false);
+      await logAction('publish','done','Submitted GitHub pull request review',undefined,[reviewUrl,'GitHub review']);
       return {url:reviewUrl,cleared};
     },
     savePullDraft:async(id:string,link:string,input:DraftInput)=>{

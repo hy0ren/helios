@@ -20,7 +20,7 @@ const mk = async () => {
 };
 const alex: Contact = { contactId: 'C1', name: 'Alex Rivera', birthday: '1995-03-14', groups: ['Climbing'],
   phones: ['+15125550100', '(512) 555-0199'], emails: ['Alex@Example.com '] };
-const msg = (at: string): LastContact => ({ at, fromMe: true, count90: 1 });
+const msg = (at: string): LastContact => ({ at });
 const run = (ctx: Awaited<ReturnType<typeof mk>>, contacts: Contact[], last: Map<string, LastContact> | null = null) =>
   syncPeople({ ...ctx, contacts: async () => contacts, lastContacts: async () => last });
 

@@ -86,3 +86,15 @@ test('long prose streams bounded fragments without losing words or splitting an 
   }
   assert.deepEqual(split('Before ' + 'x'.repeat(20000) + ' after.'), ['Before after.']);
 });
+
+test('citation numbers are not spoken, and leave no space before punctuation', () => {
+  const cases: [string, string[]][] = [
+    ['Atlas Knit [2]. It ships Friday [1][3].', ['Atlas Knit.', 'It ships Friday.']],
+    ['It ships [1, 3] on Friday [2-4], or later [1–2].', ['It ships on Friday, or later.']],
+    ['**Atlas Knit [2]**. Done [1]', ['Atlas Knit.', 'Done']],
+    ['- First [1]\n- Second [2]\n', ['First.', 'Second.']],
+    ['See [2026](https://example.com) and [2nd](u) [1].', ['See 2026 and 2nd.']],
+    ['Knit [1]`x` then [2 or 3] and [ ] and [12', ['Knit then 2 or 3 and and 12']],
+  ];
+  for (const [text, spoken] of cases) for (let size = 1; size <= text.length; size++) assert.deepEqual(split(text, size), spoken, `${text} by ${size}`);
+});

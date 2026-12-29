@@ -1,15 +1,15 @@
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { agyBins, createProbes, type Track } from './probes.ts';
 
 export interface UsageWindow { label: string; usedPct: number; resetsAt: string | null }
 export interface ToolUsage {
   tool: 'claude' | 'codex' | 'cursor' | 'antigravity'; name: string; status: 'ok' | 'not-linked' | 'signed-out' | 'not-installed' | 'unavailable';
-  plan?: string; windows: UsageWindow[]; banked: { title: string; expiresAt: string | null }[]; bankedKnown: boolean; credits?: string; note?: string; seenAt?: string;
+  plan?: string; windows: UsageWindow[]; banked: { title: string; expiresAt: string | null }[]; bankedKnown: boolean; credits?: string; note?: string;
 }
 type Rpc = () => Promise<any>;
-type Track = <T extends ChildProcess>(child: T) => T;
 const when = (v: unknown): string | null => { const d = typeof v === 'number' ? new Date(v * (v < 1e12 ? 1000 : 1)) : typeof v === 'string' ? new Date(v) : null; return d && Number.isFinite(d.getTime()) ? d.toISOString() : null; };
 const pct = (v: unknown) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
 const label = (mins: number) => mins === 300 ? '5 hours' : mins === 10080 ? 'Weekly' : mins % 1440 === 0 ? `${mins / 1440} days` : `${Math.round(mins / 60)} hours`;
@@ -28,8 +28,7 @@ export function parseCodex(r: any): ToolUsage {
 export function parseClaude(d: any, now = Date.now()): ToolUsage {
   const win = (name: string, w: any): UsageWindow | null => { if (!w || typeof w.used_percentage !== 'number') return null; const resetsAt = when(w.resets_at), passed = !!resetsAt && Date.parse(resetsAt) <= now; return { label: name, usedPct: passed ? 0 : pct(w.used_percentage), resetsAt: passed ? null : resetsAt }; };
   const windows = [win('5 hours', d?.rate_limits?.five_hour), win('Weekly', d?.rate_limits?.seven_day)].filter(Boolean) as UsageWindow[];
-  const seenAt = when(d?.at);
-  return { tool: 'claude', name: 'Claude', status: windows.length ? 'ok' : 'not-linked', windows, banked: [], bankedKnown: false, ...(seenAt ? { seenAt } : {}),
+  return { tool: 'claude', name: 'Claude', status: windows.length ? 'ok' : 'not-linked', windows, banked: [], bankedKnown: false,
     note: windows.length ? 'Updates whenever a Claude Code session is open.' : 'Open a Claude Code session to get a first reading.' };
 }
 
@@ -71,10 +70,9 @@ export function parseCursor(out: string): ToolUsage {
 }
 
 const ANTIGRAVITY_APPS = ['/Applications/Antigravity.app', '/Applications/Antigravity IDE.app'];
-const antigravityBins = (home: string) => ['agy', join(home, '.local/bin/agy'), join(home, '.antigravity/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
 const realAntigravity = (home: string, track: Track, signal: AbortSignal) => async () => {
   let last: any;
-  for (const bin of antigravityBins(home)) {
+  for (const bin of agyBins(home)) {
     try {
       return await runTracked(track, signal, bin, ['--version']);
     } catch (e: any) {
@@ -87,15 +85,8 @@ const realAntigravity = (home: string, track: Track, signal: AbortSignal) => asy
   }
   throw last;
 };
-export function parseAntigravity(out: string | Record<string, any>, now = Date.now()): ToolUsage {
+export function parseAntigravity(text: string): ToolUsage {
   const base = { tool: 'antigravity' as const, name: 'Antigravity', windows: [], banked: [], bankedKnown: false };
-  if (out && typeof out === 'object') {
-    const win = (name: string, w: any): UsageWindow | null => { if (!w || typeof w.used_percentage !== 'number') return null; const resetsAt = when(w.resets_at), passed = !!resetsAt && Date.parse(resetsAt) <= now; return { label: name, usedPct: passed ? 0 : pct(w.used_percentage), resetsAt: passed ? null : resetsAt }; };
-    const windows = [win('5 hours', out.rate_limits?.five_hour), win('Weekly', out.rate_limits?.seven_day)].filter(Boolean) as UsageWindow[];
-    const seenAt = when(out.at);
-    if (windows.length) return { ...base, status: 'ok', windows, ...(seenAt ? { seenAt } : {}), note: 'Updates from Antigravity.' };
-  }
-  const text = typeof out === 'string' ? out : '';
   if (text === 'app-installed') return { ...base, status: 'unavailable', note: 'Installed, but Antigravity doesn’t expose quota limits outside the app. Check usage in Antigravity.' };
   if (/not logged in|sign in|unauthenticated/i.test(text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''))) return { ...base, status: 'signed-out', note: 'Run agy to sign in with your Google account.' };
   return { ...base, status: 'unavailable', note: 'Installed, but Antigravity’s CLI doesn’t report quota non-interactively. Check /usage in agy or the Antigravity app.' };
@@ -103,32 +94,21 @@ export function parseAntigravity(out: string | Record<string, any>, now = Date.n
 
 export function createUsage(o: { home?: string; codex?: Rpc; cursor?: () => Promise<string>; antigravity?: () => Promise<string>; now?: () => number } = {}) {
   const now = o.now ?? Date.now, home = o.home ?? homedir();
-  // Closing kills the probes still running, so no codex, cursor-agent or agy process outlives the brain.
-  const closing = new AbortController(), live = new Set<ChildProcess>();
-  const track: Track = child => {
-    live.add(child);
-    child.once('exit', () => live.delete(child)).once('error', () => { if (child.pid === undefined) live.delete(child); });
-    return child;
-  };
+  const probes = createProbes(), { track, signal } = probes;
   // Tests run the brain with the real CLIs off: nothing is spawned there.
   const off: Rpc = async () => { throw Object.assign(new Error('external tools off'), { code: 'ENOENT' }); };
   const noExternal = process.env.HELIOS_TEST_NO_EXTERNAL === '1';
-  const codex = o.codex ?? (noExternal ? off : realCodex(track, closing.signal));
-  const cursor = o.cursor ?? (noExternal ? off : realCursor(track, closing.signal));
-  const antigravity = o.antigravity ?? (noExternal ? off : realAntigravity(home, track, closing.signal));
+  const codex = o.codex ?? (noExternal ? off : realCodex(track, signal));
+  const cursor = o.cursor ?? (noExternal ? off : realCursor(track, signal));
+  const antigravity = o.antigravity ?? (noExternal ? off : realAntigravity(home, track, signal));
   let cached: { at: number; tools: ToolUsage[] } | null = null, running: Promise<ToolUsage[]> | null = null;
   const failed = (tool: ToolUsage['tool'], name: string, e: any): ToolUsage => ({ tool, name, status: e?.code === 'ENOENT' ? 'not-installed' : 'unavailable', windows: [], banked: [], bankedKnown: false, note: e?.code === 'ENOENT' ? 'Not installed on this Mac.' : 'Couldn’t read it just now.' });
-  const readAntigravity = async () => {
-    const snap = await readFile(join(home, '.gemini/antigravity/helios-usage.json'), 'utf8').then(s => parseAntigravity(JSON.parse(s), now())).catch(() => null);
-    if (snap?.status === 'ok') return snap;
-    return antigravity().then(out => parseAntigravity(out, now())).catch(e => failed('antigravity', 'Antigravity', e));
-  };
   const read = async () => {
     const tools = await Promise.all([
       readFile(join(home, '.claude/helios-usage.json'), 'utf8').then(s => parseClaude(JSON.parse(s), now())).catch(() => parseClaude(null, now())),
       codex().then(parseCodex).catch(e => failed('codex', 'Codex', e)),
       cursor().then(parseCursor).catch(e => failed('cursor', 'Cursor', e)),
-      readAntigravity(),
+      antigravity().then(parseAntigravity).catch(e => failed('antigravity', 'Antigravity', e)),
     ]);
     cached = { at: now(), tools };
     return tools;
@@ -138,11 +118,7 @@ export function createUsage(o: { home?: string; codex?: Rpc; cursor?: () => Prom
       if (!cached || fresh || now() - cached.at > 60_000) await (running ??= read().finally(() => { running = null; }));
       return { at: new Date(cached!.at).toISOString(), tools: cached!.tools };
     },
-    close: async () => {
-      closing.abort();
-      const exited = Promise.all([...live].map(child => new Promise(ok => child.once('exit', ok))));
-      await Promise.race([exited, new Promise(ok => setTimeout(ok, 3000).unref())]);
-    },
+    close: probes.close,
   };
 }
 export type Usage = ReturnType<typeof createUsage>;

@@ -52,6 +52,18 @@ test('each adapter reads its tool and round-trips it unchanged when writing the 
   assert.ok(byId.cursor.untranslatable.includes('Cursor rules (set in Cursor Settings)'));
 });
 
+test('a changed tool config keeps the permissions it had', async () => {
+  const f = await setup(), mode = async (rel: string) => (await stat(join(f.home, rel))).mode & 0o777;
+  for (const [id, rel] of [['claude', '.claude.json'], ['codex', '.codex/config.toml']] as const) {
+    await chmod(join(f.home, rel), 0o600);
+    const a = f.adapters.find(x => x.id === id)!, s = await a.read(), before = await readFile(join(f.home, rel), 'utf8');
+    s.mcp['new-one'] = { command: 'true' };
+    await a.write(s, ['new-one']);
+    assert.notEqual(await readFile(join(f.home, rel), 'utf8'), before);
+    assert.equal(await mode(rel), 0o600, rel);
+  }
+});
+
 test('Codex keeps its comments and unrelated tables when one server changes', async () => {
   const f = await setup();
   const codex = f.adapters.find(a => a.id === 'codex')!;

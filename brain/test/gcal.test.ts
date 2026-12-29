@@ -13,7 +13,7 @@ import { Authenticator, Client } from './helpers/authenticator.ts';
 
 // A small in-memory Google Calendar with etags, sync tokens and change history.
 function fakeGoogle() {
-  const events = new Map<string, any>(); let version = 0, tokenVersion = new Map<string, number>(), expired = false;
+  const events = new Map<string, any>(); let version = 0, tokenVersion = new Map<string, number>(), expired = false, moves = true;
   const calls: { method: string; path: string; ifMatch?: string; body?: any }[] = [];
   const list = { status: 200, items: [{ id: 'me@example.com', summary: 'Daniel', primary: true }, { id: 'run@group.calendar.google.com', summary: 'Running' }] as any[] };
   const put = (e: any) => { version++; const ev = { ...e, etag: `"${version}"`, updated: new Date(Date.now() + version).toISOString(), v: version }; events.set(e.id, ev); return ev; };
@@ -32,6 +32,7 @@ function fakeGoogle() {
       return Response.json({ items, nextSyncToken: next });
     }
     if (method === 'GET') return Response.json(events.get(id));
+    if (id?.endsWith('/move')) return moves ? Response.json(put(events.get(id.slice(0, -5)))) : Response.json({}, { status: 403 });
     if (method === 'POST') {   // like Google: a client-chosen id is kept, and a second insert with it is 409
       if (body.id && events.has(body.id)) return Response.json({}, { status: 409 });
       return Response.json(put({ ...body, id: body.id ?? `g${events.size + 1}`, status: 'confirmed' }));
@@ -42,7 +43,7 @@ function fakeGoogle() {
     if (method === 'DELETE') { put({ ...current, status: 'cancelled' }); return new Response(null, { status: 204 }); }
     throw new Error('unexpected');
   };
-  return { events, calls, put, fetcher, list, expire: () => { expired = true; } };
+  return { events, calls, put, fetcher, list, expire: () => { expired = true; }, refuseMoves: () => { moves = false; } };
 }
 const timed = (title: string, date = '2026-11-03') => ({ summary: title, start: { dateTime: `${date}T09:00:00` }, end: { dateTime: `${date}T10:00:00` }, status: 'confirmed' });
 
@@ -204,4 +205,21 @@ test('repeating events stored before their rule was kept are pulled once more', 
   await f.vault.write(cfg.path, { ...cfg.fm, attendeesStored: true, syncState: { primary: 'tok-old' } } as any, cfg.body);
   await f.gcal.sync(); assert.ok(!f.g.calls[0].path.includes('syncToken'));
   await f.gcal.sync(); assert.ok(f.g.calls.at(-1)!.path.includes('syncToken'));
+});
+
+test('changing an event’s calendar moves it in Google, and says so when Google refuses', async t => {
+  const f = await fixture(t), cfg = await f.vault.read('System/Calendars.md');
+  await f.vault.write(cfg.path, { ...cfg.fm, calendars: [{ googleId: 'primary', name: 'Daniel', cal: 'personal' }, { googleId: 'run@x', name: 'Running', cal: 'training' }] } as any, cfg.body);
+  const made: any = await f.gcal.create({ date: '2026-11-05', s: 600, e: 660, allDay: false, title: 'Run', cal: 'personal', loc: '', notes: '', repeat: 'none' });
+  const calls = f.g.calls.length;
+  await assert.rejects(f.gcal.update(made.id, { ...made, cal: 'school' }), /No Google calendar is set up for school/);
+  assert.equal(f.g.calls.length, calls, 'nothing is changed first');
+  const moved: any = await f.gcal.update(made.id, { ...made, title: 'Long run', cal: 'training' });
+  assert.match(f.g.calls.at(-1)!.path, /calendars\/primary\/events\/g1\/move\?destination=run%40x$/);
+  assert.deepEqual([moved.title, moved.cal], ['Long run', 'training']);
+  assert.deepEqual((f.index.list('events') as any[]).map(e => [e.id, e.cal]), [[moved.id, 'training']], 'one copy');
+  assert.equal((await f.vault.list('Calendar/2026/11')).length, 1);
+  f.g.refuseMoves();
+  await assert.rejects(f.gcal.update(moved.id, { ...moved, title: 'Easy run', cal: 'personal' }), /Google didn’t move it/);
+  assert.deepEqual((f.index.list('events') as any[]).map(e => [e.title, e.cal]), [['Easy run', 'training']], 'the other changes were saved');
 });

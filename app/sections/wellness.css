@@ -6,7 +6,7 @@
 
 /* ---------- layout: a 12-column deck so displays get real hierarchy ---------- */
 .wl-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
-.c-12{grid-column:span 12}.c-8{grid-column:span 8}.c-7{grid-column:span 7}.c-6{grid-column:span 6}.c-5{grid-column:span 5}.c-4{grid-column:span 4}
+.c-12{grid-column:span 12}.c-7{grid-column:span 7}.c-6{grid-column:span 6}.c-5{grid-column:span 5}.c-4{grid-column:span 4}
 .mfd-head h2 a{color:inherit}
 .mfd-foot a{font-weight:500}
 .mfd-foot .token{white-space:nowrap}
@@ -261,7 +261,7 @@
   .wl-medp>.mfd-head .ro{display:none}
 }
 @container main (max-width:620px){
-  .c-8,.c-7,.c-6,.c-5,.c-4{grid-column:span 12}
+  .c-7,.c-6,.c-5,.c-4{grid-column:span 12}
   .wl-sleepwide,.wl-journal,.wl-macros{grid-template-columns:minmax(0,1fr)}
   .wl-sstats{padding-right:0;border-right:0;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
   .wl-entries{padding-left:0;border-left:0}

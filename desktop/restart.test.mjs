@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRestartActions } from './restart.mjs';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { brain, createRestartActions, restartBrain } from './restart.mjs';
 
 test('native brain restart is single flight, refreshes the window and restores the menu', async () => {
   const calls = [];
@@ -29,6 +33,31 @@ test('restart failures are shown natively and leave retry available', async () =
 });
 
 test('offline or untrusted socket never receives a restart request', async () => {
-  const { restartBrain } = await import('./restart.mjs');
   await assert.rejects(restartBrain({ socket: '/nonexistent-fixture.sock', ownSocket: () => false }), /brain is offline/);
+});
+
+test('socket requests keep their headers, timeout, reply cap and restart errors', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hr-')), socket = join(dir, 'b.sock');
+  const seen = [];
+  let answer;
+  const server = createServer((req, res) => { seen.push(req); answer(req, res); });
+  await new Promise(ok => server.listen(socket, ok));
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); });
+  const restart = () => restartBrain({ socket, ownSocket: () => true });
+
+  answer = (req, res) => res.end(JSON.stringify({ ok: true }));
+  assert.deepEqual(await brain(socket, 'POST', '/x', { a: 1 }, { 'x-helios-approver': 'desktop' }), { status: 200, json: { ok: true }, valid: true });
+  assert.equal(seen[0].headers['x-helios-approver'], 'desktop'); assert.equal(seen[0].headers['content-type'], 'application/json');
+  answer = () => {};
+  await assert.rejects(brain(socket, 'GET', '/x', undefined, {}, 50), /^Error: timeout$/);
+  await assert.rejects(restart(), /The brain is not responding/);
+  answer = (req, res) => { res.write('"' + 'x'.repeat(70_000)); };
+  await assert.rejects(restart(), /Unexpected brain response/);
+  answer = (req, res) => res.end('not json');
+  await assert.rejects(restart(), /Unexpected brain response/);
+  answer = (req, res) => { res.statusCode = 404; res.end('{}'); };
+  await assert.rejects(restart(), /one-time manual restart/);
+  answer = (req, res) => { if (req.method === 'POST') res.statusCode = 403; res.end('{"brainStartedAt":"1"}'); };
+  await assert.rejects(restart(), /could not accept the restart/);
+  assert.equal(seen.at(-1).url, '/api/restart'); assert.equal(seen.at(-1).headers['x-helios-control'], 'restart');
 });

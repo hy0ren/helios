@@ -9,8 +9,8 @@ export interface ProjectFm { name: string; icon: string; stage: string; status: 
 const ROOT = 'Projects';
 const edited = (d: Date) => `Edited ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 const size = (b: number) => (b >= 1024 * 1024 ? `${Math.round(b / 1024 / 1024 * 10) / 10} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-const safeFolder = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);
+export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+export const safeFolder = (s: string) => s.replace(/[/\\:*?"<>|\x00-\x1f]/g, ' - ').replace(/\s+/g, ' ').replace(/^[\s.-]+/, '').trim().slice(0, 80);
 const steps = (v: unknown): v is [string, boolean][] => Array.isArray(v) && v.length <= 200 && v.every(s => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && s[0].length <= 500 && typeof s[1] === 'boolean');
 const text = (v: unknown, max = 500) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const mutations = new WeakMap<Vault, Promise<unknown>>();
@@ -101,10 +101,13 @@ export function createProject(vault: Vault, input: any): Promise<{ project: obje
 async function addProject(vault: Vault, input: any): Promise<{ project: object } | { error: string; status: number }> {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['name', 'line', 'icon'].includes(k)) || !text(input.name, 80)
     || ('line' in input && typeof input.line !== 'string') || ('icon' in input && !/^[a-z-]{1,30}$/.test(input.icon))) return { error: 'Give the project a name', status: 400 };
-  const name = input.name.trim(), folder = safeFolder(name), id = `p-${slug(name)}`;
+  const name = input.name.trim(), folder = safeFolder(name);
   if (!slug(name) || !folder || folder !== name.replace(/\s+/g, ' ')) return { error: 'Give the project a name with letters or numbers', status: 400 };
   const all = await folders(vault), taken = new Set((await readdir(await vault.resolve(ROOT)).catch(() => [] as string[])).map(n => n.toLowerCase()));
-  if (taken.has(folder.toLowerCase()) || all.some(p => p.note.fm.id === id)) return { error: `You already have a project called ${name}`, status: 409 };
+  if (taken.has(folder.toLowerCase())) return { error: `You already have a project called ${name}`, status: 409 };
+  // A renamed project keeps its id, so its old name may need another.
+  let id = `p-${slug(name)}`;
+  for (let n = 2; all.some(p => p.note.fm.id === id); n++) id = `p-${slug(name)}-${n}`;
   await write(vault, folder, id, { name, icon: input.icon ?? 'folder', stage: 'Planning', status: 'active', line: (input.line ?? '').trim().slice(0, 500), next: 'Set the first milestone', steps: [] });
   return { project: (await projectRecords(vault) as any[]).find(p => p.id === id) };
 }

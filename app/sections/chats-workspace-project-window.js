@@ -4,12 +4,12 @@
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
   const {
-    esc, BASE, GONE, MODES, PERM_SVG, openPermissionsMenu, EFFORT, flagOf, TOOLS, OWN, own, carryEditsField,
+    esc, BASE, GONE, MODES, openPermissionsMenu, EFFORT, flagOf, TOOLS, own, carryEditsField,
     openBesideProject, folder, turnLabel, record,
     organizationChanged, displayTitle, isProject, el, arg, ownerChatReferences, ownerUploadReferences, openStoredProjectUpload, projectChat,
     composer, installPromptStash, follow, writer, commitLink, pullLocation,
     openProjectFiles,
-    openPullReview, openHostedReview, hostedReviewLink, openGitReview, trackChanges,
+    confirmedPost, openPullReview, openHostedReview, hostedReviewLink, openGitReview, trackChanges,
     modelCaps, noModelCaps, capsKey,
     requestModelCaps, suggestWorktreeBranch, refresh, cacheSession,
     firstMessageDrafts, projectFind
@@ -200,7 +200,7 @@
             nameInput.addEventListener('input', () => {
               if (touched) return;
               const slug = nameInput.value.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-              if (slug) branchInput.value = (branchInput.dataset.prefix || 'helios/') + slug;
+              if (slug) branchInput.value = 'helios/' + slug;
             });
           }
         },
@@ -389,7 +389,7 @@
       });
     steerButton.onclick = () => draft.alternate();
     dock.querySelector('.ws-compose-actions').prepend(alternateControl);
-    envBar = H.workspace.createEnvBar ? H.workspace.createEnvBar({
+    envBar = H.workspace.createEnvBar({
       projectModeAttr: true,
       onTarget(anchor) {
         if (!s) return;
@@ -439,13 +439,10 @@
       },
       onChanges: () => showGitReview(),
       onPermissions: anchor => s && !own(s.backend) && openPermissionsMenu(anchor, s.mode, mode => config({ mode })),
-    }) : null;
-    if (envBar) {
-      dock.querySelector('.composer')?.prepend(envBar.el);
-      const sendBtn = dock.querySelector('.ws-compose-actions .send');
-      if (sendBtn && envBar.permBtn) sendBtn.before(envBar.permBtn);
-      envBar.placeInTools?.(dock.querySelector('.ws-compose-tools'));
-    }
+    });
+    dock.querySelector('.composer')?.prepend(envBar.el);
+    dock.querySelector('.ws-compose-actions .send')?.before(envBar.permBtn);
+    envBar.placeInTools(dock.querySelector('.ws-compose-tools'));
     paintEnvBar();
     const cite = el('button','btn sm ws-cite','Cite in composer');
     cite.type = 'button';
@@ -592,16 +589,9 @@
                 return;
               }
               const input = {...target, revision:preview.revision};
-              let saved;
-              if (window.heliosDesktop?.switchGitBranch) {
-                saved = await window.heliosDesktop.switchGitBranch(id, input);
-                if (saved.cancelled) return;
-                if (!saved.ok) throw Error(saved.error);
-              } else {
-                const step = await H.auth.stepUp();
-                if (!dialog.open) return;
-                saved = await H.call('POST', url+'/submit-switch-branch', input, {'X-Helios-StepUp':step});
-              }
+              const saved = await confirmedPost(dialog, 'switchGitBranch', id, url+'/submit-switch-branch', input);
+              if (saved.cancelled) return;
+              if (saved.error) throw Error(saved.error);
               dialog.close();
               refreshGitBar();
               H.toast(creating ? 'Created and switched to '+saved.branch : 'Switched to '+saved.branch);
@@ -739,9 +729,8 @@
     function openModelMenu(button) {
       const {backend,model} = s;
       function show(anchor) {
-        const extraTools = TOOLS.filter(t => !H.MODELS.some(m => m[0] === t));
         H.modelMenu(anchor, backend, v => config({ backend: v }), own(backend) && backend!=='Antigravity' ? null : EFFORT[s.effort] || 'Medium', v => config({ effort: Object.keys(EFFORT).find(k => EFFORT[k] === v) }),
-          s.forkedFrom || !extraTools.length ? [] : [{ sep: true }, { head: OWN }, ...extraTools.map((t,i) => ({ label:t, ...(H.MODELS.length+i<9 ? { key:String(H.MODELS.length+i+1) } : {}), checked:t===backend }))],
+          s.forkedFrom ? [] : TOOLS,
           { ...modelFlags(), model, apply: selection => {
             const patch = { backend:selection.provider, model:['Claude','Codex','Antigravity'].includes(selection.provider) ? selection.model || null : null, ...selection.flags };
             const effort = Object.keys(EFFORT).find(k => k === selection.effort || EFFORT[k] === selection.effort);
@@ -1703,6 +1692,61 @@
       { label: 'Context', run: () => context.open().catch(err => H.toast(err.message)) },
       { label: 'Compact session', disabled: !context.canCompact(), run: context.compact },
     ];
+    /* full: the window's own menu; otherwise the extras for a menu that already has rename, link, side chat, worktree, pin and archive */
+    const sessionMenu = full => [
+      ...(full ? [{ label: 'Rename session', run: renameSession }] : []),
+      { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
+      ...contextItems(),
+      ...(full ? [{ label: 'Copy link', run: () => H.workspace.copyConversationLink(id) }] : []),
+      ...(window.heliosDesktop?.openProject ? [
+        { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
+        { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
+        ...(window.heliosDesktop.openProjectFile ? [
+          { label: 'Open checkout in VS Code', run: () => openProjectTool('vscode') },
+          { label: 'Open checkout in Cursor', run: () => openProjectTool('cursor') },
+        ] : [])
+      ] : []),
+      ...(canTerminal() ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
+      ...(full && canStartSideChat() ? [{label:'Start a side chat',run:showStartSideChat}] : []),
+      { label: 'Continue in new session', disabled: !latestHandoff || isForking(), run: () => forkSession(latestHandoff) },
+      ...(full ? [{ label: 'Continue in new worktree', disabled: !latestHandoff || isForking(), run: () => continueInWorktree(latestHandoff) }] : []),
+      { label: 'Related sessions', run: showRelatedSessions },
+      { label: 'Conversation versions', run: showRewindHistory },
+      { label: 'Checkpoints', run: showCheckpoints },
+      ...(s.worktreeGroup && s.worktreeCleanup !== 'removed' ? [{ label: 'Clean up workspace…', disabled: running() || cleaningWorkspace, run: cleanWorkspace }] : []),
+      { label: 'Switch Git branch…', run: chooseGitBranch },
+      { label: 'Project files', icon: 'folder', run: showProjectFiles },
+      { label: 'Find in chat', icon: 'search', run: find.open },
+      { label: 'Review GitHub pull request', run: reviewPullRequest },
+      { label: 'Review GitLab merge request', run: () => reviewHostedRequest('gitlab') },
+      { label: 'Browse GitLab merge requests', run: () => browseHostedReviews('gitlab') },
+      { label: 'Browse Bitbucket pull requests', run: () => browseHostedReviews('bitbucket') },
+      { label: 'Review Bitbucket pull request', run: () => reviewHostedRequest('bitbucket') },
+      { label: 'Open GitHub issue', run: openIssueLink },
+      ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
+      ...(full && !s.archived ? [{
+        label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
+        run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
+      }] : []),
+      ...(!s.archived && !s.settled && !s.sideOf ? [{
+        label: s.snoozedUntil ? 'Wake session' : 'Snooze session',
+        sub: !s.snoozedUntil ? undefined : s.snoozedUntil === 'indefinite' ? 'Snoozed indefinitely' :
+          `Wakes ${new Date(s.snoozedUntil).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
+        run: () => s.snoozedUntil ? organizeSession('snoozedUntil', null, 'Session awake') : showSnoozeSession()
+      }] : []),
+      ...(!s.archived && !s.sideOf ? [{
+        label: s.settled ? 'Return to active' : 'Settle session',
+        disabled: !s.settled && running(),
+        run: () => organizeSession('settled', !s.settled, s.settled ? 'Session active' : 'Session settled')
+      }] : []),
+      ...(!s.archived && !s.sideOf ? [{
+        label: s.autoSettle === false ? 'Turn on auto-settle' : 'Turn off auto-settle',
+        sub: s.autoSettle === false ? 'Auto-settle is off' : 'After 7 idle days or when watched pull requests close',
+        run: () => organizeSession('autoSettle', s.autoSettle === false, s.autoSettle === false ? 'Auto-settle on' : 'Auto-settle off')
+      }] : []),
+      ...(full && !s.worktreeCleanup ? [{ label: s.archived ? 'Restore session' : 'Archive session', icon: 'archive',
+        run: () => organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived') }] : [])
+    ];
     return {
       node,
       title: () => s ? displayTitle(s) : record(id)?.title || 'Project',
@@ -1722,7 +1766,6 @@
         return [s.backend,s.model].filter(Boolean).join(' ') + (effort ? ' ('+effort.replaceAll(' · ', ', ')+')' : '');
       },
       getPermLabel: () => s ? (own(s.backend) ? 'On its own' : (MODES.find(m => m[0] === s.mode) || MODES[1])[1]) : '',
-      getDirtyCount: () => gitBarState.dirty || 0,
       getSubs: () => Array.isArray(s?.subs) ? [...s.subs] : [],
       openSub: role => openBesideProject && H.workspace.open({ kind: 'sub', id, role }, 'right'),
       getReviewRepositories: () => s?.dirs || [],
@@ -1755,104 +1798,8 @@
       copyTranscript,
       getSummaryData,
       findInChat: () => find.open(),
-      extraMenu: () => !s ? [] : [
-        { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
-        ...contextItems(),
-        ...(window.heliosDesktop?.openProject ? [
-          { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
-          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
-          ...(window.heliosDesktop.openProjectFile ? [
-            { label: 'Open checkout in VS Code', run: () => openProjectTool('vscode') },
-            { label: 'Open checkout in Cursor', run: () => openProjectTool('cursor') },
-          ] : [])
-        ] : []),
-        ...(canTerminal() ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
-        { label: 'Continue in new session', disabled: !latestHandoff || isForking(), run: () => forkSession(latestHandoff) },
-        { label: 'Related sessions', run: showRelatedSessions },
-        { label: 'Conversation versions', run: showRewindHistory },
-        { label: 'Checkpoints', run: showCheckpoints },
-        ...(s.worktreeGroup && s.worktreeCleanup !== 'removed' ? [{ label: 'Clean up workspace…', disabled: running() || cleaningWorkspace, run: cleanWorkspace }] : []),
-        { label: 'Switch Git branch…', run: chooseGitBranch },
-        { label: 'Project files', icon: 'folder', run: showProjectFiles },
-        { label: 'Find in chat', icon: 'search', run: find.open },
-        { label: 'Review GitHub pull request', run: reviewPullRequest },
-        { label: 'Review GitLab merge request', run: () => reviewHostedRequest('gitlab') },
-        { label: 'Browse GitLab merge requests', run: () => browseHostedReviews('gitlab') },
-        { label: 'Browse Bitbucket pull requests', run: () => browseHostedReviews('bitbucket') },
-        { label: 'Review Bitbucket pull request', run: () => reviewHostedRequest('bitbucket') },
-        { label: 'Open GitHub issue', run: openIssueLink },
-        ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
-        ...(!s.archived && !s.settled && !s.sideOf ? [{
-          label: s.snoozedUntil ? 'Wake session' : 'Snooze session',
-          sub: !s.snoozedUntil ? undefined : s.snoozedUntil === 'indefinite' ? 'Snoozed indefinitely' :
-            `Wakes ${new Date(s.snoozedUntil).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
-          run: () => s.snoozedUntil ? organizeSession('snoozedUntil', null, 'Session awake') : showSnoozeSession()
-        }] : []),
-        ...(!s.archived && !s.sideOf ? [{
-          label: s.settled ? 'Return to active' : 'Settle session',
-          disabled: !s.settled && running(),
-          run: () => organizeSession('settled', !s.settled, s.settled ? 'Session active' : 'Session settled')
-        }] : []),
-        ...(!s.archived && !s.sideOf ? [{
-          label: s.autoSettle === false ? 'Turn on auto-settle' : 'Turn off auto-settle',
-          sub: s.autoSettle === false ? 'Auto-settle is off' : 'After 7 idle days or when watched pull requests close',
-          run: () => organizeSession('autoSettle', s.autoSettle === false, s.autoSettle === false ? 'Auto-settle on' : 'Auto-settle off')
-        }] : []),
-      ],
-      menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : [
-        { label: 'Rename session', run: renameSession },
-        { label: 'New agent session', run: () => resetAgentContext().catch(err => H.toast(err.message)) },
-        ...contextItems(),
-        { label: 'Copy link', run: () => H.workspace.copyConversationLink(id) },
-        ...(window.heliosDesktop?.openProject ? [
-          { label: 'Open in Terminal', icon: 'terminal', run: () => openProjectTool('terminal') },
-          { label: 'Open in Finder', icon: 'folder', run: () => openProjectTool('finder') },
-          ...(window.heliosDesktop.openProjectFile ? [
-            { label: 'Open checkout in VS Code', run: () => openProjectTool('vscode') },
-            { label: 'Open checkout in Cursor', run: () => openProjectTool('cursor') },
-          ] : [])
-        ] : []),
-        ...(canTerminal() ? [{label:'Project terminal',icon:'terminal',run:openProjectTerminal}] : []),
-        ...(canStartSideChat() ? [{label:'Start a side chat',run:showStartSideChat}] : []),
-        { label: 'Continue in new session', disabled: !latestHandoff || isForking(), run: () => forkSession(latestHandoff) },
-        { label: 'Continue in new worktree', disabled: !latestHandoff || isForking(), run: () => continueInWorktree(latestHandoff) },
-        { label: 'Related sessions', run: showRelatedSessions },
-        { label: 'Conversation versions', run: showRewindHistory },
-        { label: 'Checkpoints', run: showCheckpoints },
-        ...(s.worktreeGroup && s.worktreeCleanup !== 'removed' ? [{ label: 'Clean up workspace…', disabled: running() || cleaningWorkspace, run: cleanWorkspace }] : []),
-        { label: 'Switch Git branch…', run: chooseGitBranch },
-        { label: 'Project files', icon: 'folder', run: showProjectFiles },
-        { label: 'Find in chat', icon: 'search', run: find.open },
-        { label: 'Review GitHub pull request', run: reviewPullRequest },
-        { label: 'Review GitLab merge request', run: () => reviewHostedRequest('gitlab') },
-        { label: 'Browse GitLab merge requests', run: () => browseHostedReviews('gitlab') },
-        { label: 'Browse Bitbucket pull requests', run: () => browseHostedReviews('bitbucket') },
-        { label: 'Review Bitbucket pull request', run: () => reviewHostedRequest('bitbucket') },
-        { label: 'Open GitHub issue', run: openIssueLink },
-        ...(s.pullRequests?.length ? [{ label:s.pullRequests.length===1?'Review linked pull request':'Review linked pull requests',run:showLinkedPulls }] : []),
-        ...(!s.archived ? [{
-          label: s.pinned ? 'Unpin session' : 'Pin session', icon: 'pin',
-          run: () => organizeSession('pinned', !s.pinned, s.pinned ? 'Session unpinned' : 'Session pinned')
-        }] : []),
-        ...(!s.archived && !s.settled && !s.sideOf ? [{
-          label: s.snoozedUntil ? 'Wake session' : 'Snooze session',
-          sub: !s.snoozedUntil ? undefined : s.snoozedUntil === 'indefinite' ? 'Snoozed indefinitely' :
-            `Wakes ${new Date(s.snoozedUntil).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
-          run: () => s.snoozedUntil ? organizeSession('snoozedUntil', null, 'Session awake') : showSnoozeSession()
-        }] : []),
-        ...(!s.archived && !s.sideOf ? [{
-          label: s.settled ? 'Return to active' : 'Settle session',
-          disabled: !s.settled && running(),
-          run: () => organizeSession('settled', !s.settled, s.settled ? 'Session active' : 'Session settled')
-        }] : []),
-        ...(!s.archived && !s.sideOf ? [{
-          label: s.autoSettle === false ? 'Turn on auto-settle' : 'Turn off auto-settle',
-          sub: s.autoSettle === false ? 'Auto-settle is off' : 'After 7 idle days or when watched pull requests close',
-          run: () => organizeSession('autoSettle', s.autoSettle === false, s.autoSettle === false ? 'Auto-settle on' : 'Auto-settle off')
-        }] : []),
-        ...(!s.worktreeCleanup ? [{ label: s.archived ? 'Restore session' : 'Archive session', icon: 'archive',
-          run: () => organizeSession('archived', !s.archived, s.archived ? 'Session restored' : 'Session archived') }] : [])
-      ],
+      extraMenu: () => !s ? [] : sessionMenu(false),
+      menu: () => !s ? [{ label: 'Loading session…', disabled: true }] : sessionMenu(true),
       headHtml: () => !s ? '' : `<span class="ws-folder" data-tip="${esc(s.cwd)}">${esc(folder(s.cwd))}</span>` +
         H.modelChip(`data-wp="model"${s.model ? ` data-tip="${esc(s.model)}"` : ''}`, s.backend, modelEffort(), undefined, s.model) +
         context.chipHtml() +

@@ -1,9 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { pullRevision } from './pull-review.ts';
 import { changedLines, reviewHash } from './pull-drafts.ts';
+import { readPrivateJson, writePrivateJson } from './private-json.ts';
 
 const maxRevisions=4, maxFiles=3000, maxBytes=900_000;
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -21,23 +20,7 @@ export function pullFileIdentity(file:PullFile,anchors=changedLines(file.patch))
 export function pullViewedStore(dataDir:string) {
   const path=(link:string)=>join(dataDir,'pull-viewed-'+digest(link)+'.json');
   async function read(link:string):Promise<ViewedFile[]> {
-    const file=await open(path(link),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(error=>{
-      if(error.code==='ENOENT')return null;
-      throw Error('Could not read pull request review progress');
-    });
-    if(!file)return [];
-    try{
-      const info=await file.stat();
-      if(!info.isFile()||info.size>maxBytes)throw Error('Invalid saved review progress');
-      const data=Buffer.alloc(info.size+1);
-      let offset=0;
-      while(offset<data.length){
-        const {bytesRead}=await file.read(data,offset,data.length-offset,null);
-        if(!bytesRead)break;
-        offset+=bytesRead;
-      }
-      if(offset!==info.size)throw Error('Invalid saved review progress');
-      const saved=JSON.parse(data.toString('utf8',0,offset));
+    return await readPrivateJson(path(link),maxBytes,'Could not read pull request review progress',saved=>{
       if(saved?.version===2 && Array.isArray(saved.files) && saved.files.length<=maxFiles
         && saved.files.every((file:ViewedFile)=>file && typeof file.path==='string' && hash.test(file.path)
           && typeof file.revision==='string' && pullRevision.test(file.revision)
@@ -51,8 +34,7 @@ export function pullViewedStore(dataDir:string) {
         files.set(path,{path,revision:row.revision});
       }
       return [...files.values()].slice(-maxFiles);
-    }catch{throw Error('Could not read pull request review progress');}
-    finally{await file.close();}
+    }) ?? [];
   }
   return {
     async status(link:string,revision:string):Promise<(path:string,identity?:string)=>'viewed'|'changed'|'unviewed'> {
@@ -72,14 +54,7 @@ export function pullViewedStore(dataDir:string) {
       const files=rows.filter(item=>item.path!==key);
       if(viewed)files.push({path:key,revision,identity});
       const next={version:2,files:files.slice(-maxFiles)};
-      const filePath=path(link), temp=filePath+'.'+randomUUID()+'.tmp';
-      try{
-        await writeFile(temp,JSON.stringify(next),{flag:'wx',mode:0o600});
-        await rename(temp,filePath);
-      }catch{
-        await unlink(temp).catch(()=>{});
-        throw Error('Could not save pull request review progress');
-      }
+      await writePrivateJson(path(link),JSON.stringify(next),'Could not save pull request review progress');
       return {viewed};
     },
   };

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble Helios and its cacheable, on-demand assets.
 
-    python3 assemble.py [--only unit1,unit2] [--out path]
+    python3 assemble.py [--out path]
 
 shell.html is the document skeleton plus the design-system CSS. Into it go:
   <!--@@SHELL_BODY@@-->  <- shell/body.html
@@ -9,8 +9,8 @@ shell.html is the document skeleton plus the design-system CSS. Into it go:
   <!--@@SHELL_JS@@-->    <- shell/*.js (alphabetical, one <script> each)
   /*@@SECTION_CSS@@*/    <- sections/<unit>.css
   <!--@@SECTION_JS@@-->  <- shared scripts, plus the on-demand route map
-Sections: every unit when --only is omitted (files starting with "_" are
-skipped). Missing files are skipped, so a unit may ship CSS only or JS only.
+Sections: every unit (files starting with "_" are skipped). Missing files are
+skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
 import base64
@@ -74,7 +74,6 @@ def style(path: pathlib.Path, label: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--only", help="comma-separated section units, e.g. command,agents")
     ap.add_argument("--out", default=str(HERE / "dist" / "helios.html"))
     args = ap.parse_args()
 
@@ -95,10 +94,7 @@ def main() -> int:
     terminal_pane = terminal_html.split("<!--@@TERMINAL_PANE_START@@-->", 1)[1].split("<!--@@TERMINAL_PANE_END@@-->", 1)[0]
 
     sec = HERE / "sections"
-    if args.only:
-        units = [u.strip() for u in args.only.split(",") if u.strip()]
-    else:
-        units = sorted({p.stem for p in sec.glob("*") if p.suffix in (".css", ".js") and not p.stem.startswith("_")})
+    units = sorted({p.stem for p in sec.glob("*") if p.suffix in (".css", ".js") and not p.stem.startswith("_")})
     dest = pathlib.Path(args.out)
     assets = dest.parent / "assets"
     assets.mkdir(parents=True, exist_ok=True)
@@ -148,9 +144,7 @@ def main() -> int:
     if not sdk.is_dir():
         sys.exit("ui-sdk is not installed: run npm install")
     shutil.copytree(sdk, dest.parent / "ui-sdk", dirs_exist_ok=True)
-    missing = [n for n in ("body.html", "10-core.js", "20-orb.js", "30-panel.js", "40-assist.js") if not (parts / n).exists()]
-    print(f"{dest}  (sections: {', '.join(used) if used else 'none'}"
-          + (f"; missing shell parts: {', '.join(missing)}" if missing else "") + ")")
+    print(f"{dest}  (sections: {', '.join(used) if used else 'none'})")
     return 0
 
 

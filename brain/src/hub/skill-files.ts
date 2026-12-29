@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { type FileHandle, chmod, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { type FileHandle, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { writeAtomic } from '../write-atomic.ts';
 
 // A skill is its whole folder: SKILL.md plus the references, scripts and assets beside it (Daniel's call, Dec 5). Every
 // regular file is copied byte for byte, 0644 or 0755 as the source was user-executable. Links, devices and Finder litter
@@ -73,13 +74,6 @@ export async function inside(root: string, rel: string): Promise<string> {
     else if (!st.isDirectory()) throw new Error(`${rel}: something other than a folder is in the way`);
   }
   return join(p, rel.split('/').pop()!);
-}
-
-// Atomic like every hub write: tmp file with wx, then rename (which replaces a link at the target, never follows it).
-export async function writeAtomic(abs: string, data: Buffer | string, mode = 0o644) {
-  const tmp = `${abs}.tmp-${process.pid}-${randomUUID()}`;
-  try { await writeFile(tmp, data, { flag: 'wx' }); await chmod(tmp, mode); await rename(tmp, abs); }
-  catch (e) { await unlink(tmp).catch(() => {}); throw e; }
 }
 
 // Makes `dest` hold `want`, read from `src`: only changed files are written. With prune, files `have` holds and `want` lacks

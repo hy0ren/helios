@@ -19,13 +19,12 @@
   const opts = (list, on) => (on && !list.some(([v]) => v === on) ? [[on, on], ...list] : list).map(([v, l]) => `<option value="${esc(v)}"${v === on ? ' selected' : ''}>${esc(l)}</option>`).join('');
   /* A few short choices: a segmented control, like Claude Code's. Same data-set hook as a select; the button carries the value. */
   const seg = (key, list, on, label) => `<div class="seg" role="group" aria-label="${label}">${list.map(([v, l, tip]) => `<button type="button" data-set="${key}" data-value="${esc(v)}" aria-pressed="${v === on}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(l)}</button>`).join('')}</div>`;
-  /* On or off: a switch, like Claude Code's toggles. Same data-set hook; a click flips aria-checked and saves "on" or "off". */
   /* the theme picker shows each theme as a small window in its own colours, like macOS Appearance. Still a .seg, so the same click hook saves it */
   const thumb = t => `<span class="set-thumb" data-t="${t}"><i class="s"></i><i class="c"></i><i class="l"></i><b></b></span>`;
   const themes = () => { const on = window.HeliosTheme.get();
     return `<div class="seg set-themes" role="group" aria-label="Theme">${THEMES.map(([id, tip]) => `<button type="button" data-set="theme" data-value="${id}" aria-pressed="${id === on}" title="${esc(tip)}">` +
       (id === 'auto' ? `<span class="set-thumb split">${thumb('helios')}${thumb('apollo')}</span>` : thumb(id)) + `<span>${esc(window.HeliosTheme.NAMES[id])}</span></button>`).join('')}</div>`; };
-  const toggle = (key, on, label) => `<button type="button" class="set-switch" role="switch" data-set="${key}" aria-checked="${!!on}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}></button>`;
+  const toggle = (key, on, label) => `<ui-switch class="set-pref-switch" data-set="${key}" aria-label="${label}"${on ? ' default-checked' : ''}${saving.has(key) ? ' disabled' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`;
   const preferenceSwitch = (key,label) => `<ui-switch class="set-pref-switch" data-pref="${key}" aria-label="${esc(label)}"${H.prefs.flag(key) ? ' default-checked' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
   async function loadAll() {
@@ -71,7 +70,7 @@
     return v ? h.lrow('Voice', '', select('v:voice', VOICES, v.voice, 'Voice')) +
       h.lrow('Speaking speed', '', `<span class="num" data-speed>${v.speed}×</span><input type="range" min="0.5" max="2" step="0.1" value="${v.speed}" data-set="v:speed" aria-label="Speaking speed"${saving.has('v:speed') ? ' disabled' : ''}>`) +
       (v.listenerEnabled || v.wakeWord ? h.lrow('Studio wake word', 'Listen for “Helios” on the Studio mic. Replies play on its speakers.',
-        `<ui-switch class="set-pref-switch" data-set="v:wakeWord" aria-label="Studio wake word"${v.wakeWord ? ' default-checked' : ''}${saving.has('v:wakeWord') ? ' disabled' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`) : '') +
+        toggle('v:wakeWord', v.wakeWord, 'Studio wake word')) : '') +
       h.lrow('Talking to Helios', 'Click the mic, or hold Control.', '') : offline();
   }
   function notificationRows() {
@@ -144,21 +143,12 @@
       h.button('Revoke', { variant: 'danger', size: 'sm', attrs: `data-token-revoke="${esc(t.id)}"` }))).join('') : '<p class="set-empty">No tokens. A token lets a Shortcut on your phone send health data to Helios.</p>');
   }
   /* Connected accounts, from the Connectors collection (live or sample): status, last sync, Sync now. */
-  function fmtSync(last) {
-    if (!last) return '';
-    if (!/^\d{4}-\d{2}-\d{2}T/.test(last)) return last;
-    const d = new Date(last);
-    if (Number.isNaN(d.getTime())) return last;
-    const now = new Date();
-    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    return sameDay ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  }
   function accountRows() {
     const list = H.data.list('connectors');
     if (!list.length) return '<p class="set-empty">No accounts yet. Connect Gmail, Calendar and more from Connectors.</p>';
     return list.map(c => {
       const bad = !!c.need || (c.err || []).slice(-1)[0] > 0;
-      const sync = fmtSync(c.last);
+      const sync = h.syncedAt(c.last);
       const desc = c.need ? esc(c.need) : [c.what, sync ? (sync === 'Live' ? 'Live' : 'Synced ' + sync) : ''].filter(Boolean).map(esc).join('. ');
       return h.lrow(esc(c.name), desc, `<span class="pill${bad ? ' warn' : ''}">${bad ? 'Needs attention' : 'Connected'}</span>` +
         (H.live ? h.button('Sync now', { variant: 'ghost', size: 'sm', attrs: `data-sync="${esc(c.id)}"` }) : ''));
@@ -401,8 +391,6 @@
         });
         return;
       }
-      const sw = e.target.closest('.set-switch');
-      if (sw) { const on = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', String(on)); apply(sw, on ? '1' : ''); return; }
       const pick = e.target.closest('.seg [data-value]');
       if (pick) { pick.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === pick))); apply(pick, pick.dataset.value); return; }
       const out = e.target.closest('[data-device-out]');
@@ -434,7 +422,7 @@
       if (e.target.matches('[data-set="p:projectFollowup"]') && e.detail.value != null) apply(e.target, e.detail.value);
     }, true);
     el.addEventListener('checkedchange', e => {
-      if (e.target.matches('ui-switch[data-set="v:wakeWord"]')) apply(e.target, e.detail.value);
+      if (e.target.matches('ui-switch[data-set]')) apply(e.target, e.target.dataset.set.startsWith('p:') ? (e.detail.value ? '1' : '') : e.detail.value);
       if (e.target.matches('ui-switch.set-pref-switch[data-pref]')) H.prefs.set(e.target.dataset.pref,e.detail.value ? '1' : '');
     }, true);
   }

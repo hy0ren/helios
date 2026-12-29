@@ -1,12 +1,11 @@
 import type { Vault, Note } from '../vault.ts';
-import { localDay } from '../dates.ts';
+import { localDay, two } from '../dates.ts';
 
 // limit: true means stay under the target (a spending cap), so lower is better.
 export interface Goal { id: string; label: string; target: number; unit: string; source: 'training' | 'transactions' | 'manual'; category?: string; actual?: number; limit?: boolean }
 export interface ReviewSources { transactions(from: string, to: string): Promise<{ date: string; category: string; amount: number }[]>; events(from: string, to: string): Promise<unknown[]>;
   activities?(from: string, to: string): Promise<{ sport: string; start: string; distM: number; durS: number }[]> }
 const GOALS = 'System/Goals.md';
-const two = (n: number) => String(n).padStart(2, '0');
 const parse = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 
 // Monday–Sunday, local time.

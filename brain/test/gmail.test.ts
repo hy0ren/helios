@@ -207,8 +207,8 @@ test('send preview shows the exact stored recipient and subject; sent id survive
   f.change(); await f.gmail.sync(); const note = await f.vault.read(`Mail/${r.id}.md`); assert.equal(note.fm.sentId, 'sent-id'); assert.equal(note.fm.status, 'sent');
 });
 
-test('non-UTF-8 mail parts fail visibly instead of being garbled', async t => {
-  const f = await fixture(t); f.setCharset('iso-8859-1'); await assert.rejects(f.gmail.sync(), /Mail unavailable/); assert.equal(f.index.list('mail').length, 0);
+test('mail in a charset Helios doesn’t know fails visibly instead of being garbled', async t => {
+  const f = await fixture(t); f.setCharset('x-made-up'); await assert.rejects(f.gmail.sync(), /Mail unavailable/); assert.equal(f.index.list('mail').length, 0);
 });
 
 test('one unreadable thread never keeps the others from being summarized', async t => {
@@ -216,4 +216,11 @@ test('one unreadable thread never keeps the others from being summarized', async
   f.vault.read = async (p: string) => { if (p.startsWith('Mail/mail-')) { first ||= p; if (p === first) throw new Error('unreadable'); } return read(p); };
   await assert.rejects(f.gmail.sync(), /Mail unavailable/, 'the connector still shows the problem');
   assert.equal(f.index.list('mail').length, 1);
+});
+
+test('several reply-to addresses: the reply goes to the sender if listed, otherwise the first', async t => {
+  for (const [replyTo, to] of [['"Team, Ops" <ops@example.test>, Sender <sender@example.test>', 'sender@example.test'], ['"Team, Ops" <ops@example.test>, list@example.test', 'ops@example.test']]) {
+    const f = await fixture(t); f.setReplyTo(replyTo); await f.gmail.sync();
+    assert.deepEqual((f.index.list('mail') as any[]).map(m => m.send.to), [to, to]);
+  }
 });

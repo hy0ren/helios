@@ -1,9 +1,6 @@
 /* Projects: portfolio overview, nine tailored workspaces and the previous project archive. */
 (function () {
   const H = window.Helios, h = H.h, esc = h.esc;
-  const TODAY = new Date(2026, 9, 23);
-  const D = (m, d, y) => new Date(y || 2026, m - 1, d);
-  const fmt = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const st = () => (H.state.projects = H.state.projects || { checks: {} });
   const pendingSteps = new Map();
   let savingSteps = Promise.resolve();
@@ -53,13 +50,12 @@
   function chart(o) {
     const W = 1000, Hh = o.h || 140, n = o.n, max = o.max;
     const X = i => (i / (n - 1) * W), Y = v => (Hh - 4 - v / max * (Hh - 12));
-    const lines = o.series.map(s => `<polyline class="${s.cls}" points="${s.vals.map((v, i) => `${X(i + (s.at || 0)).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}" vector-effect="non-scaling-stroke"/>`).join('');
+    const lines = o.series.map(s => `<polyline class="${s.cls}" points="${s.vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}" vector-effect="non-scaling-stroke"/>`).join('');
     const grid = (o.grid || []).map(g => `<line class="g" x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" vector-effect="non-scaling-stroke"/>`).join('');
-    const needle = o.now != null ? `<line class="now" x1="${X(o.now)}" x2="${X(o.now)}" y1="0" y2="${Hh}" vector-effect="non-scaling-stroke"/>` : '';
     const glab = (o.grid || []).map(g => `<span class="pj-gl num" style="top:${(Y(g) / Hh * 100).toFixed(1)}%">${o.fmtY ? o.fmtY(g) : g}</span>`).join('');
     const xlab = (o.xlabels || []).map(([i, t]) => `<span class="pj-xl" style="left:${(X(i) / W * 100).toFixed(2)}%">${t}</span>`).join('');
     const ends = (o.ends || []).map(e => `<span class="pj-end ${e.cls || ''}" style="left:${(X(e.i) / W * 100).toFixed(2)}%;top:${(Y(e.v) / Hh * 100).toFixed(1)}%"><i></i><b class="num">${e.t}</b></span>`).join('');
-    return `<div class="pj-chart" style="--ch:${Hh}px" role="img" aria-label="${esc(o.label)}"><div class="pj-plot">${o.under || ''}<svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-hidden="true">${grid}${needle}${lines}</svg>${glab}${ends}</div><div class="pj-xaxis">${xlab}</div></div>`;
+    return `<div class="pj-chart" style="--ch:${Hh}px" role="img" aria-label="${esc(o.label)}"><div class="pj-plot">${o.under || ''}<svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-hidden="true">${grid}${lines}</svg>${glab}${ends}</div><div class="pj-xaxis">${xlab}</div></div>`;
   }
   const cum = a => a.reduce((o, v) => (o.push((o.length ? o[o.length - 1] : 0) + v), o), []);
 
@@ -119,7 +115,7 @@
 
   /* ---------- data ---------- */
   const projectSeed = H.fixtures.projects();
-  const P = H.data.object('projects', projectSeed.P), ACTIVE = projectSeed.ACTIVE, CONCEPTS = projectSeed.CONCEPTS;
+  const P = H.data.object('projects', projectSeed.P), CONCEPTS = projectSeed.CONCEPTS;
   function table(headers, rows) {
     return `<div class="pj-table-wrap"><table class="table pj-content-table"><thead><tr>${headers.map(t => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map(t => `<td>${t}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }

@@ -11,13 +11,14 @@ import { validEvent } from './calendar.ts';
 import { MailError, outgoing } from './connectors/gmail.ts';
 import type { HarnessContext } from './harness/session.ts';
 import type { Comms } from './comms.ts';
+import type { NoteSearch } from './note-search.ts';
 
 export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
 type Result = Record<string, unknown>;
 
 // Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.
 const CLOUD = new Set(['claude', 'codex', ...WALLED]);
-const ACTION_OF: Record<string, Action> = { vault_read: 'read', vault_write: 'local.write', draft_email: 'draft', send_email: 'send', propose_event: 'calendar.write' };
+const ACTION_OF: Record<string, Action> = { vault_read: 'read', vault_search: 'read', vault_write: 'local.write', draft_email: 'draft', send_email: 'send', propose_event: 'calendar.write' };
 // §7d: outside its realm an agent stops and asks.
 const OUTSIDE = 'reading another agent\'s workspace or local-only vault folders needs you';
 // Files that would change how the next run behaves (its permissions, hooks, MCP servers, instructions) always ask.
@@ -42,7 +43,7 @@ function realPath(p: string): string {
 }
 
 export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnType<typeof createPolicy>; approvals: Approvals; sendDraft?: (draftId: string, version: string) => Promise<void>;
-  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn' | 'crew'> & Partial<Pick<Comms, 'agent'>> }) {
+  delegate?: (c: JobContext, a: unknown) => Promise<Result>; comms?: Pick<Comms, 'agentPost' | 'agentRead' | 'spawn' | 'crew'> & Partial<Pick<Comms, 'agent'>>; notes?: NoteSearch }) {
   // The agent stops and asks (spec §7d), and waits: a CLI turn can't come back later for an answer.
   async function ask(c: JobContext, action: Action, detail: string, why: string, rememberable = false): Promise<Approval | Result> {
     const r = await d.approvals.request({ agent: c.agent.id, action, detail, why, jobId: c.jobId, rememberable });
@@ -69,6 +70,9 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     return cmp(abs) === cmp(ws) || cmp(abs).startsWith(cmp(ws) + '/');
   };
 
+  // A cloud agent is refused even on its local fallback: its workspace and next run are Claude's or Codex's.
+  const isCloud = (c: JobContext) => CLOUD.has(c.target) || CLOUD.has(c.agent.tool);
+
   const tools: Record<string, (c: JobContext, a: any) => Promise<Result>> = {
     // Claude Code's --permission-prompt-tool: anything touching a path outside the workspace, or unsandboxed Bash, waits for Daniel.
     async approve(c, a) {
@@ -84,8 +88,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     async vault_read(c, a) {
       if (!safePath(a?.path)) return { status: 'error', reason: 'Give a vault-relative path to a note, like Projects/VYCE.md' };
       // Local-only data stays on the Studio: a Claude or Codex run is refused before any approval could send it out.
-      // A cloud agent is refused even on its local fallback: its workspace and next run are Claude's or Codex's.
-      if ((CLOUD.has(c.target) || CLOUD.has(c.agent.tool)) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
+      if (isCloud(c) && await d.vault.sensitivityFor(a.path) !== 'cloud') {
         // Logged by folder only: a note's name can be a person's.
         await d.log.append({ type: 'action', agent: c.agent.id, action: 'read', outcome: 'fail', tone: 'warn', title: `${c.agent.id} read: deny → denied (local-only)`, detail: `${a.path.split('/')[0]}/…` });
         return { status: 'denied', reason: `Local-only notes are never sent to ${WALLED.has(c.agent.tool) ? c.agent.tool === 'hermes' ? 'Hermes' : 'third-party agents' : 'Claude or Codex'}.` };
@@ -93,6 +96,17 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
       let approval: Approval | undefined;
       if (!inRealm(c, a.path)) { const r = await ask(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}, outside its realm (${OUTSIDE})`); if (!isApproval(r)) return r; approval = r; }
       return act(c, 'read', a.path, `${c.agent.n} wants to read ${a.path}`, async () => { const n = await d.vault.read(a.path); return { title: n.fm.title ?? n.path, body: n.body }; }, approval);
+    },
+    // Only what vault_read would hand over without asking. The query can be private, so it is never logged.
+    async vault_search(c, a) {
+      if (!d.notes) return { status: 'error', reason: 'Search is off' };
+      if (typeof a?.q !== 'string' || a.q.length > 2000) return { status: 'error', reason: 'Give a query of up to 2,000 characters' };
+      const notes = d.notes;
+      return act(c, 'read', 'search in its folders', `${c.agent.n} wants to search its folders`, async () => {
+        const { passages } = await notes(a.q, { local: !isCloud(c), folders: c.agent.realm.folders, limit: 8, chars: 300 });
+        // note-search reads each note fresh, so a gone or unreadable one never comes back; these two are vault_read's own path rules.
+        return { notes: passages.filter(p => safePath(p.ref) && inRealm(c, p.ref)).map(p => ({ path: p.ref, title: p.t, snippet: p.s })) };
+      });
     },
     async vault_write(c, a) {
       if (!safePath(a?.path) || typeof a?.body !== 'string' || a.body.length > 200_000) return { status: 'error', reason: 'Give a vault-relative note path and a body' };
@@ -174,7 +188,7 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     // comms_crew checks the caller's rank itself: an agent on a crew may start helpers.
     if (tool.startsWith('comms_') && tool !== 'comms_crew' && isSub)
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
-    if (tool !== 'approve' && !tool.startsWith('comms_') && !c.agent.realm.tools.includes(tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
+    if (tool !== 'approve' && !tool.startsWith('comms_') && !c.agent.realm.tools.includes(tool === 'vault_search' ? 'vault_read' : tool) && !(action && d.policy.decision(c.agent, action) === 'deny'))
       return { status: 'denied', reason: `${tool} isn't one of ${c.agent.n}'s tools` };
     return fn(c, input);
   }

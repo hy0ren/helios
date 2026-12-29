@@ -10,6 +10,22 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-24-openjarvis-features-design.md`, section 1. The spec's other pieces get their own plans.
 
+> **As built (Dec 24, 2026).** Where this note and the steps below disagree, the note is right.
+> - **Text comes from the file, never the index.** The index only picks candidates. Each note is read fresh and its level is read after its text, so `createNoteSearch` needs `vault.read` too. A note that is gone is dropped; one that can't be read counts as private for a cloud model.
+> - **Candidates:** 50, then up to 200 when too few of those may be shown. The private count covers only what was looked at. Results rank by their own text (words matched, words in the title, hits for their length, path), because bm25 weighs words by private notes too.
+> - **Speed (p95, 3,000 long notes):** 28 ms usually (budget 50), 71 ms past 50 private notes (budget 150), 32 ms when few notes match (budget 100). `app/tests/perf.mjs` checks all three.
+> - **Prompt layout:** each passage is JSON on one line after its number, not the raw text in Task 2, so an old chat can't pass for this conversation.
+> - **`/research`:** each query adds at most 4 new notes; an empty first plan still searches the question itself; only 1- or 2-digit bracketed numbers count as citations. Attached notes are used but not numbered. Saved sources keep 1,200 characters each.
+> - **Ask locally** keeps the first answer and adds the question and the local answer below it, instead of rerunning in place.
+> - **Agents' `vault_search`:** a window token gets 403, not 401.
+> - **Added (Daniel's call):** project windows' own `vault_search` (`brain/src/harness/tools/vault.ts`) returned stale index text and put note paths in error messages. It now reads each note fresh and skips any it can't open.
+> - **Privacy rule (final fixes):** chat search, `/research`, agents' `vault_search` and project windows' `vault_search` use the stricter of `Vault.sensitivityFor` and the rule for attached notes (`sensitivityOf` in `router.ts`). A note with no `sensitivity` of its own, or in a top-level `Social/`, counts as local. This replaces "only `sensitivityFor`" in the constraints below.
+> - **Social is private (Daniel's call, Dec 24):** `Pillars/Social` is `local` in `FOLDERS`, so `vault_read` and every other reader treat it as they do `Pillars/Financial`.
+> - **No local model loaded:** a turn that needs one fails before anything is saved, so the chat keeps its level and can still use Claude.
+> - **`/research` on a local model** fits the loaded model's context: at most half goes to the reply, and notes get what the instructions, chat and question leave, counted cautiously (a token per digit, sign or Japanese character, 3 letters a token otherwise). With under 1,000 tokens left for notes it says the chat is too long, before saving.
+> - **Saved `/research` passages** are the 1,200 characters around the match, not the first 1,200.
+> - **Voice** doesn't read citation numbers aloud.
+
 ## Global Constraints
 
 - Prefix Node commands with `PATH=/opt/homebrew/opt/node@24/bin:$PATH`. Erasable TypeScript only, `.ts` imports.

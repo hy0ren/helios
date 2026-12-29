@@ -8,7 +8,7 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.addViews) return;
-  const h = H.h, esc = h.esc, ai = h.ai;
+  const h = H.h, esc = h.esc, ai = h.ai, fm = h.clock;
   const DEF = { paused: {}, sel: {}, filter: 'all', who: 'all', notes: 214, brands: 9, cursor: {}, hold: false };
   const S = () => { const s = H.state.agents || (H.state.agents = {}); for (const k in DEF) if (!(k in s)) s[k] = typeof DEF[k] === 'object' && DEF[k] ? (Array.isArray(DEF[k]) ? [] : {}) : DEF[k];
     /* the feed opens on Recruiter's latest board count; progress ticks update that row instead of stacking */
@@ -18,10 +18,8 @@
   const boards = () => (CMD().boards == null ? 12 : CMD().boards);
   const matches = () => 37 + boards() - 12;
   const approved = () => !!CMD().mcpApproved;
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const T0 = Date.now(), NOW0 = 592; /* 9:52 AM in minutes after midnight */
   const nowMin = () => NOW0 + Math.floor((Date.now() - T0) / 60000);
-  const fm = (m) => { const d = ((m % 1440) + 1440) % 1440, hh = Math.floor(d / 60); return `${hh % 12 || 12}:${String(d % 60).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`; };
   const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
   const lc = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 
@@ -689,7 +687,7 @@
   function interior(el, bid) {
     const cv = el.querySelector('.bd-int');
     if (!cv) return null;
-    const stack = cv.parentElement, g = cv.getContext('2d'), still = reduced(), font = getComputedStyle(document.body).fontFamily;
+    const stack = cv.parentElement, g = cv.getContext('2d'), still = H.motion.reduced(), font = getComputedStyle(document.body).fontFamily;
     /* the theme's colours, read once: a theme change rebuilds the page, which starts interior() again */
     const IC = tones('--bd-', 'floor grid lip lip2 wallL wallR edge sky town litCool litWarm door poolRun poolNeed rug empty top desk side chair chairL chairR ' +
       'tableTop tableL tableR tableItem potTop potL potR plant shelfTop shelfL shelfR books sofaTop sofaL sofaR kitTop kitL kitR ledCool ledWarm paper paperSide ' +
@@ -1433,7 +1431,7 @@
   function cityMount(el) {
     const stage = el.querySelector('.cv-stage'), svg = stage.querySelector('svg'), trails = svg.querySelector('.cv-trails'), co = stage.querySelector('.cv-co');
     const orb = stage.querySelector('.cv-orb'); if (orb && H.makeOrb) H.makeOrb(orb, null, { count: 800 });
-    const figs = FIGS.slice(), figEls = [...svg.querySelectorAll('.cv-fig')], comets = [], still = reduced();
+    const figs = FIGS.slice(), figEls = [...svg.querySelectorAll('.cv-fig')], comets = [], still = H.motion.reduced();
     let raf = 0, t0 = 0;
     /* a handoff: its route lights up (the last one fades), then a comet flies it; `drawn` means the route is already on the table */
     const HL = 4, TL = 30;

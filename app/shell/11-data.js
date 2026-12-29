@@ -118,7 +118,7 @@
       return out;
     });
   };
-  H.data = {stored(type){return (stores.get(type)||{value:[]}).value;}, guard(type,fn){guards.set(type,fn);}, collection, object, list, replace, load, validate, keyOf,
+  H.data = {stored(type){return (stores.get(type)||{value:[]}).value;}, guard(type,fn){guards.set(type,fn);}, collection, object, list, replace, load,
     live(type, read) { readers.set(type, read); },
     status(type) { const s = stores.get(type); return s ? {status:s.status,error:s.error} : {status:'ready',error:null}; },
     types() { return [...new Set([...stores.keys(),...readers.keys()])]; },

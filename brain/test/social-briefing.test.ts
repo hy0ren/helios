@@ -21,9 +21,9 @@ test('imported People feed the local Herald and survive in the daily note', asyn
     { contactId: 'drifting', name: 'Drifting Friend', birthday: null, groups: ['Friends'], phones: [], emails: ['drift@example.test'] },
     { contactId: 'recent', name: 'Recent Friend', birthday: null, groups: ['Friends'], phones: [], emails: ['recent@example.test'] },
   ], lastContacts: async () => new Map([
-    ['+15125550100', { at: '2026-10-27T12:00:00Z', fromMe: true, count90: 1 }],
-    ['drift@example.test', { at: '2026-08-01T12:00:00Z', fromMe: false, count90: 1 }],
-    ['recent@example.test', { at: '2026-10-27T12:00:00Z', fromMe: true, count90: 1 }],
+    ['+15125550100', { at: '2026-10-27T12:00:00Z' }],
+    ['drift@example.test', { at: '2026-08-01T12:00:00Z' }],
+    ['recent@example.test', { at: '2026-10-27T12:00:00Z' }],
   ]) });
   const prompts: any[] = [], routes: any[] = [];
   const daily = createDaily({ vault, log,

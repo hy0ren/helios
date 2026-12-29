@@ -1,15 +1,9 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { NeedsSignIn, type ConnectorDef } from './base.ts';
+import type { ConnectorDef } from './base.ts';
+import { createHelper, type HelperOptions } from './helper.ts';
 import { mirror, type Mirrored } from './mirror.ts';
 
 export interface Reminder { listId: string; title: string; notes: string; due: string | null; done: string | null; priority: number }
 export interface ReminderList { id: string; name: string; reminders: Reminder[] }
-interface Options { run?: (bin: string) => Promise<string>; binPath?: string }
-// export.swift exits with this code when Reminders access is denied.
-const DENIED = 3;
 const str = (v: unknown, max = 2000) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const date = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v) ? v : null;
 // EventKit priority: 1-4 high, 5 medium, 6-9 low, 0 none.
@@ -29,19 +23,11 @@ export function remindersNotes(lists: ReminderList[], app = 'Apple Reminders'): 
   });
 }
 
-export function createReminders(o: Options = {}) {
-  const bin = o.binPath ?? join(process.env.HELIOS_BIN_DIR ?? join(homedir(), 'Helios', 'bin'), 'helios-reminders');
-  const run = o.run ?? (async (file: string) => (await promisify(execFile)(file, [], { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 })).stdout);
+export function createReminders(o: HelperOptions = {}) {
+  const run = createHelper('Reminders', o);
 
   async function read(): Promise<ReminderList[]> {
-    let out: string;
-    try { out = await run(bin); }
-    catch (e) {
-      const code = (e as { code?: unknown }).code;
-      if (code === 'ENOENT') throw new Error('Reminders helper missing: run bash tools/reminders/build.sh');
-      if (code === DENIED) throw new NeedsSignIn({ need: 'Needs Reminders access: System Settings › Privacy & Security › Reminders › allow helios-reminders' });
-      throw new Error('Reminders export failed');
-    }
+    const out = await run();
     let json: any; try { json = JSON.parse(out); } catch { json = null; }
     if (!Array.isArray(json?.lists) || !Array.isArray(json?.reminders)) throw new Error('Reminders export unreadable');
     const lists = new Map<string, ReminderList>();

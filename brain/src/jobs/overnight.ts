@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, rename, rm, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createQueue } from '../queue.ts';
 import type { JobEnd, Runner } from './runner.ts';
 import type { Agents } from '../agents.ts';
 import type { Teams } from '../harness/teams.ts';
@@ -28,12 +29,7 @@ export async function overnightQueue(d:{
   });
   if (!Array.isArray(items)) throw Error('Unreadable overnight queue');
   const stamp = () => new Date(d.now()).toISOString();
-  let tail = Promise.resolve();
-  function serial<T>(fn:()=>Promise<T>) {
-    const result = tail.then(fn);
-    tail = result.then(()=>{},()=>{});
-    return result;
-  }
+  const serial = createQueue();
   async function save(next:Item[]) {
     const tmp = path+'.'+randomUUID();
     const file = await open(tmp,'wx',0o600);

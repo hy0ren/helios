@@ -57,6 +57,7 @@ The browser audit uses a temporary vault and simulated desktop and phone viewpor
 - [x] **Agent City inputs.** Checked 28 px desktop and 40 px phone select controls.
 - [x] **Density and actions.** Verified the Overview clock, connector plurals and full feed labels. Removed duplicate primary Reconnect actions.
 - [x] **Codex effort levels.** `CODEX_LEVELS` in `brain/src/agents.ts` includes `none` and `minimal`, and the agents dialog offers whatever `/api/agent-models` reports.
+- [x] **Cited answers.** A chat turn gets up to 5 numbered passages from your notes to cite, `/research` searches them in rounds and answers with citations, and agents' `vault_search` uses the same search. A cloud model only gets cloud-level notes.
 
 ## Voice and local models
 

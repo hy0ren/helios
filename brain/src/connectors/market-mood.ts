@@ -1,5 +1,6 @@
 // US stock sentiment and the S&P 500 map. Shared, on-demand snapshots; no Yahoo calls.
 import { validSymbol } from './live-prices.ts';
+import { readBounded } from '../read-bounded.ts';
 
 const SENTIMENT = 'https://feargreedchart.com/api/?action=all';
 const FINVIZ = 'https://finviz.com', MAP = FINVIZ + '/map?t=sec', PERF = FINVIZ + '/api/map_perf?t=sec&st=d1';
@@ -38,10 +39,8 @@ export function createMarketMood(d: { fetch?: typeof fetch; now?: () => number }
     const r = await get(url, { headers: { 'user-agent': 'Mozilla/5.0', referer: url.startsWith(FINVIZ) ? MAP : 'https://feargreedchart.com/' }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error('Market data unavailable');
     // Bound the body while streaming, rather than accepting an unbounded provider response.
-    let out = '', size = 0; const reader = r.body?.getReader(), decoder = new TextDecoder();
-    if (!reader) throw new Error('Market data unavailable');
-    try { for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > MAX) throw new Error('Market data unavailable'); out += decoder.decode(value, { stream: true }); } return out + decoder.decode(); }
-    finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    if (!r.body) throw new Error('Market data unavailable');
+    return new TextDecoder().decode(await readBounded(r.body, MAX, () => new Error('Market data unavailable')));
   }
   function snapshot<T>(source: string, ttl: number, load: () => Promise<T>) {
     let good: Snapshot<T> | undefined, next = 0, pending: Promise<Snapshot<T>> | undefined;
