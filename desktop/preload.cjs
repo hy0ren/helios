@@ -40,6 +40,13 @@ if (remoteOrigin && documentURL===remoteOrigin+'/') {
     onRemoteMenu: callback => { ipcRenderer.on('helios:menu', (_event, command) => { if (command==='remote-brains') callback(); }); }
   }));
 } else if (documentURL === 'helios://app/' || documentURL === 'helios://app/__companion/index.html') contextBridge.exposeInMainWorld('heliosDesktop', Object.freeze({
+  releaseInfo: () => ipcRenderer.invoke('helios:release-info'),
+  updateRelease: action => ipcRenderer.invoke('helios:release-action',action),
+  onUpdateProgress: callback => {
+    const fn=(_e,message)=>callback(message);
+    ipcRenderer.on('helios:release-progress',fn);
+    return ()=>ipcRenderer.removeListener('helios:release-progress',fn);
+  },
   companion: () => ipcRenderer.invoke('helios:companion', 'open'),
   collapse: () => ipcRenderer.invoke('helios:companion', 'collapse'),
   hide: () => ipcRenderer.invoke('helios:companion', 'hide'),

@@ -39,7 +39,7 @@ html [data-slot="switch-thumb"][data-checked]{margin-inline-start:0;translate:ca
   .fx-reveal{animation:fx-reveal 280ms var(--ease-out)}
 }
 @media(prefers-reduced-motion:reduce){
-  :is(button,[role=button],a.btn)[data-fx=busy]::after{animation:fx-breathe 1.2s ease-in-out infinite}
+  :is(button,[role=button],a.btn)[data-fx=busy]::after{animation:none}
 }
 @keyframes fx-pop{from{scale:.4;opacity:0}}
 @keyframes fx-shake{20%{translate:-4px 0}40%{translate:4px 0}60%{translate:-3px 0}80%{translate:2px 0}}
@@ -48,4 +48,3 @@ html [data-slot="switch-thumb"][data-checked]{margin-inline-start:0;translate:ca
 @keyframes fx-select{from{scale:.94;opacity:.7}}
 @keyframes fx-reveal{from{opacity:0}}
 @keyframes fx-ink{from{opacity:1;translate:0 -3px;scale:1.12}60%{opacity:.7}to{opacity:0;translate:0 0;scale:1}}
-@keyframes fx-breathe{50%{opacity:.4}}

@@ -43,6 +43,9 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
   const template = [
     { label: 'Helios', submenu: [
       { role: 'about', label: 'About Helios' }, { type: 'separator' },
+      { id:'check-updates',label:'Check for updates…',click() {
+        if (ready('check-updates')) { showMain(); getMain().webContents.send('helios:menu','check-updates'); }
+      } },
       action('settings', 'Settings…'),
       { id: 'ask-helios', label: 'Ask Helios', click: () => getCompanion()?.open(false, true) },
       { type: 'separator' }, ...restartActions,

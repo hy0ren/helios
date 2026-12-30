@@ -14,6 +14,7 @@ skipped, so a unit may ship CSS only or JS only.
 Default output: dist/helios.html.
 """
 import base64
+import subprocess
 import hashlib
 import json
 import tempfile
@@ -32,6 +33,9 @@ STYLE_CLOSE = re.compile(r"</style", re.IGNORECASE)
 # Keep shared data providers, cross-section actions and startup hooks in the shell.
 # Each entry maps one or more page roots (or a whole section) to its view scripts.
 BUNDLES = {
+    "missions": (["command/missions"], ["missions"]),
+    "agent-control": (["agents/control"], ["agent-control"]),
+    "releases": (["command/about"], ["releases"]),
     "chats": (["chats"], ["chats-workspace-" + name for name in (
         "attachments", "chat", "context", "file-preview", "graph", "invisible",
         "project-diff", "project-files", "project-history", "project-review",
@@ -92,6 +96,9 @@ def main() -> int:
     shell_css = [style(p, f"shell/{p.name}") for p in sorted(parts.glob("*.css"))]
     shell_js = [script(p, f"shell/{p.name}") for p in sorted(parts.glob("*.js"))]
     terminal = HERE.parent / "desktop" / "terminal"
+    node = pathlib.Path("/opt/homebrew/opt/node@24/bin/node")
+    build = json.loads(subprocess.check_output([str(node) if node.is_file() else "node", str(HERE.parent / "tools/release/build.mjs")]))
+    shell_js.append("<script>Helios.build = " + json.dumps(build).replace("<", r"\u003c") + ";</script>")
     shell_js.append(script(terminal / "pane.js", "desktop/terminal/pane.js"))
     shell_js.append(script(terminal / "find.js", "desktop/terminal/find.js"))
     terminal_html = (terminal / "index.html").read_text(encoding="utf-8")
@@ -143,7 +150,10 @@ def main() -> int:
     }
     mark_re = re.compile("|".join(re.escape(m) for m in MARKS))
     out = mark_re.sub(lambda m: replacements[m.group(0)], shell)
-    dest.write_text(out, encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False, mode="w", encoding="utf-8") as tmp:
+        tmp.write(out)
+    pathlib.Path(tmp.name).replace(dest)
+    (dest.parent / "build.json").write_text(json.dumps(build), encoding="utf-8")
     # The phone's home-screen app: manifest, icons and service worker sit next to the page the brain serves.
     for name in ("manifest.webmanifest", "sw.js"):
         shutil.copyfile(HERE / name, dest.parent / name)

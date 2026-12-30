@@ -67,6 +67,7 @@ try {
   // The same notes land in the same places, and nothing runs once they have.
   const layout = async () => { await page.evaluate(() => start(chain(60))); await page.waitForFunction(() => settled()); return page.evaluate(() => JSON.stringify([...positions])); };
   assert.equal(await layout(), await layout());
+  await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(100);   // the map draws once more when its font arrives
   const draws = await page.evaluate(() => graph.stats().draws); await page.waitForTimeout(500);
   assert.equal(await page.evaluate(() => graph.stats().draws), draws); assert.ok(draws > 2);
   const spots = () => page.evaluate(() => [...positions]);

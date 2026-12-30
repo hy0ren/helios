@@ -12,10 +12,11 @@ type Choice = { agent?:string; team?:string; label:string; tool:string; fingerpr
 type Item = Choice & {
   id:string; task:string; project?:string; at:string; updatedAt:string;
   state:'queued'|'running'|'starting'|'done'|'failed'|'cancelled';
-  jobId?:string; result?:string; detail?:string; reviewed?:boolean;
+  jobId?:string; result?:string; detail?:string; reviewed?:boolean; linked?:true; hidden?:true;
 };
 const active = (i:Item) => ['queued','starting','running'].includes(i.state);
 const publicChoice = <T extends Choice>({fingerprint, ...fields}:T) => fields;
+const publicItem = ({linked, hidden, ...item}:Item) => publicChoice(item);
 const fingerprint = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export async function overnightQueue(d:{
@@ -46,11 +47,12 @@ export async function overnightQueue(d:{
     await save(items.map(i=>i.state==='starting'||i.state==='running'
       ? {...i,state:'failed',updatedAt:stamp(),detail:'Brain restarted. Check Jobs before trying again.'} : i));
   }
-  const list = () => items.map(publicChoice);
+  const list = () => items.filter(i=>!i.hidden).map(publicItem);
   return {
     list,
+    linked:()=>items.filter(i=>i.linked).map(publicItem),
     choices:async()=> (await d.choices()).map(publicChoice),
-    add:(input:unknown)=>serial(async()=>{
+    add:(input:unknown, link?:{id:string})=>serial(async()=>{
       if (!input || typeof input!=='object' || Array.isArray(input) ||
           Object.keys(input).some(k=>!['at','task','agent','team','project'].includes(k))) throw Error('Invalid overnight task');
       const { at, task, agent, team, project } = input as Record<string,unknown>;
@@ -60,20 +62,24 @@ export async function overnightQueue(d:{
         throw Error('A team needs an absolute project folder');
       const choice = (await d.choices()).find(c=>c.agent===agent&&c.team===team);
       if (!choice) throw Error('Choose an available agent or team');
+      if (link && (!/^[0-9a-f-]{36}$/.test(link.id)||items.some(i=>i.id===link.id))) throw Error('Assignment already exists');
       if (items.filter(active).length>=12) throw Error('Twelve tasks are already scheduled or running');
-      const item:Item = { ...choice, id:randomUUID(), task:task.trim(), at:new Date(at).toISOString(), updatedAt:stamp(),
+      const item:Item = { ...choice, id:link?.id??randomUUID(), ...(link ? {linked:true} : {}), task:task.trim(), at:new Date(at).toISOString(), updatedAt:stamp(),
         ...(typeof project==='string'?{project}:{}),state:'queued' };
       await save([item,...items]);
-      return publicChoice(item);
+      return publicItem(item);
     }),
     act:(id:string,action:string)=>serial(async()=>{
-      const item=items.find(i=>i.id===id);
+      const item=items.find(i=>i.id===id&&!i.hidden);
       if (!item) throw Error('Unknown task');
       if (action==='cancel'&&active(item)) {
         if (item.jobId&&!await d.cancel(item.jobId)) throw Error('The job has already ended');
         await update(id,{state:'cancelled'});
       } else if (action==='review'&&!active(item)) await update(id,{reviewed:true});
-      else if (action==='remove'&&item.reviewed) await save(items.filter(i=>i!==item));
+      else if (action==='remove'&&item.reviewed) {
+        if (item.linked) await update(id,{hidden:true});
+        else await save(items.filter(i=>i!==item));
+      }
       else throw Error('This task has changed. Refresh to continue.');
     }),
     tick:()=>serial(async()=>{
@@ -101,7 +107,7 @@ export async function overnightQueue(d:{
         result:end.text?.slice(0,100000),detail:end.detail?.slice(0,2000)});
     }),
     patch:async(id:string)=>{
-      const row=items.find(i=>i.id===id&&i.team&&!active(i));
+      const row=items.find(i=>i.id===id&&!i.hidden&&i.team&&!active(i));
       if (!row?.jobId||!/^job-[a-f0-9-]{36}$/.test(row.jobId)) throw Error('No patch available');
       const dir=join(d.dataDir,'team-runs'), parent=await lstat(dir);
       if (!parent.isDirectory() || parent.uid!==process.getuid!() || (parent.mode & 0o022)) throw Error('Unsafe patch folder');

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// --all-sizes extends the sweep to small phones, tablets, landscape and wide desktop.
 // HELIOS_SHOTS=/tmp/helios-shots saves the full sweep. Use --update-snapshots only after reviewing changes.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -50,6 +51,38 @@ try {
   }));
   assert(routes.length >= 100, 'live page directory is incomplete');
   assert(routes.some(([s,p]) => s === 'briefing' && p === 'overnight'));
+  await page.evaluate(() => Helios.navigate('settings', 'appearance'));
+  await page.getByRole('button', { name: 'AMOLED' }).click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'amoled');
+  await page.getByRole('button', { name: 'Compact' }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.density), 'compact');
+  await page.reload();
+  await page.waitForFunction(() => !Helios.booting);
+  await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
+  assert.equal(await page.evaluate(() => HeliosTheme.get()), 'amoled');
+  assert.equal(await page.evaluate(() => HeliosTheme.getDensity()), 'compact');
+  await page.evaluate(() => Helios.navigate('connectors', 'recommended'));
+  await page.locator('#main-scroll .lrow').first().waitFor();
+  const rowHeight = () => page.locator('#main-scroll .lrow').first().evaluate(n => n.getBoundingClientRect().height);
+  const compactHeight = await rowHeight();
+  await page.evaluate(() => HeliosTheme.setDensity('spacious'));
+  assert(await rowHeight() > compactHeight, 'density changes list spacing');
+  await page.evaluate(() => { HeliosTheme.set('helios'); HeliosTheme.setDensity('comfortable'); });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.locator('#main-scroll').focus();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'main-scroll');
+  const sidebarLabel = await page.locator('#tb-side').getAttribute('aria-label');
+  await page.keyboard.press('Meta+b');
+  assert.notEqual(await page.locator('#tb-side').getAttribute('aria-label'), sidebarLabel, 'sidebar shortcut works from the scroll region');
+  await page.keyboard.press('Meta+b');
+  assert.equal(await page.locator('#tb-side').getAttribute('aria-label'), sidebarLabel);
+  assert.equal(await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.dataset.fx = 'busy'; document.body.append(button);
+    const animation = getComputedStyle(button, '::after').animationName;
+    button.remove(); return animation;
+  }), 'none', 'busy feedback respects reduced motion');
   const issues = [];
   async function scan(name) {
     const result = await page.evaluate(async () => {
@@ -66,9 +99,12 @@ try {
     }
     if (shots) await page.screenshot({ path: join(shots, name + '.png'), animations: 'disabled' });
   }
-  for (const width of [390, 1440]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+  const sizes = [[390,844],[1440,1000]];
+  if (process.argv.includes('--all-sizes')) sizes.push([320,568],[430,932],[768,1024],[844,390],[1024,768],[1920,1080]);
+  for (const [width,height] of sizes) {
+    await page.setViewportSize({ width, height });
     if (width === 1440) await page.evaluate(() => Helios.panel.open());
+    else await page.evaluate(() => Helios.panel.close());
     for (const route of routes) {
       const name = width + '-' + route.join('-').replace(/[^a-z0-9-]/gi, '_');
       if (width === 390 && route.join('/') === 'command/overview') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -135,13 +171,13 @@ try {
       assert.deepEqual(stale, [], name + ' still shows prototype content');
       await scan(name);
       if (route.join('/') === 'connectors/recommended') {
-        for (const theme of ['helios', 'luna', 'apollo']) {
+        for (const theme of ['helios', 'luna', 'amoled', 'apollo']) {
           await page.evaluate(id => HeliosTheme.set(id), theme);
           await page.waitForFunction(() => !document.documentElement.classList.contains('theme-fade'));
           if (theme !== 'helios') await scan(name + '-' + theme);
           const row = page.locator('.sec-connectors .lgroup-body .lrow').first();
           const shot = await row.screenshot({ animations: 'disabled' });
-          await compare(page, width + '-' + theme, shot);
+          if ([390,1440].includes(width) && theme !== 'amoled') await compare(page, width + '-' + theme, shot);
         }
         await page.evaluate(() => HeliosTheme.set('helios'));
       }

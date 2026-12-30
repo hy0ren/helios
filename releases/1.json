@@ -1,0 +1,18 @@
+{
+  "number": 1,
+  "version": "1.0.0",
+  "revision": "43a6515351741e3eddb6aae6a3b27cd6533e18be",
+  "source": "59a7ca64e337e6f9780ff854737728d22f8c241741cbb557187d8ff3ebe8779e",
+  "at": "2026-12-29T12:11:29.000Z",
+  "notes": {
+    "improvements": [
+      "Historical baseline for the release counter. Includes cited answers, invisible chats, crew delegation and overnight reviews."
+    ],
+    "fixes": [
+      "Unlabeled notes stay local. Email sync no longer stores full messages."
+    ],
+    "known": [
+      "Older installations lack build identifiers. Rebuild the desktop application once to enable version checks."
+    ]
+  }
+}

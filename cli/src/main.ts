@@ -34,6 +34,14 @@ async function withAbort<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T>
 }
 
 async function main(args: string[]): Promise<void> {
+  if (args.length === 1 && ['version','--version','-v'].includes(args[0])) {
+    const { identify } = await import('../../tools/release/build.mjs');
+    const build = await identify();
+    console.log('Helios '+build.version+' · '+(build.number ? 'Release #'+build.number : 'Development after #'+build.latest));
+    console.log('CLI '+build.components.cli.slice(0,12)+' · Build '+(build.revision?.slice(0,8) || 'unknown')+
+      (build.dirty === null ? ' (checkout unavailable)' : build.dirty ? ' (uncommitted changes)' : ''));
+    return;
+  }
   if (args[0] === 'open') {
     const paths = args[1] === '--' ? args.slice(2) : args.slice(1);
     if (paths.length > 1 || (args[1] !== '--' && paths[0]?.startsWith('-'))) throw Error('Usage: helios open [--] [folder]');

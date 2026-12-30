@@ -33,15 +33,24 @@ export function crewProblem(next: Rank, count: number, tree: Tree, helpers: numb
 
 // How many crew jobs run at once. A job waiting for its own crew gives its place back, or thirty waiting agents would
 // leave no room for their helpers; it takes one again, ahead of new work, before it reads their answers.
-export function createSlots(max = LIMITS.running) {
-  let used = 0, queue: { ok: (got: boolean) => void; live: () => boolean }[] = [];
+export function createSlots(max: number | (() => number) = LIMITS.running) {
+  let used = 0, last = '';
+  let queue: { ok: (got: boolean) => void; live: () => boolean; first: boolean; group: string }[] = [];
   const pump = () => {
     queue = queue.filter(q => q.live() || (q.ok(false), false));
-    while (used < max && queue.length) { used++; queue.shift()!.ok(true); }
+    const cap = Math.max(1, Math.min(LIMITS.running, typeof max === 'function' ? max() : max));
+    while (used < cap && queue.length) {
+      const waiting = queue.findIndex(q => q.first);
+      const other = queue.findIndex(q => q.group !== last);
+      const [next] = queue.splice(waiting >= 0 ? waiting : Math.max(0, other), 1);
+      last = next.group;
+      used++;
+      next.ok(true);
+    }
   };
   return {
     // false: the job this place was for has stopped meanwhile.
-    take: (live: () => boolean, first = false) => new Promise<boolean>(ok => { const q = { ok, live }; if (first) queue.unshift(q); else queue.push(q); pump(); }),
+    take: (live: () => boolean, first = false, group = '') => new Promise<boolean>(ok => { queue.push({ ok, live, first, group }); pump(); }),
     give() { used--; pump(); },
     sweep: pump,
   };

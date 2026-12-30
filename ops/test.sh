@@ -32,7 +32,7 @@ for bad in "x /tmp/x helios-agent" "x /Users/Shared/Helios/Workspaces/../x helio
 done
 set +e; out=$(bash agent-user.sh workspace scout /Users/Shared/Helios/Workspaces/scout helios-agent 2>&1); code=$?; set -e
 if [ "$code" != 1 ] || ! grep -q 'run with sudo' <<<"$out"; then fail "a valid workspace call must still need root"; fi
-grep -qF "'/usr/local/libexec/helios/agent-user.sh'" ../brain/src/main.ts || fail "the brain must call the installed helper, not the repo copy"
+grep -qF "'/usr/local/libexec/helios/agent-user.sh'" ../brain/src/service.ts || fail "the brain must call the installed helper, not the repo copy"
 
 # Folder grants (harness windows Task 1): only `check`, on temp folders; it validates and prints, never changes.
 bash -n grant-folder.sh || fail "syntax grant-folder.sh"

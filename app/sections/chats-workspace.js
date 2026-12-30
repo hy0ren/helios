@@ -1451,12 +1451,13 @@
   }
   function flush() {
     clearTimeout(saveTimer);
-    if (!tree) return;
+    if (!tree) return true;
     const prefs = {};
-    wins.forEach((w, k) => { if (w.pane.save) prefs[k] = w.pane.save(); });
+    wins.forEach((w, k) => { if (w.leaf.kind !== 'invisible' && w.pane.save) prefs[k] = w.pane.save(); });
     /* invisible chats leave no trace, not even in the layout */
     const kept = n => !n.dir ? (n.kind === 'invisible' ? null : n) : (a => (b => a && b ? { ...n, a, b } : a || b)(kept(n.b)))(kept(n.a));
-    try { localStorage.setItem(STORE, JSON.stringify({ tree: kept(tree), tabs: tabs.map(k => wins.get(k).leaf).filter(l => l.kind !== 'invisible'), focus: wins.get(focusKey)?.leaf.kind === 'invisible' ? '' : focusKey, prefs })); } catch (e) { /* private window: the layout just isn't kept */ }
+    try { localStorage.setItem(STORE, JSON.stringify({ tree: kept(tree), tabs: tabs.map(k => wins.get(k).leaf).filter(l => l.kind !== 'invisible'), focus: wins.get(focusKey)?.leaf.kind === 'invisible' ? '' : focusKey, prefs })); } catch { return false; }
+    return true;
   }
   addEventListener('pagehide', flush);
   function load() {
@@ -1553,6 +1554,7 @@
   let lastFocus = null, restoring = false;
 
   H.workspace = {
+    prepareRestart: () => ![...wins.values()].some(w => w.leaf.kind === 'invisible') && flush(),
     register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
     open, close, newTab, copyConversationLink, openConversationLink, copyPromptLink,
     closeActiveTab: () => closeTab(focusKey),

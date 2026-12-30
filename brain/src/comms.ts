@@ -6,6 +6,7 @@ import type { AgentDef, Agents } from './agents.ts';
 import type { JobContext } from './agent-api.ts';
 import type { Runner, JobEnd } from './jobs/runner.ts';
 import type { EventLog } from './log.ts';
+import type { AgentControl } from './agent-control.ts';
 import { NEXT, LIMITS, createSlots, crewProblem, crewTasks, startRank, trimAnswer, type CrewTask, type Rank, type Tree } from './crew.ts';
 import { createOutsideState, type Outside } from './outside.ts';
 import { createQueue } from './queue.ts';
@@ -29,9 +30,10 @@ const isLocal = (a: AgentDef) => a.tool === 'local-coder' || a.tool === 'local-g
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'get' | 'load'>; runner: Pick<Runner, 'startDef' | 'waitEnd' | 'cancelJob'>; now?: () => Date;
-  outside?: Outside[]; log?: Pick<EventLog, 'append'> }) {
+  outside?: Outside[]; log?: Pick<EventLog, 'append'>; agentControl?: AgentControl }) {
   const now = d.now ?? (() => new Date());
-  const slots = createSlots(), outsideState = createOutsideState(d.vault);
+  const slots = createSlots(() => d.agentControl?.limits().crew ?? LIMITS.running), outsideState = createOutsideState(d.vault);
+  d.agentControl?.onLimits(slots.sweep);
   // An agent of Daniel's with the same id wins.
   const outsiders = () => (d.outside ?? []).filter(o => !d.agents.get(o.id));
   const work = new Map<string, Work>(), subDefs = new Map<string, AgentDef>(), listeners: (() => void)[] = [];
@@ -140,7 +142,8 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     let job = '', ended: Promise<JobEnd> | undefined;
     try {
       // The wait is registered before the job starts, so even a job that ends at once is heard.
-      await d.runner.startDef(a, brief(a, c, context, pinned), { onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString(), rank: startRank(a.id) }); changed(); } });
+      await d.runner.startDef(a, brief(a, c, context, pinned), { origin: 'comms', title: 'Comms request', requester: who(m), requestedByJob: m.job,
+        onCreate: id => { job = id; ended = d.runner.waitEnd(id); work.set(id, { job: id, agent: a, channel: c.id, thread, hop: m.hop + 1, sub: false, subs: 0, since: now().toISOString(), rank: startRank(a.id) }); changed(); } });
     } catch (e) {
       work.delete(job); changed();
       await append({ channel: c.id, from: 'helios', text: `${a.n} couldn't start: ${(e as Error).message}`, thread, hop: m.hop, level: 'cloud' });
@@ -160,6 +163,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
   function release(job: string) {
     const w = work.get(job);
     work.delete(job);
+    d.agentControl?.waiting(job, false);
     if (w?.held) { w.held = false; slots.give(); } else slots.sweep();
     changed();
   }
@@ -188,14 +192,31 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     let id = '', ended: Promise<JobEnd> | undefined;
     const temporary = def.path === '';
     try {
-      if (!await slots.take(alive)) return failed('The request was stopped');
+      const group = crewRoot(w);
+      let got = false;
+      const take = async (live: () => boolean) => {
+        if (!await slots.take(() => alive() && live(), false, group)) return false;
+        if (!alive() || !live()) { slots.give(); return false; }
+        got = true;
+        const child = work.get(id);
+        if (child) child.held = true;
+        return true;
+      };
+      if (!d.agentControl && !await take(alive)) return failed('The request was stopped');
       try {
-        await d.runner.startDef(def, `${t.task}\n\nYour final answer goes back to ${w.agent.n}, not to Daniel.\n${crewLine(next)}`, { parent: c.jobId, onCreate: x => { id = x; ended = d.runner.waitEnd(x);
-          work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId, rank: next, tree, held: true }); changed(); } });
-      } catch (e) { if (id) release(id); else slots.give(); return failed((e as Error).message); }
+        await d.runner.startDef(def, `${t.task}\n\nYour final answer goes back to ${w.agent.n}, not to Daniel.\n${crewLine(next)}`, { parent: c.jobId, origin: 'crew',
+          title: t.role, requester: w.agent.n, ...(d.agentControl ? { beforeStart: take } : {}),
+          onCreate: x => { id = x; ended = d.runner.waitEnd(x);
+            work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId, rank: next, tree, held: got }); changed(); } });
+      } catch (e) { if (id) release(id); else if (got) slots.give(); return failed((e as Error).message); }
       const end = temporary ? await ended!.then(e => { release(id); return e; }) : await settle(id, ended!, def, w.channel, w.thread, w.hop, def.id);
       return end.outcome === 'done' ? { role: t.role, status: 'ok', answer: end.text?.trim() || '(no answer)' } : failed(end.detail ?? 'Stopped');
     } finally { if (temporary) subDefs.delete(def.id); }
+  }
+
+  function crewRoot(w: Work) {
+    while (w.parent && work.has(w.parent)) w = work.get(w.parent)!;
+    return w.job;
   }
 
   // Daniel's words, and only his, go out to Muse or Dot. An answer is read by Daniel and never wakes an agent.
@@ -417,11 +438,13 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       // While it waits it needs no running place; it gets one back before it reads the answers.
       const counted = w.sub;
       w.waits = (w.waits ?? 0) + 1;
+      d.agentControl?.waiting(c.jobId, true);
       if (w.held) { w.held = false; slots.give(); }
       const answers = await Promise.all(tasks.map(t => crewJob(c, w, next, t).catch(e => ({ role: t.role, status: 'error', reason: (e as Error).message }))));
       w.waits--;
       const needs = () => work.get(c.jobId) === w && !w.waits && !w.held;
-      if (counted && needs() && await slots.take(needs, true)) { if (needs()) w.held = true; else slots.give(); }
+      if (counted && needs() && await slots.take(needs, true, crewRoot(w))) { if (needs()) w.held = true; else slots.give(); }
+      if (!w.waits) d.agentControl?.waiting(c.jobId, false);
       return { status: 'ok', answers: answers.map(x => 'answer' in x ? { ...x, answer: trimAnswer(String(x.answer), tasks.length) } : x) };
     },
     // Job tools (agent-api.ts): any agent may use Comms; the job must be one Comms started, or one of the agent's own.
@@ -464,7 +487,8 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       track(new Promise<void>(r => { begun = r; }));   // idle() waits for the subagent to start, not for its answer
       try {
         await append({ channel: w.channel, from: w.agent.id, name: w.agent.n, text: `Started a subagent: ${role}`, thread: w.thread, sub: def.id, hop: w.hop, level: isLocal(w.agent) ? 'local' : 'cloud', job: c.jobId });
-        await d.runner.startDef(def, a.task, { parent: c.jobId, onCreate: x => { id = x; ended = d.runner.waitEnd(x); work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId }); changed(); } });
+        await d.runner.startDef(def, a.task, { parent: c.jobId, origin: 'comms', requester: w.agent.n,
+          onCreate: x => { id = x; ended = d.runner.waitEnd(x); work.set(x, { job: x, agent: def, channel: w.channel, thread: w.thread, hop: w.hop, sub: true, subs: 0, since: now().toISOString(), parent: c.jobId }); changed(); } });
         begun();
         const end = await settle(id, ended!, def, w.channel, w.thread, w.hop, def.id);
         return end.outcome === 'done' ? { status: 'ok', answer: end.text ?? '(no answer)' } : { status: 'error', reason: end.detail ?? `${role} stopped` };

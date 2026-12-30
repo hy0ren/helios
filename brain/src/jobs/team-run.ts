@@ -73,7 +73,7 @@ export function createTeamRuns(d: {
     try {
       const jobId = await d.runner.startDef(orchestrator, o.task, {
         overnight: !!overnight,
-        user, proj: team.name, onCreate: id => {
+        user, proj: team.name, origin: 'team', onCreate: id => {
           runs.set(id, { team, short, ws, user, root });
           mkdirSync(runsDir, { recursive: true, mode: 0o700 });
           writeFileSync(join(runsDir, `${id}.run.json`), JSON.stringify({ team: team.name, ws, user, root } satisfies Left), { mode: 0o600 });
@@ -133,7 +133,8 @@ export function createTeamRuns(d: {
     const slug = member.role.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const agent = def(`team-${run.short}-${slug}`, `${run.team.name} ${member.role}`, TOOL[member.model], run.ws,
       `You are the ${member.role} on the ${run.team.name} team, working in ${run.ws} (a copy of Daniel's project). Do what you're asked there, then answer with what you did.`, ['notify', 'ask_daniel']);
-    const id = await d.runner.startDef(agent, a.prompt, { user: run.user, parent: c.jobId, proj: run.team.name });
+    const id = await d.runner.startDef(agent, a.prompt, { user: run.user, parent: c.jobId, proj: run.team.name,
+      requester: c.agent.n, title: member.role });
     const end = await d.runner.waitEnd(id);
     return end.outcome === 'done' ? { status: 'ok', answer: end.text ?? '(no answer)' } : { status: 'error', reason: end.detail ?? `${member.role} stopped` };
   }

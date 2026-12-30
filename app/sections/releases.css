@@ -1,0 +1,16 @@
+.releases { overflow-wrap:anywhere; }
+.releases [data-release-status] { font-size:var(--t-lg); margin-block:0 20px }
+.releases p, .releases li { color:var(--ink-2); line-height:1.55; margin:4px 0 }
+.releases .release-auto { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px }
+.releases ui-switch { display:inline-flex; width:46px; flex:none; align-items:center; border-radius:var(--r-pill); padding:3px; background:var(--ink-3); cursor:pointer }
+.releases ui-switch-thumb { width:21px; height:21px; border-radius:50%; background:var(--void); }
+.releases ui-switch[data-checked] { background:var(--arc-hi); justify-content:end }
+.releases ui-switch:focus-visible { outline:2px solid var(--arc-hi); outline-offset:3px }
+.releases [data-release-actions] { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px }
+.releases h2,.releases h3 { margin:28px 0 12px }
+.releases h4 { margin:16px 0 6px }
+.releases .input { display:block; margin-top:8px; width:100%; min-height:44px }
+.releases ul { padding-left:20px }
+.releases .lrow-trail { font-variant-numeric:tabular-nums }
+@media(max-width:640px) { .releases .btn { min-height:44px } }
+[data-release-check]:disabled { opacity:1; color:var(--ink-2); cursor:progress }

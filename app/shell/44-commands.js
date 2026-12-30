@@ -91,6 +91,8 @@
     else { const tab = H.panel.tabs.list().find(t => t.active); if (tab) H.panel.tabs.close(tab.id); }
   },{key: mod+'+KeyW',when:() => workspace() || panel()});
   const shift = key => (mac ? 'Shift+Meta' : 'Control+Shift')+'+'+key;
+  add('favorite-page','Toggle current page favorite','Navigation',() => H.favorites.toggle(),{key:mac ? 'Alt+Meta+KeyF' : 'Control+Alt+KeyF',when:() => H.favorites?.canToggle()});
+  add('customize-dashboard','Customize dashboard','View',() => document.querySelector('[data-dashboard-open]')?.click(),{key:shift('KeyD'),when:() => H.current.section === 'command' && H.current.page === 'overview'});
   const closedChatTab = () => workspace() && H.workspace.canReopenTab();
   add('reopen-closed-tab','Reopen closed tab','Chats',() => {
     const preview = pane()?.reopenPreviewTab;

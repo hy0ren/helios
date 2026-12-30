@@ -7,7 +7,7 @@
     const label = [row.kind, row.source === row.kind ? '' : row.source, row.outcome, time(row.at)].filter(Boolean).join(' / ');
     const review = row.jobId && row.outcome === 'done' ? `<details data-job="${esc(row.jobId)}">
       <summary>${esc(row.feedback || 'Review result')}</summary>
-      <label>Correction or note<input class="input" maxlength="500" placeholder="Optional"></label>
+      <label>Correction or note<input class="input" maxlength="500" required placeholder="What did you verify?"></label>
       ${button('Accepted','accepted')}${button('Reverted','reverted')}
       <p>Records your decision. Files stay unchanged.</p></details>` : '';
     return `<article>${h.lrow(esc(row.title),esc(label),'',{href:row.href})}${review}</article>`;

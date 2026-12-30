@@ -38,6 +38,12 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Knowledge': 'cloud',
   'Watches': 'cloud',
   'System/Log': 'cloud',
+  'System/Missions': 'local',
+  'System/Intelligence': 'local',
+  'System/Meetings': 'local',
+  'System/Scenarios': 'local',
+  'System/Continuity': 'local',
+  'System/Monitoring': 'local',
 };
 
 const LEVELS = ['local', 'summary', 'cloud'];

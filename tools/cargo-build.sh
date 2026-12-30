@@ -16,3 +16,6 @@ trap 'rm -f "$tmp"' EXIT
 cp "$script_dir/target/release/$name" "$tmp"
 chmod 755 "$tmp"
 mv -f "$tmp" "$out_dir/$name"
+node_bin=/opt/homebrew/opt/node@24/bin/node
+if [[ ! -x "$node_bin" ]]; then node_bin=node; fi
+"$node_bin" "$script_dir/../release/status.mjs" "$(basename "$script_dir")" "$out_dir/$name"

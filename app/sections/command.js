@@ -80,7 +80,7 @@
   const SCRIPTS = [
     { heard: 'Move career fair prep to two and let Recruiter know.',
       reply: 'Done. Career fair prep is now at 2:00 PM on Zoom, and Recruiter has the new time.',
-      after: (el) => { S.fairMoved = true; const r = el.querySelector('.ov-right'); if (r) r.innerHTML = ovRight(); } },
+      after: (el) => { S.fairMoved = true; H.rerender(); } },
     { heard: 'What’s my long run this weekend?',
       reply: 'Nineteen miles on Saturday, with the last three at goal pace, 8:34 a mile. Take a gel every 40 minutes. Next week’s 20 is your longest before Dec 6.' }
   ];
@@ -112,7 +112,8 @@
     return h.panel('Agent city', '13 agents', body, { status: 'run', cls: 'ov-city', foot: `<a href="#/agents/city">Open Agent city</a>`,
       ai: `Agent city\n13 agents: ${w} working, ${q} waiting on you, ${n} scheduled${x ? ', ' + x + ' paused' : ''}. 107 runs in the last 24 hours, none failed.`, kind: 'building' });
   }
-  function ovLeft() { return ovNeeds() + ovRunning() + ovCity(); }
+  const ovWidget = (id, html) => html.replace('<section ', `<section data-widget="${id}" `);
+  function ovLeft() { return ovWidget('needs', ovNeeds()) + ovWidget('running', ovRunning()) + ovWidget('city', ovCity()); }
   function ovStatus() {
     const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'], w = workingCount(), jn = JOBS.filter(j => effSt(j) === 'run').length;
     const word = words[w] || String(w), jword = (words[jn] || String(jn)).toLowerCase();
@@ -134,9 +135,9 @@
       `<div class="item" tabindex="0" data-person="marcus"${h.ai('Marcus Lee\nCollege and Gym crew. Birthday Fri Oct 23. Last seen 5 weeks ago (Sep 15, coffee at Blue Bottle). New fintech job in Austin, training for his first half marathon.', 'person', 'Plan his birthday')}>` +
       `<div class="t">Marcus Lee</div><div class="s">Birthday Friday. You haven’t seen him in 5 weeks.</div><div class="s ov-seen">Last seen Sep 15, coffee at Blue Bottle</div></div>` +
       `<div class="ov-pbtn">${h.button('Draft a message', { attrs: 'data-act="draft-marcus"' })}</div>`;
-    return h.panel('Today', '3 events', today, { foot: `<a href="#/briefing/today">Open today’s briefing</a>` }) +
-      h.panel('Markets', 'Oct 19 close', markets, { cls: 'ov-fill' }) +
-      h.panel('People', '1 birthday<span class="ov-hide-800"> this week</span>', people);
+    return ovWidget('today', h.panel('Today', '3 events', today, { foot: `<a href="#/briefing/today">Open today’s briefing</a>` })) +
+      ovWidget('markets', h.panel('Markets', 'Oct 19 close', markets, { cls: 'ov-fill' })) +
+      ovWidget('people', h.panel('People', '1 birthday<span class="ov-hide-800"> this week</span>', people));
   }
 
   /* readouts on the outer ring: top, bottom and the four diagonals (angle in degrees, clockwise from 12) */
@@ -176,7 +177,7 @@
     const city = h.panel('Agent city', `${a.all} agents`, (a.w || a.q ? h.strip({ w: a.w, q: a.q, n: a.n + a.p }) : '') +
       `<div class="ov-legend"><div class="w"><b class="num">${a.w}</b>working</div><div class="q"><b class="num">${a.q}</b>waiting</div><div><b class="num">${a.n}</b>${a.p ? `scheduled, ${a.p} paused` : 'scheduled'}</div></div>`,
       { status: a.q ? 'you' : a.w ? 'run' : 'off', cls: 'ov-city', foot: '<a href="#/agents/city">Open Agent city</a>' });
-    return needs + running + city;
+    return ovWidget('needs', needs) + ovWidget('running', running) + ovWidget('city', city);
   }
   function liveRight() {
     const evs = todayEvents(), due = dueFriends();
@@ -184,9 +185,9 @@
       : h.empty('Nothing on your calendar today.');
     const people = due.length ? due.map(({ p, over }) => `<div class="item" tabindex="0"${h.ai(`${p.name}\n${p.circle}. Last ${p.verb || 'talked'} ${p.last}, ${over} days past your ${p.cadence}-day cadence.`, 'person')}><div class="t">${esc(p.name)}</div><div class="s">${over} days past your ${p.cadence}-day catch-up</div></div>`).join('')
       : h.empty('Everyone is within their catch-up rhythm.');
-    return h.panel('Today', `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { foot: '<a href="#/briefing/today">Open today’s briefing</a>' }) +
-      H.markets.shell() +
-      h.panel('People', due.length ? `${due.length} to catch up with` : 'All caught up', people, { foot: '<a href="#/pillars/social%3AFriendship">Open Social</a>' });
+    return ovWidget('today', h.panel('Today', `${evs.length} ${evs.length === 1 ? 'event' : 'events'}`, today, { foot: '<a href="#/briefing/today">Open today’s briefing</a>' })) +
+      ovWidget('markets', H.markets.shell()) +
+      ovWidget('people', h.panel('People', due.length ? `${due.length} to catch up with` : 'All caught up', people, { foot: '<a href="#/pillars/social%3AFriendship">Open Social</a>' }));
   }
   function liveReadouts() {
     const hl = H.conn.health, a = liveAgents(), next = todayEvents().filter(e => !e.allDay && e.s > new Date().getHours() * 60 + new Date().getMinutes())[0];
@@ -217,13 +218,86 @@
     if (hr < 18) return 'Good afternoon, Daniel';
     return 'Good evening, Daniel';
   }
+  const WIDGETS = [['needs','Needs you'],['running','Running now'],['city','Agent city'],['today','Today'],['markets','Markets'],['people','People']];
+  const layoutKey = 'helios.dashboard.layouts';
+  const defaults = () => WIDGETS.map(([id], i) => ({ id, side: i < 3 ? 'left' : 'right', visible: true, tall: false }));
+  function readLayouts() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(layoutKey)); } catch (_) {}
+    const layouts = Array.isArray(saved?.layouts) ? saved.layouts.filter(x => typeof x?.name === 'string' && x.name.length > 0 && x.name.length <= 40).slice(0, 12) : [];
+    if (!layouts.length) return { active: 'Personal', layouts: [{ name: 'Personal', items: defaults() }] };
+    layouts.forEach(layout => {
+      const input = Array.isArray(layout.items) ? layout.items : [];
+      const unique = input.filter((x, i) => WIDGETS.some(([id]) => id === x?.id) && input.findIndex(y => y?.id === x.id) === i);
+      layout.items = defaults().map(fallback => {
+        const item = unique.find(x => x.id === fallback.id) || fallback;
+        return { id: fallback.id, side: item.side === 'right' ? 'right' : 'left', visible: item.visible !== false, tall: item.tall === true };
+      }).sort((a,b) => {
+        const rank = id => { const i = unique.findIndex(x => x.id === id); return i < 0 ? WIDGETS.length : i; };
+        return rank(a.id) - rank(b.id);
+      });
+    });
+    return { active: layouts.some(x => x.name === saved.active) ? saved.active : layouts[0].name, layouts };
+  }
+  function dashboardEditor() {
+    return `<ui-collapsible class="ov-custom"><ui-collapsible-trigger><button type="button" class="btn sm" data-dashboard-open>Customize dashboard</button></ui-collapsible-trigger>` +
+      `<ui-collapsible-panel hidden><div class="ov-editor"><div class="ov-workspaces"><label>Workspace layout <select class="input" data-dashboard-profile></select></label>` +
+      `<label>New workspace name <input class="input" data-dashboard-name maxlength="40" placeholder="Work"></label>` +
+      `<button type="button" class="btn sm" data-dashboard-action="create">Create layout</button><button type="button" class="btn sm" data-dashboard-action="delete">Delete layout</button>` +
+      `<button type="button" class="btn sm" data-dashboard-action="reset">Reset layout</button></div><p>Layouts are saved on this device. Show, move, and resize displays for each workspace.</p>` +
+      `<div class="ov-widget-list"></div><p class="ov-layout-status" role="status" aria-live="polite"></p></div></ui-collapsible-panel></ui-collapsible>`;
+  }
+  function mountDashboard(el) {
+    const state = readLayouts(), root = el.querySelector('.ov-custom'), list = root.querySelector('.ov-widget-list'), profile = root.querySelector('[data-dashboard-profile]');
+    const current = () => state.layouts.find(x => x.name === state.active);
+    const save = () => { try { localStorage.setItem(layoutKey, JSON.stringify(state)); } catch (_) { root.querySelector('[role=status]').textContent = 'Layout changed for this visit; storage is unavailable.'; } };
+    const label = id => WIDGETS.find(x => x[0] === id)[1];
+    function apply() {
+      const nodes = new Map([...el.querySelectorAll('[data-widget]')].map(n => [n.dataset.widget,n]));
+      current().items.forEach(item => {
+        const node = nodes.get(item.id); if (!node) return;
+        node.hidden = !item.visible; node.classList.toggle('ov-widget-tall', item.tall);
+        el.querySelector('.ov-' + item.side).append(node);
+      });
+    }
+    function paint(focusId, focusAction) {
+      profile.innerHTML = state.layouts.map(x => `<option value="${esc(x.name)}"${x.name === state.active ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+      root.querySelector('[data-dashboard-action="delete"]').disabled = state.layouts.length === 1;
+      const items = current().items;
+      list.innerHTML = items.map((item, i) => `<div class="ov-widget-row"><b>${esc(label(item.id))}</b><span>${item.side === 'left' ? 'Left' : 'Right'} · ${item.tall ? 'Tall' : 'Standard'}</span><div>` +
+        `<button type="button" class="btn sm" data-dashboard-action="visible" data-widget-id="${item.id}" aria-label="${item.visible ? 'Remove' : 'Add'} ${esc(label(item.id))}">${item.visible ? 'Remove' : 'Add'}</button>` +
+        `<button type="button" class="btn sm" data-dashboard-action="up" data-widget-id="${item.id}" aria-label="Move ${esc(label(item.id))} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
+        `<button type="button" class="btn sm" data-dashboard-action="down" data-widget-id="${item.id}" aria-label="Move ${esc(label(item.id))} down"${i === items.length - 1 ? ' disabled' : ''}>↓</button>` +
+        `<button type="button" class="btn sm" data-dashboard-action="side" data-widget-id="${item.id}" aria-label="Move ${esc(label(item.id))} to ${item.side === 'left' ? 'right' : 'left'}">${item.side === 'left' ? 'Move right' : 'Move left'}</button>` +
+        `<button type="button" class="btn sm" data-dashboard-action="size" data-widget-id="${item.id}" aria-label="Make ${esc(label(item.id))} ${item.tall ? 'standard height' : 'tall'}">${item.tall ? 'Standard' : 'Tall'}</button></div></div>`).join('');
+      if (focusId && focusAction) list.querySelector(`[data-widget-id="${focusId}"][data-dashboard-action="${focusAction}"]:not(:disabled)`)?.focus();
+      apply();
+    }
+    profile.addEventListener('change', () => { state.active = profile.value; save(); paint(); });
+    root.addEventListener('click', e => {
+      const button = e.target.closest('[data-dashboard-action]'); if (!button) return;
+      const action = button.dataset.dashboardAction, id = button.dataset.widgetId, items = current().items, i = items.findIndex(x => x.id === id), item = items[i];
+      if (action === 'create') {
+        const input = root.querySelector('[data-dashboard-name]'), name = input.value.trim(), status = root.querySelector('[role=status]');
+        if (!name || state.layouts.some(x => x.name.toLocaleLowerCase() === name.toLocaleLowerCase()) || state.layouts.length >= 12) { status.textContent = 'Enter a unique workspace name (up to 12 layouts).'; return; }
+        state.layouts.push({ name, items: current().items.map(x => ({...x})) }); state.active = name; input.value = ''; status.textContent = `Created ${name}.`;
+      } else if (action === 'delete') { state.layouts = state.layouts.filter(x => x.name !== state.active); state.active = state.layouts[0].name; }
+      else if (action === 'reset') current().items = defaults();
+      else if (item && action === 'visible') item.visible = !item.visible;
+      else if (item && action === 'size') item.tall = !item.tall;
+      else if (item && action === 'side') item.side = item.side === 'left' ? 'right' : 'left';
+      else if (item && (action === 'up' || action === 'down')) { const j = i + (action === 'up' ? -1 : 1); if (j >= 0 && j < items.length) [items[i],items[j]] = [items[j],items[i]]; }
+      save(); paint(id, action);
+    });
+    paint();
+  }
   const overview = {
     live: true,
     render() {
       const now = new Date();
       const clock = H.live ? `<div class="ov-clock"><b class="num">${hm(now.getHours() * 60 + now.getMinutes())}</b><span>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div>`
         : `<div class="ov-clock"><b class="num">9:52 AM</b><span>Tuesday, October 20, 2026</span></div>`;
-      return h.pageHead(ovGreeting(now), `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) +
+      return h.pageHead(ovGreeting(now), `<span class="ov-status">${H.live ? liveStatus() : ovStatus()}</span>`, (H.weather ? H.weather.slot() : '') + clock) + dashboardEditor() +
         `<div class="ov-deck">` +
           `<div class="ov-col ov-left">${H.live ? liveLeft() : ovLeft()}</div>` +
           `<section class="ov-console" aria-label="Talk to Helios" data-state="idle">` +
@@ -241,6 +315,7 @@
     },
     mount(el) {
       const $ = (s) => el.querySelector(s);
+      mountDashboard(el);
       const stage = $('.ov-stage'), ring = $('.ov-ring'), mic = $('.ov-mic'), who = $('.ov-who'), cap = $('.ov-cap'),
         hint = $('.ov-hint'), stateT = $('.ov-state-t'), level = $('.ov-level'), orbC = $('.ov-orb'), con = $('.ov-console');
       mic.addEventListener('mousedown', e => e.preventDefault());   /* a click never takes focus, so no focus mark appears on the next key */
@@ -379,8 +454,7 @@
         if (act === 'review') reviewApps();
         else if (act === 'approve') approveMcp(() => {
           if (!alive) return;
-          $('.ov-left').innerHTML = ovLeft();
-          $('.ov-status').textContent = ovStatus();
+          H.rerender();
         });
         else if (act === 'draft-marcus') H.openMiniChat({ anchor: el.querySelector('[data-person="marcus"]'), question: 'Draft a text' });
       });

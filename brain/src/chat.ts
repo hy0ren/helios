@@ -430,6 +430,6 @@ export function createChatService(deps: Dependencies) {
     hub.subs.add(fn); return () => { hub.subs.delete(fn); };
   }
   const stop = (id: string) => { const c = active.get(id); c?.abort(); return !!c; };
-  return { stream, follow, stop, close: async () => { closed = true; for (const c of active.values()) c.abort(); await Promise.all([...pending]); } };
+  return { stream, follow, stop, busy: () => pending.size > 0, close: async () => { closed = true; for (const c of active.values()) c.abort(); await Promise.all([...pending]); } };
 }
 export type ChatService = ReturnType<typeof createChatService>;

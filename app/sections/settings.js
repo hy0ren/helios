@@ -4,7 +4,7 @@
   const H = window.Helios, h = H.h, esc = h.esc;
   const VOICES = [['af_heart', 'Heart'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['am_adam', 'Adam'], ['am_michael', 'Michael'], ['bf_emma', 'Emma (British)'], ['bm_george', 'George (British)']];
   const LEVEL = { local: 'Stays on this Mac', summary: 'Cloud sees a local summary only', cloud: 'Cloud models can read it' };
-  const THEMES = [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Follows the clock']];
+  const THEMES = window.HeliosTheme.options;
   const S = { models: null, agentModels: null, voice: null, privacy: null, health: null, instructions: null, keys: null, remote: null, tokens: null, devices: null, passkeys: null };
   const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health',
     instructions: '/api/settings/instructions', keys: '/api/settings/keys', remote: '/api/settings/remote', tokens: '/api/ingest-tokens', devices: '/api/devices', passkeys: '/api/passkeys' };
@@ -159,7 +159,9 @@
     return h.lrow('Reduce motion', `Follows your Mac’s setting: ${on ? 'on' : 'off'}`, '');
   }
   function aboutRows(hl) {
-    return h.lrow('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) +
+    return h.lrow('Releases and updates', hl.build?.number ? 'Release #'+hl.build.number : hl.build ? 'Development after release #'+hl.build.latest : 'Check versions on this Mac',
+      h.button('About Helios',{size:'sm',attrs:'data-set-act="releases"'})) +
+      h.lrow('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) +
       h.lrow('Running since', '', hl.brainStartedAt ? esc(new Date(hl.brainStartedAt).toLocaleString()) : 'Unknown') +
       h.lrow('Data location', 'Plain files you can open in Obsidian any time.', '~/Helios/Vault');
   }
@@ -184,6 +186,11 @@
     const line = (label, value) => `${label}: ${value}`;
     return ['Helios diagnostics',
       line('Helios version', hl.version || 'unknown'),
+      line('Release', hl.build?.number || 'development'),
+      line('Source', hl.build?.revision?.slice(0,12) || 'unknown'),
+      line('Uncommitted changes', hl.build?.dirty ?? 'unknown'),
+      line('UI build', H.build?.components?.ui?.slice(0,12) || 'unknown'),
+      line('Brain build', hl.build?.components?.brain?.slice(0,12) || 'unknown'),
       line('Running since', hl.brainStartedAt || 'unknown'),
       line('Internet', hl.internet === false ? 'offline' : 'online'),
       line('Restart waiting', hl.restartNeeded ? 'yes' : 'no'),
@@ -362,6 +369,7 @@
     const apply = (c, value) => {
       const [kind, field] = c.dataset.set.split(':');
       if (kind === 'theme') window.HeliosTheme.set(value);
+      else if (kind === 'density') window.HeliosTheme.setDensity(value);
       else if (kind === 'p') { H.prefs.set(field, value); H.toast('Saved'); }
       else if (kind === 'm' || kind === 'v') save(c, kind, field, field === 'speed' ? Number(value) : value);
     };
@@ -406,6 +414,7 @@
       const b = e.target.closest('[data-set-act]'); if (!b) return;
       if (b.dataset.setAct === 'signout') H.signOut();
       else if (b.dataset.setAct === 'retry') { b.disabled = true; b.textContent = 'Loading…'; loadAll(); }
+      else if (b.dataset.setAct === 'releases') { H.closeSettings(); H.navigate('command','about'); }
       else if (b.dataset.setAct === 'diagnostics') copyDiagnostics();
       else if (b.dataset.setAct === 'instructions') saveInstructions(b);
       else if (b.dataset.setAct === 'connectors') H.navigate('connectors', 'linked');
@@ -442,7 +451,8 @@
     personalization: { title: 'Personalization', body: () =>
       h.group('Custom instructions', instructionsBlock(), { sub: 'What Helios should know about you and how it should answer. Added to every chat, on every model, including cloud models, so keep private details out.' }) },
     appearance: { title: 'Appearance', body: () =>
-      h.group('Display', h.lrow('Theme', 'Helios is dark, Luna darker for night, Apollo light for day. Auto follows the clock.', themes()) + motionRow()) +
+      h.group('Display', h.lrow('Theme', 'Choose a palette, or let Auto follow the clock.', themes()) +
+        h.lrow('Density', 'Adjust spacing in lists and sections.', seg('density', window.HeliosTheme.densities, window.HeliosTheme.getDensity(), 'Density')) + motionRow()) +
       h.group('Diffs and pull requests',
         h.lrow('Colorblind-friendly diff colors', 'Use blue for additions and orange for removals.',
           preferenceSwitch('gitColorblindDiff','Colorblind-friendly diff colors')) +

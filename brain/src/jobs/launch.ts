@@ -3,7 +3,7 @@ import type { AgentDef, AgentTool } from '../agents.ts';
 
 export interface McpCommand { command: string; args: string[] }
 export interface LaunchSpec { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; input: string; files: Record<string, string> }
-export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string };
+export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string; check?: 'passed' | 'failed' };
 
 // Agents on Claude or Codex run as helios-agent; agents on local models as helios-agent-local, whose workspaces (holding
 // local-only data) and job tokens the cloud agents' user can't read. The token and URL travel in the environment
@@ -75,6 +75,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
 }
 
 const short = (s: string) => (s.length > 120 ? s.slice(0, 117) + '…' : s);
+const TEST_COMMAND = /^(?:(?:npm test|node --test|cargo test|python3? -m (?:pytest|unittest)|pytest|go test)(?:[ \w./@*=-]+)?)$/;
 function step(name: string, input: any): [string, string[]] {
   const path = typeof input?.file_path === 'string' ? input.file_path : typeof input?.filePath === 'string' ? input.filePath : typeof input?.path === 'string' ? input.path : undefined;
   const arg = path ?? [input?.command, input?.pattern, input?.url, input?.query].find(v => typeof v === 'string') ?? '';
@@ -98,7 +99,12 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
   if (target === 'codex') {
     const item = e.item;
     if (e.type === 'item.completed' && item) {
-      if (item.type === 'command_execution') return { steps: [[short(`Ran ${item.command ?? ''}`), []]] };
+      if (item.type === 'command_execution') {
+        const raw = typeof item.command === 'string' ? item.command.trim() : '';
+        const command = raw.match(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc ['"]([^'"]+)['"]$/)?.[1] ?? raw;
+        const check = Number.isInteger(item.exit_code) && TEST_COMMAND.test(command) ? (item.exit_code === 0 ? 'passed' : 'failed') : undefined;
+        return { steps: [[short(`Ran ${raw}`), []]], ...(check ? { check } : {}) };
+      }
       if (item.type === 'file_change') { const paths = (item.changes ?? []).map((c: any) => c.path).filter((p: unknown) => typeof p === 'string'); return { steps: [[short(`Edited ${paths.join(', ')}`), paths]] }; }
       if (item.type === 'mcp_tool_call') return { steps: [[`${item.server}.${item.tool}`, []]] };
       if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]] };

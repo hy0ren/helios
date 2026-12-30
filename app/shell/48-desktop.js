@@ -2,7 +2,7 @@
 (function () {
   const H = window.Helios, desktop = window.heliosDesktop;
   if (!desktop) return;
-  if (desktop.onMenu) desktop.onMenu(command => H.commands.runMenu(command));
+  if (desktop.onMenu) desktop.onMenu(command => command === 'check-updates' ? H.navigate('command','about') : H.commands.runMenu(command));
   function sync() {
     const current = H.current || {}, panel = H.panel && H.panel.selection ? H.panel.selection() : {};
     let selected = panel;

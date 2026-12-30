@@ -1,5 +1,6 @@
 {
   "name": "helios",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -7,6 +8,9 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=4 \"brain/test/**/*.test.ts\"",
+    "release:prepare": "node desktop/build-app.mjs --prepare",
+    "release:status": "node tools/release/build.mjs",
+    "release:promote": "node tools/release/promote.mjs",
     "build:app": "python3 app/assemble.py --out app/dist/index.html",
     "build:pdf-preview": "bash tools/pdf-preview/build.sh",
     "start": "node brain/src/main.ts",

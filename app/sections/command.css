@@ -6,6 +6,18 @@
 .sec-command.view-overview .page-head .sub{max-width:62ch}
 /* the Overview greeting is the one big headline (30-34px) */
 .sec-command.view-overview .page-head h1{font-size:clamp(30px,2.4vw,36px);line-height:1.05;letter-spacing:-.025em}
+.sec-command .ov-custom{display:block;flex:none;margin-bottom:8px}
+.sec-command .ov-editor{max-width:880px;padding:12px 0 18px;color:var(--ink-2);font-size:var(--t-sm)}
+.sec-command .ov-editor p{margin:8px 0}
+.sec-command .ov-workspaces,.sec-command .ov-widget-row>div{display:flex;align-items:end;flex-wrap:wrap;gap:6px}
+.sec-command .ov-workspaces label{display:grid;gap:4px;min-width:140px}
+.sec-command .ov-workspaces .input{height:32px}
+.sec-command .ov-widget-row{display:grid;grid-template-columns:minmax(100px,1fr) 100px minmax(0,auto);align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.sec-command .ov-widget-row b{color:var(--ink)}
+.sec-command .ov-widget-tall{min-height:180px!important}
+.sec-command .ov-col>.mfd[hidden]{display:none}
+.sec-command.view-overview:has(.ov-custom[data-open]){height:auto;min-height:100%}
+@container main (max-width:700px){.sec-command .ov-widget-row{grid-template-columns:minmax(0,1fr) auto}.sec-command .ov-widget-row>div{grid-column:1/-1}}
 .sec-command .ov-clock{text-align:right;white-space:nowrap}
 .sec-command .ov-clock b{display:block;font:500 var(--t-2xl)/1.05 var(--num);letter-spacing:-.025em;color:var(--ink)}
 .sec-command .ov-clock span{display:block;margin-top:4px;font-size:var(--t-sm);color:var(--ink-2)}

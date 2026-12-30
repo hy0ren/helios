@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { updateActions } from './update-actions.mjs';
 import { createCompanion, companionAsset, preload } from './companion.mjs';
 import { registerApprovals } from './approve.mjs';
 import { installMenu } from './menu.mjs';
@@ -339,6 +340,7 @@ else {
       cb({ cancel: !trusted });
     });
     protocol.handle('helios', async req => (isBrain(req.url) && (await startupAsset(req) || await companionAsset(req))) || toBrain(req));
+    updateActions({app,dialog,ipcMain,isMainPage,ownSocket,socket:SOCKET});
     ipcMain.handle('helios:open-project', openProject);
     ipcMain.handle('helios:choose-project-folder', event => chooseProjectFolder(event));
     ipcMain.handle('helios:import-workspace', event => chooseProjectFolder(event, true));

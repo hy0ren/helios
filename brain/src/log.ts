@@ -22,6 +22,14 @@ export interface HeliosEvent {
   source?: 'agent'|'job'|'connector'|'system'; by?: string; // notify: who it came from; agent jobs: the agent's name
   proj?: string; needs?: 'claude'|'codex'; prog?: string; // agent jobs: project, required target, progress line
   approvalId?: string; // approval: the request it belongs to (detail stays the action detail)
+  execution?: {
+    origin?: 'job' | 'comms' | 'crew' | 'delegated' | 'team' | 'overnight' | 'watch';
+    parent?: string; parentAttempt?: number; requestedByJob?: string; requester?: string; scope?: string; paths?: string[]; blockedBy?: string;
+    started?: true; attempt?: number; interrupted?: true;
+    passed?: number; failed?: number;
+    toolSteps?: number;
+    limit?: 'runtime' | 'steps' | 'repeats';
+  };
 }
 
 export class EventLog {

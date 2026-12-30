@@ -44,7 +44,7 @@
     H.popMenu(b, items, (it) => {
       if (it.id !== '_theme') { H.navigate(it.id); return; }
       /* same choices as the rail's avatar menu, which is hidden on a phone */
-      H.popMenu(b, ['helios', 'luna', 'apollo', 'auto'].map(id => ({ id, label: T.NAMES[id], checked: T.get() === id })), (t) => {
+      H.popMenu(b, T.options.map(([id, sub]) => ({ id, sub, label: T.NAMES[id], checked: T.get() === id })), (t) => {
         T.set(t.id);
         H.toast(t.id === 'auto' ? `Theme follows the clock: ${T.NAMES[T.resolved()]} now` : `Switched to ${t.label}`);
       });

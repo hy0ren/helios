@@ -6,7 +6,20 @@
   'use strict';
   /* The web font arrives after the page is up: a slow or blocked connection must never hold Helios back. */
   addEventListener('load', () => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@400;500;600&display=swap'; document.head.append(l); }, { once: true });
-  const KEY = 'helios.theme', NAMES = { helios: 'Helios', luna: 'Luna', apollo: 'Apollo', auto: 'Auto' };
+  const KEY = 'helios.theme', NAMES = { helios: 'Helios', luna: 'Luna', amoled: 'AMOLED', apollo: 'Apollo', auto: 'Auto' };
+  const options = [['helios', 'Dark flight deck'], ['luna', 'Darker for night'], ['amoled', 'True black'], ['apollo', 'Light for day'], ['auto', 'Follows the clock']];
+  const densities = [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']];
+  const DENSITY_KEY = 'helios.density';
+  let density = 'comfortable';
+  try { density = localStorage.getItem(DENSITY_KEY) || density; } catch (_) {}
+  if (!densities.some(([id]) => id === density)) density = 'comfortable';
+  const setDensity = value => {
+    if (!densities.some(([id]) => id === value)) return;
+    density = value;
+    document.documentElement.dataset.density = value;
+    try { localStorage.setItem(DENSITY_KEY, value); } catch (_) {}
+  };
+  document.documentElement.dataset.density = density;
   /* Auto: Apollo through the day, Helios in the evening, Luna late at night, by the local clock */
   const byClock = (d) => { const h = d.getHours(); return h >= 7 && h < 18 ? 'apollo' : h >= 18 && h < 22 ? 'helios' : 'luna'; };
   const peek = () => new URLSearchParams((location.hash.split('?')[1]) || '').get('theme');
@@ -39,9 +52,9 @@
   const heliosLettering = lettering && lettering.innerHTML;
   function updateWordmark(t) {
     if (!lettering) return;
-    title.setAttribute('aria-label', NAMES[t].toUpperCase());
+    title.setAttribute('aria-label', t === 'amoled' ? 'HELIOS' : NAMES[t].toUpperCase());
     logo.setAttribute('viewBox', t === 'apollo' ? '0 0 141 24' : t === 'luna' ? '21 0 95 24' : '0 0 124 24');
-    lettering.innerHTML = t === 'helios' ? heliosLettering : wordmarks[t].map(d => `<path fill-rule="evenodd" d="${d}"/>`).join('');
+    lettering.innerHTML = t === 'helios' || t === 'amoled' ? heliosLettering : wordmarks[t].map(d => `<path fill-rule="evenodd" d="${d}"/>`).join('');
   }
   function apply() {
     const t = resolved();
@@ -66,7 +79,8 @@
   setInterval(apply, 60000);
   window.addEventListener('hashchange', apply);
   window.HeliosTheme = {
-    NAMES, byClock, resolved, set,
+    NAMES, options, densities, byClock, resolved, set, setDensity,
+    getDensity: () => density,
     get: () => choice,
     css: (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   };

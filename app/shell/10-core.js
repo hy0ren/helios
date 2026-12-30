@@ -314,9 +314,11 @@
       { id: 'knowledge', label: 'Offline knowledge', icon: 'book' },
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
       { id: 'log', label: 'Activity log', icon: 'history' },
+      { id: 'missions', label: 'Mission control', icon: 'reticle' },
       { id: 'timeline', label: 'Timeline', icon: 'activity' },
       { id: 'trash', label: 'Trash', icon: 'trash' },
-      { id: 'usage', label: 'Usage', icon: 'chart' }
+      { id: 'usage', label: 'Usage', icon: 'chart' },
+      { id: 'about', label: 'About Helios', icon: 'book' }
     ] },
     /* cls: chat transcripts reuse Command center's styles */
     { id: 'chats', label: 'Chats', icon: 'message', def: 'chat-print', cls: 'sec-command', tree: [
@@ -399,6 +401,7 @@
         { id: 'b-research', label: 'Research lab', icon: 'building', kind: 'building' },
         { id: 'b-hq', label: 'Helios HQ', icon: 'building', kind: 'building', badge: { text: 'Needs you', tone: 'need', label: '4 agents: Sync is waiting on you, Librarian working, Herald and Triage scheduled' } }
       ] },
+      { id: 'control', label: 'Agent control', icon: 'grid' },
       { id: 'activity', label: 'Live activity', icon: 'activity' },
       { id: 'schedules', label: 'Schedules', icon: 'clock' }
     ] },
@@ -684,7 +687,7 @@
         if (settingsDlg.open) return; // A queued close may arrive after Settings reopened.
         if (H.current.section === 'settings') H.closeSettings();
         /* opened with no focused trigger (palette, menu): keyboard focus lands on the page, not the body */
-        requestAnimationFrame(() => { if (document.activeElement === document.body) { const m = $('#main-scroll'); m.tabIndex = -1; m.focus({ preventScroll: true }); } });
+        requestAnimationFrame(() => { if (document.activeElement === document.body) { const m = $('#main-scroll'); m.focus({ preventScroll: true }); } });
       });
       settingsDlg.addEventListener('mousedown', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
     }
@@ -761,7 +764,7 @@
     treeSec = sec.id;
     $('#side-name').textContent = sec.label;
     closeFind();
-    tree.innerHTML = sec.tree.map(n => nodeHtml(sec, n)).join('');
+    tree.innerHTML = (H.favorites ? H.favorites.html() : '') + sec.tree.map(n => nodeHtml(sec, n)).join('');
     if (fade && H.motion) H.motion.animate(tree, [
       { opacity: .3, transform: 'translateX(-4px)' },
       { opacity: 1, transform: 'translateX(0)' }
@@ -798,6 +801,14 @@
   }
   function markCurrent(reveal) {
     const { section: sid, page } = H.current;
+    const favoriteButton = $('#tree [data-favorite-current]');
+    if (favoriteButton && H.favorites) {
+      favoriteButton.disabled = !H.favorites.canToggle();
+      favoriteButton.setAttribute('aria-label', (H.favorites.contains() ? 'Remove current page from favorites' : 'Add current page to favorites'));
+    }
+    $$('#tree [data-favorite-section]').forEach(row => {
+      row.toggleAttribute('data-current', row.dataset.favoriteSection === sid && row.dataset.favoritePage === page);
+    });
     $$('#rail .rail-btn[data-sec]').forEach(b => {
       if (b.dataset.sec === sid) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
@@ -1350,7 +1361,7 @@
         menu(b, [{ label: 'Settings', icon: 'settings' }, { label: 'Theme', icon: 'moon', sub: now }, { label: 'Sign out', icon: 'user', disabled: !H.live || !!window.heliosDesktop }], (it) => {
           if (it.label !== 'Theme') { if (it.label === 'Settings') H.openSettings(); else if (it.label === 'Sign out') H.signOut(); return; }
           /* the themes, as a second menu on the same button */
-          menu(b, [['helios', 'Dark, the flight deck'], ['luna', 'Darker, for night'], ['apollo', 'Light, for day'], ['auto', 'Apollo by day, Helios at dusk, Luna at night']]
+          menu(b, T.options
             .map(([id, sub]) => ({ id, label: T.NAMES[id], sub, checked: T.get() === id })), (t) => {
             T.set(t.id);
             H.toast(t.id === 'auto' ? `Theme follows the clock: ${T.NAMES[T.resolved()]} now` : `Switched to ${t.label}`);
@@ -1391,6 +1402,7 @@
     });
     $('#tree').addEventListener('dragend', () => { H.draggedProjectChat = ''; });
     $('#tree').addEventListener('click', (e) => {
+      if (e.target.closest('[data-favorite-current]')) { H.favorites?.toggle(); return; }
       const fold = e.target.closest('.tree-ghead, .t-toggle');
       if (fold) { setOpen(fold, fold.getAttribute('aria-expanded') !== 'true'); return; }
       const add = e.target.closest('[data-add]');

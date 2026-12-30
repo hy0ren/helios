@@ -97,3 +97,12 @@
   .ph-tab[aria-current="page"]{color:var(--arc-hi)}
   .ph-tab[aria-current="page"] .ph-ic{background:var(--arc-wash)}
 }
+@media(max-width:1099px){
+  .sec-agents .page-head{flex-wrap:wrap}
+  .sec-agents .page-head .actions{flex-wrap:wrap;max-width:100%}
+  .sec-agents .bd-win{min-width:0;width:100%}
+}
+@media(max-width:639px){
+  .sec-briefing.view-calendar .cal-main .mfd-actions{flex-wrap:wrap;min-width:0;margin-left:0}
+  .sec-agents .bd-ctl{flex-wrap:wrap}
+}

@@ -23,6 +23,8 @@ import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
 import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
+import { createMissions, MissionError } from './missions.ts';
+import type { AgentControl } from './agent-control.ts';
 import type { Overnight } from './jobs/overnight.ts';
 import { foldJobs, isAgentJob } from './jobs/store.ts';
 import { activityReport, searchActivity, recommendAgents } from './activity.ts';
@@ -109,6 +111,7 @@ export interface Deps {
   agents?: Agents;
   city?: City;
   overnight?: Overnight;
+  agentControl?: AgentControl;
   watches?: import('./watches.ts').Watches & { agents(): { id: string; label: string; local: boolean }[] };
   runner?: Runner;
   comms?: Comms;
@@ -118,6 +121,8 @@ export interface Deps {
   schedule?: () => unknown[];
   hub?: { sync: Hub; importAll(items?: string[]): Promise<object>; refresh(): Promise<void> };
   setupCode?: string; // required for the first passkey once the helios-agent user exists
+  build?: {number:number|null;revision:string|null;source:string;dirty:boolean|null;latest:number}|null;
+  releases?: () => Promise<unknown>;
   probe?: Probe; heartbeatMs?: number; version?: string; now?: () => number;
 }
 
@@ -195,7 +200,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const send = (type: string) => broadcast('data', { type });
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
   deps.comms?.onChange(() => send('comms'));
-  const health = createHealth(deps.probe ?? realProbe, deps.version ?? '0.0.0', undefined, deps.codeDir, deps.lifecycle);
+  const health = createHealth(deps.probe ?? realProbe, deps.version ?? 'unavailable', undefined, deps.codeDir, deps.lifecycle);
+  const missions = createMissions(deps.vault,deps.overnight);
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
@@ -634,6 +640,35 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       return json(res, 404, { error: 'Not found' });
     }
+    if (path === '/api/missions') {
+      res.setHeader('cache-control','no-store');
+      try {
+        if (req.method==='GET') return json(res,200,await missions.list());
+        if (req.method==='POST') return json(res,200,await missions.apply(await body(req,65536)));
+        return json(res,405,{error:'Method not allowed'});
+      } catch (error) {
+        if (error instanceof MissionError) return json(res,error.status,{error:error.message});
+        throw error;
+      }
+    }
+    if (path === '/api/agent-control') {
+      res.setHeader('cache-control','no-store');
+      if (!deps.agentControl) return json(res,503,{error:'Agent control unavailable'});
+      if (req.method==='GET') {
+        const links=new Map<string,{mission:string;missionTitle:string;missionTask:string}>();
+        for (const m of (await missions.list()).missions) for (const task of m.tasks) {
+          for (const a of task.assignments) {
+            const link={mission:m.id,missionTitle:m.title,missionTask:task.title};
+            links.set(a.id,link);
+            if (a.jobId) links.set(a.jobId,link);
+          }
+        }
+        return json(res,200,await deps.agentControl.report(deps.overnight,links));
+      }
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      const result=await deps.agentControl.act(await body(req,8192));
+      return json(res,'error' in result ? 400 : 200,result);
+    }
     if (path === '/api/activity' || path === '/api/activity/review') {
       res.setHeader('cache-control','no-store');
       const reviewing=path.endsWith('/review');
@@ -645,6 +680,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const events=(await deps.log.activity()).filter(e=>e.jobId===id && isAgentJob(e));
         const run=foldJobs(events).runs.get(id);
         return run ? json(res,200,{run}) : json(res,404,{error:'Run no longer available'});
+      }
+      if (reviewing && deps.agentControl) {
+        const result=await deps.agentControl.act({action:'review',jobId:input?.jobId,review:input?.review,detail:input?.detail});
+        return json(res,'error' in result ? 400 : 200,result);
       }
       const report=activityReport(await deps.log.activity(),index.list('chats'),index.list('projects'),deps.harness?.activity()??[]);
       if (reviewing) {
@@ -1401,7 +1440,21 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       clients.set(res, local ? null : req);
       return keepAlive(req, res, local, () => { clients.delete(res); });
     }
-    if (path === '/api/health') return json(res, 200, {...await health(),backup:await backupStatus(deps.config.dataDir),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
+    if (path === '/api/update-readiness') {
+      res.setHeader('cache-control','no-store');
+      if (!local || req.method!=='GET') return json(res,403,{error:'Local desktop only'});
+      const counts=(await deps.agentControl?.report(deps.overnight))?.counts;
+      const working=deps.harness?.list().some(s=>!['idle','done','failed','cancelled'].includes(s.state));
+      return json(res,200,{ready:!!counts && !counts.active && !counts.blocked && !working && !deps.chat?.busy?.()});
+    }
+    if (path === '/api/releases') {
+      res.setHeader('cache-control','no-store');
+      if (req.method!=='GET') return json(res,405,{error:'Method not allowed'});
+      if (!deps.releases) return json(res,503,{error:'Build information unavailable'});
+      try { return json(res,200,await deps.releases()); }
+      catch { return json(res,503,{error:'Cannot verify this checkout. Check the release history and source files.'}); }
+    }
+    if (path === '/api/health') return json(res, 200, {...await health(),build:deps.build,backup:await backupStatus(deps.config.dataDir),...(!local && terminals?.available ? {remoteTerminal:true} : {})});
     if (path === '/api/wellness' && req.method === 'GET') return deps.wellness ? json(res, 200, await deps.wellness.view()) : json(res, 503, { error: 'Wellness unavailable' });
     if (path === '/api/markets/real-estate') {
       if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
