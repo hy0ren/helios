@@ -57,7 +57,8 @@ try {
   page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(30000);
   const cdp = await context.newCDPSession(page);
   await addPasskey(cdp);
-  await page.route('**/api/health', async r => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), restarts: { kind: 'crash', at: '2026-12-15T12:00:00.000Z', detail: 'TypeError: x is not a function', crashes24h: 2 } } }); });
+  let crashed = true;   // a flag, not unroute or unrouteAll: those break a reply still on its way
+  await page.route('**/api/health', async r => { if (!crashed) return r.continue(); const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), restarts: { kind: 'crash', at: '2026-12-15T12:00:00.000Z', detail: 'TypeError: x is not a function', crashes24h: 2 } } }); });
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && Helios.agents.list().length === 16);
@@ -194,7 +195,6 @@ try {
     assert.equal(await page.evaluate(id => Helios.data.list('chats').some(c => c.id === id), branchId), false);
   } finally {
     chatsUpdate.resolve();
-    await page.unrouteAll({behavior:'wait'});
   }
   await page.waitForFunction(id => Helios.workspace.windows().some(w => w.focused && w.leaf.id === id && w.pane.title() === 'Branch of Taxes'), branchId);
   await main.locator('.ws-win.focus').getByText('April 15.').waitFor();
@@ -230,7 +230,7 @@ try {
   await sd.getByText('Backup failed', { exact: true }).waitFor();
   await sd.locator('[data-crashes]', { hasText: '2 in the last day' }).waitFor();
   assert.ok((await sd.textContent()).includes('TypeError: x is not a function'));
-  await page.unroute('**/api/health');
+  crashed = false;
   // Chat defaults: switches save on this device; Force local by default sets the panel's chip at once.
   await page.evaluate(() => Helios.navigate('settings', 'models'));
   await sd.locator('[data-set="p:fast"]').click();
@@ -329,6 +329,78 @@ try {
   await memoryAction('Cancel').click();
   assert.equal(await filter.inputValue(), 'details');
   await page.setViewportSize({ width: 1440, height: 1000 });
+  // Suggested memories: reviewed one by one, private until ticked, and only a shareable chat offers the tick.
+  {
+  // Three suggestions the night left: from a shareable chat, from a private one, and one with markup for a topic.
+  const openChat = 'chat-33333333-3333-4333-8333-333333333333', privateChat = 'chat-22222222-2222-4222-8222-222222222222', openPath = 'Chats/2026-11-06-orders.md', privatePath = 'Chats/2026-11-07-family.md';
+  for (const [id, title, level, path] of [[openChat, 'Orders', 'cloud', openPath], [privateChat, 'Family', 'local', privatePath]])
+    await writeFile(join(vault, 'Helios', path), `---\nid: ${id}\ntype: chat\ntitle: ${title}\ncreated: "2026-11-07T10:00:00Z"\nupdated: "2026-11-07T10:00:00Z"\nsource: {kind: user, ref: chat}\nsensitivity: ${level}\n---\n### Daniel · 2026-11-07T10:00:00Z\n\nHi\n`);
+  await page.waitForFunction(ids => ids.every(id => Helios.data.list('chats').some(c => c.id === id)), [openChat, privateChat]);
+  await mkdir(join(vault, 'Helios/System/Memory/Suggested'), { recursive: true });
+  const suggestion = (n, topic, text, chat, path) => writeFile(join(vault, `Helios/System/Memory/Suggested/suggestion-${String(n).repeat(8)}-1111-4111-8111-111111111111.md`), `---
+id: suggestion-${String(n).repeat(8)}-1111-4111-8111-111111111111
+type: memory-suggestion
+topic: ${JSON.stringify(topic)}
+sensitivity: local
+source: {kind: user, ref: ${chat}}
+chat: ${path}
+created: "2026-12-2${n}T03:30:00.000Z"
+---
+${text}
+`);
+  await suggestion(3, 'Tees', 'I use Atlas Knit.', openChat, openPath);
+  await suggestion(2, 'Family', 'My sister lives in Porto.', privateChat, privatePath);
+  await suggestion(1, '<img src=x onerror="window.pwned=1">', 'Markup ' + 'x'.repeat(900), openChat, openPath);
+  const openMemory = async () => { await page.evaluate(() => Helios.navigate('settings', 'general')); await sd.locator('.view-general').waitFor(); await page.evaluate(() => Helios.navigate('settings', 'memory')); await mem.getByRole('switch', { name: 'Suggest memories from chats' }).waitFor(); };
+  const reopen = async () => { await page.reload(); await page.waitForFunction(() => window.Helios && !Helios.booting && Helios.data.list('chats').length); await openMemory(); };
+  const sugg = mem.locator('.mem-suggested'), tick = topic => mem.getByRole('checkbox', { name: `Use with Claude and Codex: ${topic}` });
+  const focused = name => memoryAction(name).and(page.locator(':focus')).waitFor({ timeout: 5000 });
+  await openMemory();
+  const heads = await mem.getByRole('heading').allTextContents(); assert(heads.indexOf('Suggested') >= 0 && heads.indexOf('Suggested') < heads.indexOf('Saved preferences and decisions'));
+  assert.equal(await sugg.count(), 3); assert.equal(await mem.locator('img').count(), 0);
+  assert.equal(await sugg.nth(0).getByRole('link', { name: 'Orders' }).getAttribute('href'), '#/chats/' + openChat);
+  assert.equal(await tick('Tees').getAttribute('aria-checked'), 'false');
+  assert.match(await sugg.nth(1).textContent(), /Local only/); assert.equal(await sugg.nth(1).getByRole('checkbox').count(), 0);
+  for (const [width, height, theme] of [[390, 844, 'helios'], [390, 844, 'apollo'], [1440, 1000, 'helios'], [1440, 1000, 'luna'], [1440, 1000, 'apollo']]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(w => { const n = document.querySelector('.settings-dlg .set-main'); return innerWidth === w && n.clientWidth > w / 3 && n.scrollWidth <= n.clientWidth + 1; }, width);
+    if (width === 390) assert.deepEqual(await sugg.locator('.btn, .mem-cloud').evaluateAll(list => list.filter(n => n.getBoundingClientRect().height < 44).length), 0, 'big enough to tap');
+    if (process.env.HELIOS_SHOTS) { const old = await page.evaluate(t => { const was = HeliosTheme.get(); HeliosTheme.set(t); return was; }, theme); await page.screenshot({ path: join(process.env.HELIOS_SHOTS, `suggested-${width}-${theme}.png`) }); await page.evaluate(t => HeliosTheme.set(t), old); }
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await tick('Tees').click(); await memoryAction('Edit Tees').click();
+  assert.equal(await mem.getByRole('checkbox', { name: 'Use with Claude and Codex' }).getAttribute('aria-checked'), 'true', 'the tick carries into the editor');
+  await memoryAction('Cancel').click(); assert.equal(await sugg.count(), 3); assert.equal(await tick('Tees').getAttribute('aria-checked'), 'true');
+  // Dismissed: gone for good, focus on the next one.
+  await memoryAction('Dismiss Family').click(); await focused('Accept <img src=x onerror="window.pwned=1">');
+  await memoryAction('Edit <img src=x onerror="window.pwned=1">').click();
+  await mem.getByRole('textbox', { name: 'Topic' }).fill('Notes'); await draft.fill('Kept short.'); await memoryAction('Save memory').click(); await focused('Accept Tees');
+  assert.match(await mem.locator('.mem-results').textContent(), /Kept short\./);
+  await memoryAction('Accept Tees').click(); await focused('Add memory');
+  const tees = mem.locator('.mem-row', { hasText: 'Atlas Knit' }); assert.match(await tees.textContent(), /Local, Claude and Codex/);
+  assert.equal(await mem.getByRole('heading', { name: 'Suggested', exact: true }).count(), 0, 'nothing left to review');
+  await mem.getByRole('switch', { name: 'Suggest memories from chats' }).click();
+  await page.waitForFunction(async () => (await Helios.call('GET', '/api/memory/suggestions')).enabled === false);
+  await reopen();
+  assert.equal(await mem.getByRole('switch', { name: 'Suggest memories from chats' }).getAttribute('aria-checked'), 'false');
+  assert.equal(await sugg.count(), 0); assert.match(await tees.textContent(), /Local, Claude and Codex/); assert.equal(await page.evaluate(() => window.pwned), undefined);
+  // Its chat turns private: the memory goes back to local models only.
+  const file = join(vault, 'Helios', openPath);
+  await writeFile(file, (await readFile(file, 'utf8')).replace(/^sensitivity: cloud$/m, 'sensitivity: local'));
+  // Changed elsewhere while being edited: the draft stays, the stale suggestion can't be saved.
+  await suggestion(4, 'Socks', 'I wear wool socks.', openChat, openPath);
+  await reopen(); assert.match(await tees.textContent(), /Local only/); assert.equal(await sugg.getByRole('checkbox').count(), 0);
+  await memoryAction('Edit Socks').click(); await draft.fill('My unsaved words');
+  await suggestion(4, 'Socks', 'I wear cotton socks.', openChat, openPath);
+  await memoryAction('Save memory').click(); await mem.getByRole('alert').filter({ hasText: 'This suggestion changed elsewhere' }).waitFor();
+  assert.equal(await draft.inputValue(), 'My unsaved words'); await memoryAction('Cancel').click(); await mem.getByText('I wear cotton socks.', { exact: true }).waitFor();
+  await suggestion(4, 'Socks', 'I wear silk socks.', openChat, openPath);
+  await memoryAction('Accept Socks').click(); await mem.getByText('I wear silk socks.', { exact: true }).waitFor(); await focused('Accept Socks');
+  // Suggestions that can't load never hide what is saved.
+  await page.route('**/api/memory/suggestions', r => r.fulfill({ status: 500, json: { error: 'No' } })); await page.reload();
+  await page.waitForFunction(() => window.Helios && !Helios.booting); await page.evaluate(() => Helios.navigate('settings', 'memory'));
+  await mem.getByText('Suggestions unavailable').waitFor(); await tees.waitFor(); await page.unroute('**/api/memory/suggestions');
+  }
   // API keys: names and set or not set, never a value.
   await page.evaluate(() => Helios.navigate('settings', 'keys'));
   await sd.getByText('GROQ_API_KEY').waitFor();

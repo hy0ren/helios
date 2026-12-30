@@ -34,7 +34,7 @@ Backups and logs now look after themselves nightly; what remains is proving a re
 - [ ] **Real restore drill.** Follow `ops/README.md` on the Studio and record the snapshot ID and comparison counts. The offline suite verifies snapshot selection, byte comparisons, missing files and linked paths with test fixtures.
 - [x] **Brain restarts shown in the app.** Uncaught brain crashes land in `~/Library/Logs/Helios/brain.err.log` and launchd restarts the brain silently. Show the last restart time and reason on Studio health, so a crash loop is visible.
 - [x] **Backup failures shown in the app.** `/api/health` carries `backup` and Settings shows its state and last time ("Backup verified", "Backup failed", "Backup overdue").
-- [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Open majors as of Dec 7: `ink` 6 to 8 (CLI), `web-push` 3 to 4, `@simplewebauthn/server` 14.0.3 to 14.1.0 (pinned on purpose: bump with its tests).
+- [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Last run Dec 29: `semver` (desktop), `@modelcontextprotocol/sdk`, `fast-xml-parser` and `typescript` updated within their ranges, 0 vulnerabilities in both lock files. Still open: majors `ink` 6 to 8 (CLI), `web-push` 3 to 4 and `diff` 9 to 10; Electron 45.0.0 to 45.8.2 (test the window on the Mac); `@ui-sdk/web` beta 24 to 26; `@simplewebauthn/server` 14.0.3 to 14.2.1 (pinned on purpose: bump with its tests).
 - [x] **Team runs leave workspaces behind.** Team workspaces and staged tars are never cleaned up, and a brain restart in the middle of a run marks it failed without collecting its patch (CLI harness Task 12 ledger).
 
 ## Performance on the phone
@@ -58,6 +58,9 @@ The browser audit uses a temporary vault and simulated desktop and phone viewpor
 - [x] **Density and actions.** Verified the Overview clock, connector plurals and full feed labels. Removed duplicate primary Reconnect actions.
 - [x] **Codex effort levels.** `CODEX_LEVELS` in `brain/src/agents.ts` includes `none` and `minimal`, and the agents dialog offers whatever `/api/agent-models` reports.
 - [x] **Cited answers.** A chat turn gets up to 5 numbered passages from your notes to cite, `/research` searches them in rounds and answers with citations, and agents' `vault_search` uses the same search. A cloud model only gets cloud-level notes.
+- [x] **Map.** A section after Chats draws your notes, people, projects and chats as a graph of links, citations and mentions, with search, filters and every connection as a list. Titles only, for your screen: no model or agent can open it.
+- [x] **Suggested memories.** Each night Helios reads what you wrote in the last day's chats and suggests lasting facts in Settings, Memory. Nothing is remembered until you accept it. Accepted ones stay with local models unless you tick "Use with Claude and Codex", which only a shareable chat offers.
+- [x] **Standing watches.** Briefings, Watches (or `/watch` in chat) keeps checking a page or a question, at most hourly, and tells you once when there is news. A page is judged by Claude, or by a local model if the watch is private. A question goes to an agent that can only look: Claude and Codex agents get the web and none of your notes, local ones your notes and no web.
 
 ## Voice and local models
 

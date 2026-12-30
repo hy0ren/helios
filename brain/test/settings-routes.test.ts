@@ -9,6 +9,7 @@ import { EventLog } from '../src/log.ts';
 import { createPolicy } from '../src/policy.ts';
 import { startServer } from '../src/server.ts';
 import { createMemory } from '../src/memory.ts';
+import { createMemorySuggestions } from '../src/memory-suggest.ts';
 import { createInstructions } from '../src/instructions.ts';
 import { createSecrets } from '../src/secrets.ts';
 import { keyStatus } from '../src/key-status.ts';
@@ -42,4 +43,30 @@ test('settings routes: instructions save, keys show names only, remote reports t
   assert.equal(keys.body.keys.find((k: any) => k.name === 'GROQ_API_KEY').set, true);
   assert.doesNotMatch(JSON.stringify(keys.body), /SECRET/);
   assert.deepEqual((await client.get('/api/settings/remote')).body, { phone: 'mac.tail1234.ts.net' });
+});
+
+test('suggested memories: listed, switched off, accepted and dismissed over HTTP', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'suggest-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout(); const log = new EventLog(vault), memory = createMemory(vault);
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test');
+  const pass = () => createMemorySuggestions({ vault, memory, log, caps: { capped: () => false, hit: () => {} }, models: { url: () => null }, dataDir: dir }), memorySuggestions = pass();
+  const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, log, index: new Index(':memory:'), policy: createPolicy(log), appDir, memory, memorySuggestions } as any);
+  t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`), path = '/api/memory/suggestions';
+  assert.equal((await client.get(path)).status, 401); await client.register(new Authenticator());
+  assert.equal((await client.post(path, { enabled: false }, { origin: 'https://evil.example' })).status, 403);
+  for (const bad of [{ enabled: 'yes' }, { enabled: true, extra: 1 }, {}]) assert.equal((await client.post(path, bad)).status, 400);
+  assert.equal((await client.req('DELETE', path)).status, 405);
+  const id = 'chat-11111111-1111-4111-8111-111111111111';
+  await vault.write('Chats/a.md', { id, type: 'chat', sensitivity: 'local', source: { kind: 'user', ref: id } } as never, 'Hi\n');
+  await memory.suggest({ id, path: 'Chats/a.md' }, [{ topic: 'Tees', text: 'Atlas' }, { topic: 'Socks', text: 'Wool' }]);
+  const raw = await fetch(`http://${client.host}${path}`, { headers: { cookie: client.cookie, 'x-helios-session': client.session } }); assert.equal(raw.status, 200); assert.equal(raw.headers.get('cache-control'), 'no-store');
+  const first = await client.get(path); assert.equal(first.body.enabled, true); assert.equal(first.body.suggestions.length, 2);
+  assert.deepEqual((await client.post(path, { enabled: false })).body, { ...first.body, enabled: false }); assert.equal(await pass().enabled(), false);
+  const [a, b] = first.body.suggestions, take = (s: any, more = {}) => ({ action: 'accept', id: s.id, revision: s.revision, topic: s.topic, text: s.text, ...more });
+  assert.equal((await client.post('/api/memory', take(a, { cloud: true }))).status, 400, 'a private chat');
+  const saved = (await client.post('/api/memory', take(a))).body; assert.deepEqual(saved.map((m: any) => m.text), [a.text]); assert.deepEqual((await client.get('/api/memory')).body, saved);
+  assert.equal((await client.post('/api/memory', { action: 'dismiss', id: b.id, revision: 'stale' })).status, 409);
+  assert.deepEqual((await client.post('/api/memory', { action: 'dismiss', id: b.id, revision: b.revision })).body, saved);
+  assert.deepEqual((await client.get(path)).body, { enabled: false, suggestions: [] });
 });

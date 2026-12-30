@@ -146,8 +146,9 @@
   add('new-pillar','New pillar','Navigation',() => H.dialogs.addPillar());
   const sections = {command:'go-overview',chats:'go-chats',briefing:'go-briefings',pillars:'go-pillars',projects:'go-projects',agents:'go-agents',connectors:'go-connectors',plugins:'go-plugins'};
   const desktopSections = [...Object.keys(sections),'comms'];
-  H.sections.filter(s => !s.hidden).forEach((s,i) => {
-    const position = window.heliosDesktop ? desktopSections.indexOf(s.id) : i;
+  const numbered = H.sections.filter(s => !s.hidden && !s.unnumbered);
+  H.sections.filter(s => !s.hidden).forEach(s => {
+    const position = window.heliosDesktop ? desktopSections.indexOf(s.id) : numbered.indexOf(s);
     add(sections[s.id] || 'go-'+s.id,'Go to '+s.label,'Navigation',() => H.navigate(s.id,s.id === 'command' ? 'overview' : undefined),
       {key: position >= 0 && position < 9 ? mod+'+Digit'+(position+1) : ''});
   });

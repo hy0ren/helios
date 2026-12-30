@@ -151,6 +151,13 @@ try {
   await page.evaluate(() => Helios.search.open('Canonical generic'));
   await page.locator('#global-search-results [role=option]').filter({ hasText: 'Canonical generic' }).first().click();
   await page.locator('.search-note-reader').waitFor(); await page.locator('.search-note-reader button').click();
+  // The Map opens a note by its path alone: the reader finds the passage, or says why it has none.
+  await page.locator('.search-note-reader').waitFor({ state: 'detached' });
+  const reader = page.locator('.search-note-reader'), read = (path, title) => page.evaluate(([path, title]) => Helios.readNote({ path, title, snippet: '' }), [path, title]);
+  await read('Knowledge/generic.md', 'Canonical generic'); await reader.getByText('canonical body').waitFor();
+  assert.equal(await reader.locator('.note-gone').textContent(), ''); await page.keyboard.press('Escape'); await reader.waitFor({ state: 'detached' });
+  await read('Knowledge/🙂.md', '🙂'); await reader.getByText('Helios can’t show this note’s text here.').waitFor(); await page.keyboard.press('Escape'); await reader.waitFor({ state: 'detached' });
+  await read('Knowledge/moved.md', 'Canonical generic'); await reader.getByText('Search can’t find this note.', { exact: false }).waitFor(); assert.doesNotMatch(await reader.innerText(), /canonical body/); await page.keyboard.press('Escape'); await reader.waitFor({ state: 'detached' });
   // A slow response for an abandoned query must not replace the current results.
   await page.evaluate(() => { window.searchTestFetch = window.fetch; window.fetch = (url, opts) => window.searchTestFetch(url, String(url).startsWith('/api/search?') ? { ...opts, signal: undefined } : opts); });
   let release, captured;

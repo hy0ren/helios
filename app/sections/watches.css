@@ -1,0 +1,15 @@
+.night-form .watch-private:not([hidden]) { display: flex; align-items: center; gap: 10px; min-height: 44px; width: fit-content; }
+.watch-form [hidden] { display: none; }
+.watch-work .watch-hint, .watch-work .watch-state, .watch-work .watch-seen { margin: 0; color: var(--ink-2); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.watch-work .watch-state, .watch-work .watch-seen { padding-bottom: 8px; }
+.watch-work details { padding: 0 0 12px; }
+.watch-work [data-watches] { margin-top: 24px; }
+.watch-work .watch-state.bad { color: var(--stop); }
+.watch-work .watch-seen { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.watch-work .lrow-desc { overflow-wrap: anywhere; }
+.watch-past { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.watch-past time { display: block; color: var(--ink-2); font-size: var(--t-sm); }
+@media (max-width: 639px) {
+  .watch-work .btn, .watch-form .input, .watch-work summary { min-height: 44px; }
+  .watch-work summary { align-content: center; }
+}

@@ -1,5 +1,6 @@
 import { createStudio, pipePlayer } from './voice/studio.ts';
 import { createMemory } from './memory.ts';
+import { createMemorySuggestions } from './memory-suggest.ts';
 import { createNoteSearch } from './note-search.ts';
 import { createSpeech } from './voice/speech.ts';
 import { createRestart } from './restart.ts';
@@ -15,6 +16,9 @@ import { Index } from './index-db.ts';
 import { createPolicy } from './policy.ts';
 import { createAgents } from './agents.ts';
 import { createOvernight } from './jobs/overnight.ts';
+import { fetchPage } from './page-fetch.ts';
+import { createWatchAsk, watchAgents } from './watch-ask.ts';
+import { createWatches } from './watches.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
 import { createComms, type Comms } from './comms.ts';
@@ -156,6 +160,7 @@ const free = createFree({ secrets });
 const capabilities = createCapabilities(process.env.HELIOS_TEST_NO_EXTERNAL === '1' ? { probe: async () => ({ models: [] }) } : {});
 const instructions = createInstructions(vault);
 const memory = createMemory(vault);
+const memorySuggestions = createMemorySuggestions({ vault, memory, log, caps, models, dataDir: config.dataDir });
 const skills = createSkills({ vault });
 const google = connectorsEnabled ? createGoogleOAuth({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/google/callback` }) : undefined;
 const notes = createNoteSearch({ index, vault });
@@ -299,8 +304,9 @@ const refreshProjects = async () => {
   } catch (e) { console.error('helios: projects', (e as Error).message); }
 };
 await refreshProjects();
+let syncWatches = async (_catchUp?: boolean): Promise<void> => {}; // set below: notes can change before the watches exist
 let noteTimer: ReturnType<typeof setTimeout> | undefined; // a sync writing many notes refreshes once
-index.onChange(type => { if (type === 'notes') { clearTimeout(noteTimer); noteTimer = setTimeout(() => { void refreshTraining(); void refreshProjects(); }, 500); noteTimer.unref(); } });
+index.onChange(type => { if (type === 'notes') { clearTimeout(noteTimer); noteTimer = setTimeout(() => { void refreshTraining(); void refreshProjects(); void syncWatches(); }, 500); noteTimer.unref(); } });
 const strava = connectorsEnabled ? createStrava({ secrets, cache: connectorCache, redirectUri: `http://127.0.0.1:${config.port}/oauth/strava/callback` }) : undefined;
 if (strava) await connectors.register({ ...strava.definition, sync: async c => { await strava.definition.sync(c); await refreshTraining(); } });
 const etsy = connectorsEnabled ? createEtsy({ secrets, redirectUri: `http://127.0.0.1:${config.port}/oauth/etsy/callback` }) : undefined;
@@ -343,6 +349,7 @@ const reviews = createReviews({ vault, sources: {
 } });
 // Herald fetches news and quotes, so it is off whenever connectors are (tests, offline setups).
 if (connectorsEnabled) scheduler.add({ id: 'herald-daily', when: 'daily 05:30', run: async ({ signal }) => { await herald.writeDaily(localDay(), signal); } });
+if (connectorsEnabled) scheduler.add({ id: 'memory-suggestions', when: 'daily 03:30', run: async ({ signal }) => { await memorySuggestions.run(signal); } });
 if (connectorsEnabled) scheduler.add({ id: 'herald-weekly', when: 'weekly sun 21:00', run: async () => { await reviews.writeWeekly(localDay()); await reviews.writeYearly(localDay()); } });
 // Agents run as helios-agent (ops Task 1). The MCP entry lives outside Daniel's 0700 home so that user can read it.
 // HELIOS_TEST_AGENT_CLI swaps the agent CLI for a fixture script (app tests); without one, a test brain's jobs can't start.
@@ -383,7 +390,17 @@ const hermesSkills = () => { if (agentUser) void linkHermesSkills({ master: hubM
   linked: (agents.get('hermes')?.realm.tools ?? []).filter(t => t.startsWith('skill:')).map(t => t.slice(6)) }).catch(e => console.error('helios: hermes skills', (e as Error).message)); };
 hermesSkills();
 index.onChange(type => { if (type === 'agents' || type === 'tools') hermesSkills(); });
-const capsTimer = setInterval(() => { void runner.tick().catch(e => console.error('helios: waiting jobs', e)); }, 60_000);
+// Standing watches. Offline when connectors are (tests), so a fresh brain fetches nothing; no agents to ask until the agent users exist.
+const watchers = () => agentUser ? watchAgents(agents.list()) : [];
+const watches = createWatches({ vault, log, scheduler, page: fetchPage, ask: createWatchAsk({ agents, runner, caps, models, cwd: join(config.dataDir, 'watches') }),
+  runsLocal: id => watchers().find(a => a.id === id)?.local,
+  ready: async w => w === 'internet' ? connectorsEnabled && await realProbe().catch(() => false) : w === 'local' ? !!models.url('general') : !caps.capped(w) });
+syncWatches = catchUp => watches.sync(catchUp).catch(e => console.error('helios: watches', (e as NodeJS.ErrnoException).code ?? 'unreadable'));
+if (connectorsEnabled) await syncWatches(true);
+const capsTimer = setInterval(() => {
+  void runner.tick().catch(e => console.error('helios: waiting jobs', e));
+  void watches.tick().catch(e => console.error('helios: watches', (e as NodeJS.ErrnoException).code ?? 'unreadable'));
+}, 60_000);
 capsTimer.unref();
 // Herald's and Sync's schedules are native jobs (the briefing; the tool hub check); 'ask' and 'always' agents run on request.
 // Like Herald, off whenever connectors are (tests, offline setups), so a fresh brain logs no catch-up run.
@@ -424,7 +441,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ overnight, config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list(), codeDir: fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, notes, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
+try { server = await startServer({ overnight, watches: { ...watches, agents: watchers }, config, vault, log, index, policy, appDir, version, schedule: () => scheduler.list().map(j => j.id.startsWith('watch-') ? { ...j, name: watches.name(j.id) } : j), codeDir: fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, memorySuggestions, notes, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
@@ -438,6 +455,7 @@ const stop = async () => {
   if (stopping) return;
   stopping = true; watcher.close(); clearInterval(capsTimer); clearInterval(overnightTimer); await capabilities.close(); await mcpTools.close();
   await scheduler.close();
+  await watches.close();
   await stopWorktreeActions();
   await server.close();
   connectorCache.close();

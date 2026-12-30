@@ -21,6 +21,7 @@ import type { Knowledge } from './knowledge.ts';
 import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
 import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
+import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
 import type { Overnight } from './jobs/overnight.ts';
 import { foldJobs, isAgentJob } from './jobs/store.ts';
@@ -74,6 +75,7 @@ export interface Deps {
   capabilities?: ReturnType<typeof createCapabilities>;
   speech?: Speech;
   memory?: import('./memory.ts').Memory;
+  memorySuggestions?: import('./memory-suggest.ts').MemorySuggestions;
   instructions?: Instructions; keys?: () => Promise<object>;   // Settings: custom instructions; key names, set or not set (never values)
   voice?: VoiceTurn;
   studio?: Studio;
@@ -107,6 +109,7 @@ export interface Deps {
   agents?: Agents;
   city?: City;
   overnight?: Overnight;
+  watches?: import('./watches.ts').Watches & { agents(): { id: string; label: string; local: boolean }[] };
   runner?: Runner;
   comms?: Comms;
   windows?: WindowTokens;
@@ -678,6 +681,31 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         return json(res,400,{error:(e as NodeJS.ErrnoException).code ? 'Could not access overnight work' : (e as Error).message});
       }
     }
+    const watch = /^\/api\/watches(?:\/(watch-[0-9a-f-]{36})(?:\/(pause|resume|check))?)?$/.exec(path);
+    if (watch) {
+      res.setHeader('cache-control', 'no-store');
+      const { watches } = deps, [, id, act] = watch;
+      if (!watches) return json(res, 503, { error: 'Watches unavailable' });
+      try {
+        if (!id && req.method === 'GET') return json(res, 200, { ...await watches.list(), agents: watches.agents() });
+        if (!id && req.method === 'POST') {
+          const made = await watches.add(await body(req, 16 * 1024));
+          await touched([`Watches/${made.id}.md`]);
+          return json(res, 201, made);
+        }
+        if (act && req.method === 'POST') { await watches.act(id, act as 'pause' | 'resume' | 'check'); return json(res, 200, { ok: true }); }
+        if (id && !act && req.method === 'DELETE') {
+          const gone = await watches.remove(id);
+          if (!gone) return json(res, 404, { error: 'Unknown watch' });
+          await touched(gone);
+          return json(res, 200, { ok: true });
+        }
+        return json(res, 405, { error: 'Method not allowed' });
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        return json(res, 500, { error: 'Could not access watches' });
+      }
+    }
     if (path === '/api/jobs' && req.method === 'POST') {
       if (!deps.runner) return json(res, 503, { error: 'Jobs unavailable' });
       const input = await body(req, 16 * 1024) as any;
@@ -933,6 +961,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (req.method === 'GET') return json(res, 200, await deps.memory.list());
       if (req.method === 'POST') return json(res, 200, await deps.memory.update(await body(req, 8192)));
       return json(res, 405, { error: 'Method not allowed' });
+    }
+    if (path === '/api/memory/suggestions') {
+      res.setHeader('cache-control', 'no-store');
+      if (!deps.memory || !deps.memorySuggestions) return json(res, 503, { error: 'Suggestions unavailable' });
+      if (req.method === 'POST') {
+        const b = await body(req, 1024) as { enabled?: unknown } | null;
+        if (typeof b?.enabled !== 'boolean' || Object.keys(b).length !== 1) return json(res, 400, { error: 'Choose on or off.' });
+        await deps.memorySuggestions.setEnabled(b.enabled);
+      } else if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
+      return json(res, 200, { enabled: await deps.memorySuggestions.enabled(), suggestions: await deps.memory.suggestions() });
     }
     if (path === '/api/settings/instructions') {
       if (!deps.instructions) return json(res, 503, { error: 'Instructions unavailable' });
@@ -1321,6 +1359,19 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, deps.markets.view());
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
+    // Stored records only, with no reflected request input or session data, so it is safe to compress.
+    const stored = async (records: unknown) => {
+      const headers = { 'content-type': 'application/json', 'cache-control': 'private, no-store', vary: 'Accept-Encoding' };
+      if (req.method === 'HEAD') return res.writeHead(200, headers).end();
+      const payload = JSON.stringify(records);
+      if (!local && acceptsGzip(req.headers['accept-encoding']) && Buffer.byteLength(payload) >= COLLECTION_GZIP_MIN_BYTES) {
+        const compressed = await gzipAsync(payload, { level: 1 });
+        return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(compressed);
+      }
+      return res.writeHead(200, headers).end(payload);
+    };
+    // Private titles, for Daniel's own screen: never add this to an agent route or a tool.
+    if (path === '/api/map') return await stored(buildMap(index));
     if (path === '/api/search') {
       const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
@@ -1396,16 +1447,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     const m = /^\/api\/([^/]+)$/.exec(path);
     if (m) {
       try {
-        const records = index.list(m[1]);
-        const headers = { 'content-type': 'application/json', 'cache-control': 'private, no-store', vary: 'Accept-Encoding' };
-        if (req.method === 'HEAD') return res.writeHead(200, headers).end();
-        const payload = JSON.stringify(records);
-        // The response contains only stored records, with no reflected request input or session data.
-        if (!local && acceptsGzip(req.headers['accept-encoding']) && Buffer.byteLength(payload) >= COLLECTION_GZIP_MIN_BYTES) {
-          const compressed = await gzipAsync(payload, { level: 1 });
-          return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(compressed);
-        }
-        return res.writeHead(200, headers).end(payload);
+        return await stored(index.list(m[1]));
       }
       catch (e) { if ((e as Error).message.startsWith('Unknown collection')) return json(res, 404, { error: 'Unknown collection' }); throw e; }
     }
@@ -1497,8 +1539,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
-      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, cost-basis and model-choice edits, ingest-token revokes, device sign-outs and passkey changes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices|passkeys)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, watch, cost-basis and model-choice edits, ingest-token revokes, device sign-outs and passkey changes, under the same Origin check as POST.
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices|passkeys|watches)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);

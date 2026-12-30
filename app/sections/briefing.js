@@ -406,11 +406,13 @@
      (Briefings/Daily, Weekly, Yearly). Nothing here is sample data; a missing note says when the next one comes. */
   const LS = () => S().live || (S().live = { notes: {}, loading: {}, errors: {}, generation: 0 });
   let refreshTimer;
+  /* not Overnight or Watches: a redraw there would wipe a half-typed form */
+  const redraw = () => { if (H.current.section === 'briefing' && H.viewFor('briefing', H.current.page).renderOnData !== false) H.rerender(); };
   function invalidate(defer = false) {
     const L = LS();
     L.generation++; L.notes = {}; L.loading = {}; L.errors = {}; L.refreshing = defer;
     clearTimeout(refreshTimer);
-    const render = () => { L.refreshing = false; if (H.current.section === 'briefing') H.rerender(); };
+    const render = () => { L.refreshing = false; redraw(); };
     if (defer) refreshTimer = setTimeout(render, 50); else render();
   }
   H.on('source', ({ type }) => { if (type === 'notes' || type === 'reconnect') invalidate(true); });
@@ -427,7 +429,7 @@
         if (generation === L.generation) { L.notes[kind] = []; L.errors[kind] = err.message; }
       }).finally(() => {
         if (generation !== L.generation) return;
-        L.loading[kind] = false; if (H.current.section === 'briefing') H.rerender();
+        L.loading[kind] = false; redraw();
       });
     }
     return L.notes[kind];

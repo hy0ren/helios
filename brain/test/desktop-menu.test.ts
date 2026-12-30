@@ -49,6 +49,9 @@ test('native menus provide app actions, standard editing roles and distinct chat
   for (const id of ['new-chat', 'new-project', 'new-section', 'new-pillar', 'search', 'settings', 'toggle-sidebar', 'toggle-panel', 'go-trash', 'go-chats', 'next-chat', 'previous-chat']) {
     f.item(id).click(); assert.deepEqual(f.sent.at(-1), ['helios:menu', id]);
   }
+  const places = f.menu().items.find((m: any) => m.label === 'View').submenu.find((m: any) => m.label === 'Go to').submenu;
+  assert.equal(places[places.findIndex((m: any) => m.label === 'Chats') + 1].label, 'Map');
+  assert.equal(f.item('go-map').accelerator, undefined); f.item('go-map').click(); assert.deepEqual(f.sent.at(-1), ['helios:menu', 'go-map']);
   f.refresh.setShortcuts([['new-chat-tab','Alt+Meta+Digit7'],['new-chat',''],['toggle-terminal','Meta+KeyK'],['close-window','Meta+KeyT']]);
   assert.equal(f.item('new-chat-tab').accelerator, 'Alt+Command+7');
   assert.equal(f.item('new-chat').accelerator, undefined);

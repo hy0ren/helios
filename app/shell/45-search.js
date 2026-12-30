@@ -88,9 +88,14 @@
     const gone=document.createElement('p');gone.className='note-gone';gone.setAttribute('role','status');
     close.onclick=()=>d.close();d.addEventListener('close',()=>d.remove());d.append(title,path,gone,body,close);document.body.appendChild(d);d.showModal();close.focus();
     // ponytail: no read-one-note route, so ask search for the title. A full page (8) that misses the path proves nothing.
+    const noText=()=>{if(!note.snippet&&!body.textContent)gone.textContent='Helios can’t show this note’s text here.';};
     if(H.live && /[\p{L}\p{N}]{2}/u.test(note.title)) H.call('GET','/api/search?q='+encodeURIComponent(note.title.slice(0,2000))).then(found=>{
-      if(found.notes.length<8 && !found.notes.some(n=>n.path===note.path)) gone.textContent='Search can’t find this note. It may have been moved, renamed or deleted.';
-    }).catch(()=>{});
+      const hit=found.notes.find(n=>n.path===note.path);
+      if(hit && !note.snippet) body.textContent=hit.snippet;
+      if(!hit && found.notes.length<8) gone.textContent='Search can’t find this note. It may have been moved, renamed or deleted.';
+      else noText();
+    }).catch(noText);
+    else noText();
   }
   H.readNote=readNote;
   let dialog=null, closeCurrent=null;

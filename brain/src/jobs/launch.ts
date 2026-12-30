@@ -19,7 +19,7 @@ export const selectedModel = (agent: AgentDef, target: AgentTool) =>
   target === agent.tool && target !== 'hermes' && !target.startsWith('local-') ? agent.model : undefined;
 
 export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
-  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string; claudeToken?: string | null }): LaunchSpec {
+  o: { jobDir: string; token: string; url: string; mcp: McpCommand; localUrl?: string | null; user?: string; claudeToken?: string | null; watch?: boolean }): LaunchSpec {
   const input = `${agent.brief}\n\nTask: ${task}\n`;
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: process.env.LANG ?? 'en_US.UTF-8', HELIOS_JOB_TOKEN: o.token, HELIOS_URL: o.url };
   const keep = ['HELIOS_JOB_TOKEN', 'HELIOS_URL'];
@@ -41,6 +41,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     // --setting-sources '': user and project settings (a .claude/settings.json the agent wrote) never apply; only --settings does.
     return { cmd: 'sudo', cwd, env: { ...env, MCP_TOOL_TIMEOUT: String(WAIT_MS), ...login }, input, files, args: [...SUDO, `--preserve-env=${[...keep, 'MCP_TOOL_TIMEOUT', ...Object.keys(login)]}`, ...IN_WORKSPACE, 'claude', '-p', '--output-format', 'stream-json', '--verbose',
       '--setting-sources', '', '--strict-mcp-config', '--mcp-config', `${o.jobDir}/mcp.json`, '--permission-prompt-tool', 'mcp__helios__approve', '--settings', `${o.jobDir}/settings.json`,
+      ...(o.watch ? ['--tools', 'WebSearch,WebFetch'] : []),   // a watch only looks: no shell, no files
       ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])] };
   }
   if (target === 'hermes') {
@@ -55,7 +56,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
       '--workspace', ws, '--sandbox', 'enabled', '--force', '--approve-mcps', ...(model ? ['--model', model] : []), `Your brief and task are in ${o.jobDir}/task.md. Read it and do the task. Use only the helios tools for the vault and to ask Daniel.`] };
   }
   if (target === 'codex') {
-    return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, ...IN_WORKSPACE, 'codex', 'exec', '--json', '--sandbox', 'workspace-write',
+    return { cmd: 'sudo', cwd, env, input, files: {}, args: [...SUDO, `--preserve-env=${keep}`, ...IN_WORKSPACE, 'codex', 'exec', '--json', '--sandbox', o.watch ? 'read-only' : 'workspace-write',
       '--skip-git-repo-check', '-C', ws, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', `mcp_servers.helios.command=${JSON.stringify(o.mcp.command)}`,
       '-c', `mcp_servers.helios.args=${JSON.stringify(o.mcp.args)}`, '-c', `mcp_servers.helios.env_vars=${JSON.stringify(keep)}`,
       '-c', `mcp_servers.helios.tool_timeout_sec=${WAIT_MS / 1000}`, '-'] };
@@ -67,7 +68,7 @@ export function launchSpec(agent: AgentDef, target: AgentTool, task: string,
     mcp: { helios: { type: 'local', command: [o.mcp.command, ...o.mcp.args], environment: { HELIOS_JOB_TOKEN: '{env:HELIOS_JOB_TOKEN}', HELIOS_URL: '{env:HELIOS_URL}' } } },
     // OpenCode has no OS sandbox here: local agents hold local-only data, so no shell, no web, nothing outside the workspace.
     // Everything outward goes through the Helios MCP tools, which ask Daniel.
-    permission: { edit: 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
+    permission: { edit: o.watch ? 'deny' : 'allow', bash: 'deny', webfetch: 'deny', external_directory: 'deny' },
   });
   return { cmd: 'sudo', cwd, input, files: {}, env: { ...env, OPENCODE_CONFIG_CONTENT: config, OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
     args: [...SUDO, `--preserve-env=${[...keep, 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_DISABLE_PROJECT_CONFIG']}`, ...IN_WORKSPACE, 'opencode', 'run', '--format', 'json', ...(own ? [...(model ? ['--model', model] : []), ...(effort ? ['--variant', effort] : [])] : ['--model', `helios/${target}`])] };

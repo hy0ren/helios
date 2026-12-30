@@ -39,14 +39,18 @@ BUNDLES = {
     "pillars": (["pillars"], ["pillars", "pillars-plot", "wellness", "workmoney"]),
     "priorities": (["briefing/today"], ["briefing-priorities"]),
     "overnight": (["briefing/overnight"], ["overnight"]),
+    "watches": (["briefing/watches"], ["watches"]),
     "weather": (["briefing/weather"], ["weather-map"]),
     "markets": (["briefing/" + page for page in (
         "markets", "heatmap", "real-estate", "domestic", "international", "oil", "materials", "metals", "crypto", "quote")],
         ["markets-boards", "markets-mood", "markets-quote", "markets-real-estate", "markets-search"]),
     "connectors": (["connectors"], ["connectors"]),
     "plugins": (["plugins"], ["plugins"]),
+    "map": (["map"], ["map", "map-graph"]),
     "history": (["command/inbox", "command/trash", "command/usage", "command/log", "command/timeline"], ["inbox", "trash", "usage", "log", "timeline"]),
 }
+# npm browser scripts a bundle starts with, in the order they need each other.
+VENDOR = {"map": ["d3-dispatch", "d3-quadtree", "d3-timer", "d3-force"]}
 WEBP = re.compile(r"data:image/webp;base64,([A-Za-z0-9+/=]+)")
 
 
@@ -117,6 +121,11 @@ def main() -> int:
             used.append(u)
 
     for name, sources in bundles.items():
+        for lib in reversed(VENDOR.get(name, [])):
+            built = HERE.parent / "node_modules" / lib / "dist" / f"{lib}.min.js"
+            if not built.is_file():
+                sys.exit(f"{lib} is not installed: run npm install")
+            sources.insert(0, built.read_text(encoding="utf-8"))
         url = asset(assets, name, "js", "\n;\n".join(sources).encode("utf-8"))
         routes.update(dict.fromkeys(BUNDLES[name][0], url))
     js.append(f"<script>Helios.sectionScripts = {json.dumps(routes)};</script>")

@@ -467,7 +467,8 @@ try {
  const panelId=await page.evaluate(()=>Helios.panel.selection().chatId);
  await phone(panelId,'Sent from the phone to the panel');
  await thread.getByText('Sent from the phone to the panel').waitFor();
- assert.equal(await thread.locator('.chat-sources a',{hasText:'Safe source'}).count(),2,'a rebuilt thread keeps its sources');
+ const kept=thread.locator('.chat-sources a',{hasText:'Safe source'}); await kept.nth(1).waitFor();   /* the phone's answer lands just after its question */
+ assert.equal(await kept.count(),2,'a rebuilt thread keeps its sources');
  // The chats window: a private-row turn doesn't hide what is saved later, and Ask locally adds a turn below.
  await page.evaluate(id=>Helios.navigate('chats',id),panelId);
  const win=page.locator('.ws-win.focus'), send=async text=>{ await win.getByRole('textbox',{name:'Message'}).fill(text); await win.getByRole('button',{name:'Send',exact:true}).click(); };
@@ -481,7 +482,10 @@ try {
  // The mini chat: Ask locally adds a turn and keeps the first answer.
  offerNext=true;
  await page.evaluate(()=>Helios.navigate('pillars','financial:Checking')); await page.waitForFunction(()=>Helios.current.page==='financial:Checking');
- await page.locator('#main-scroll [data-ai]').first().click({button:'right'}); await page.locator('.cm-ask input').fill('Mini question'); await page.locator('.cm-ask input').press('Enter');
+ await page.locator('#main-scroll [data-ai]').first().click({button:'right'}); await page.locator('.cm-ask input').fill('Mini ');
+ await page.evaluate(()=>Helios.rerender()); await page.waitForTimeout(200); await page.keyboard.type('question');
+ assert.equal(await page.locator('.cm-ask input').inputValue(),'Mini question','fresh data keeps the menu and a question half typed in it');
+ await page.keyboard.press('Enter');
  const mini=page.locator('.minichat'); await mini.getByRole('button',{name:'Ask locally'}).waitFor(); offerNext=false;
  const beforeMini=requests.length;
  await mini.getByRole('button',{name:'Ask locally'}).click();

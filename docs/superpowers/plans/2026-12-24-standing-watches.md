@@ -1,5 +1,14 @@
 # Standing Watches Implementation Plan
 
+> **As built (Dec 29).** All seven tasks are done, with the three open questions below built as recommended. What differs from the steps:
+>
+> - The form shows "Keep this private" for a page only. A question is private when its agent is local, and the brain still refuses a private question for a cloud agent.
+> - A check that asks a local agent doesn't wait for the internet, since it only reads notes.
+> - With no agent users (`ops/agent-user.sh` not run yet) the form offers pages only.
+> - Found on the way and fixed: when a briefing note changed, `briefing.js` redrew whichever Briefings page was open, which wiped a half-typed Overnight or Watches form.
+> - The spec's test line: quiet first run and one notification per change are in `watches.test.ts` ("the first look is quiet, one change tells once…"); blocked addresses are in `page-fetch.test.ts` ("a name with any private address is refused before a connection", "a redirect is checked like the first address"); instructions inside a page are in `watch-ask.test.ts` ("orders inside a page stay quoted…") and `mcp.test.ts` ("a watch job can look and nothing else…").
+> - Not checked with real models or on a Mac: a real page watch, a real question watch with Scout (its web tools should work and the Helios tools refuse), and a watch due while the Mac sleeps.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Daniel asks Helios to keep an eye on a page or a question, and gets one notification when something he asked about changes.

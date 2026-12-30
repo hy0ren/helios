@@ -84,7 +84,7 @@
     const start = new Date(now), end = new Date(now);
     start.setDate(start.getDate() - 1); start.setHours(20, 0, 0, 0); end.setHours(8, 0, 0, 0);
     const jobs = new Set((night?.items || []).map(i => i.jobId));
-    const runs = H.data.list('runs').filter(r => !jobs.has(r.key) && ['done', 'fail'].includes(r.out) &&
+    const runs = H.data.list('runs').filter(r => !jobs.has(r.key) && r.go?.[1] !== '#/briefing/watches' && ['done', 'fail'].includes(r.out) &&
       Date.parse(r.updatedAt) >= +start && Date.parse(r.updatedAt) <= Math.min(+end, +now));
     if (runs.length) {
       const failures = runs.filter(r => r.out === 'fail').length;

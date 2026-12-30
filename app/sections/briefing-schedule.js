@@ -12,11 +12,13 @@
   const NAMES = {
     'herald-daily': ['Morning briefing', 'Herald writes today’s briefing from your calendar, mail and accounts'],
     'herald-weekly': ['Weekly and yearly review', 'Herald looks back over the week and the year so far'],
+    'memory-suggestions': ['Suggested memories', 'Looks for things worth remembering in your chats'],
     markets: ['Markets refresh', 'Prices, indexes and your boards'],
     'sync-check': ['Tool hub check', 'Compares skills and MCP servers across your 5 coding tools'],
     'wellness-reorders': ['Product reorders', 'Reminds you five days before a product runs out']
   };
-  function named(id) {
+  function named({ id, name }) {
+    if (/^watch-/.test(id)) return ['Watch', name || ''];
     if (NAMES[id]) return NAMES[id];
     const c = /^connector-(.+)$/.exec(id), a = /^agent-(.+)$/.exec(id);
     if (c) { const x = H.data.list('connectors').find(k => k.id === c[1]); return [`${x ? x.name : c[1]} sync`, x ? x.what : 'Reads what’s new from the account']; }
@@ -24,7 +26,7 @@
     return [id, ''];
   }
   /* the plate: a connector shows its brand, everything else its drawn picture */
-  const plateFor = (j) => { const c = /^connector-(.+)$/.exec(j.id); return H.plate(c ? named(j.id)[0].replace(/ sync$/, '') : named(j.id)[0], { id: c ? c[1] : '', real: !!c }); };
+  const plateFor = (j) => { const c = /^connector-(.+)$/.exec(j.id); return H.plate(c ? named(j)[0].replace(/ sync$/, '') : named(j)[0], { id: c ? c[1] : '', real: !!c }); };
 
   /* ---------- times ---------- */
   const DAY = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'], DAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
@@ -37,6 +39,7 @@
     if ((m = /^weekly (\w+) (\d\d):(\d\d)$/.exec(when))) return `${DAYS[DAY.indexOf(m[1])]} at ${at(+m[2], +m[3])}`;
     return when;
   }
+  H.cadenceWords = cadence;
   /* the runs that fall today, as epoch ms. "every" slots are epoch multiples (the scheduler's rule), so they're worked out the same way */
   function runsToday(when, now) {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), end = start + 864e5;
@@ -63,7 +66,7 @@
 
   /* ---------- data ---------- */
   const SAMPLE = [['herald-daily', 'daily 05:30'], ['connector-gmail', 'every 15m'], ['connector-gcal', 'every 5m'], ['connector-strava', 'daily 06:10'],
-    ['connector-garmin', 'daily 05:15'], ['connector-health', 'daily 04:45'], ['markets', 'every 6h'], ['sync-check', 'daily 08:00'],
+    ['memory-suggestions', 'daily 03:30'], ['connector-garmin', 'daily 05:15'], ['connector-health', 'daily 04:45'], ['markets', 'every 6h'], ['sync-check', 'daily 08:00'],
     ['wellness-reorders', 'daily 09:00'], ['connector-etsy', 'daily 06:30'], ['herald-weekly', 'weekly sun 21:00']];
   function sample(now) {
     return SAMPLE.map(([id, w]) => ({ id, when: w, next: nextAfter(w, now), running: false,
@@ -87,7 +90,7 @@
     return `<span class="sc-rail" aria-hidden="true">${marks}<i class="sc-now" style="left:${pct(+now)}"></i></span>`;
   }
   function row(j, now) {
-    const [name, what] = named(j.id), failed = j.last && j.last.outcome === 'fail';
+    const [name, what] = named(j), failed = j.last && j.last.outcome === 'fail';
     const next = j.running ? `<span class="sc-next run">Running</span>`
       : j.next ? `<span class="sc-next">${esc(when(j.next, now))}<small>${esc(until(j.next, now))}</small></span>` : `<span class="sc-next">Paused</span>`;
     const desc = (failed ? `<span class="sc-fail">Last run failed ${esc(when(j.last.at, now))}.</span> ` : '') + esc(cadence(j.when)) + (what ? `. ${esc(what)}` : '');
@@ -104,7 +107,7 @@
       if (!jobs.length) return h.pageHead('Schedule', S.err ? `The schedule is unavailable: ${esc(S.err)}` : 'Nothing runs on its own yet.') +
         h.empty(S.err ? 'Helios couldn’t read the schedule.' : 'Link an account in Connectors and its sync shows up here.', S.err ? h.button('Retry', { attrs: 'data-sc="retry"' }) : '');
       const first = jobs.find(j => j.next), fails = jobs.filter(j => j.last && j.last.outcome === 'fail').length;
-      const sub = `${jobs.length} jobs run on their own.${first ? ` Next is ${named(first.id)[0]}, ${until(first.next, now)}.` : ''}${fails ? ` ${fails === 1 ? 'One' : fails} failed last time.` : ''}`;
+      const sub = `${jobs.length} jobs run on their own.${first ? ` Next is ${named(first)[0]}, ${until(first.next, now)}.` : ''}${fails ? ` ${fails === 1 ? 'One' : fails} failed last time.` : ''}`;
       return h.pageHead('Schedule', esc(sub), h.button('All jobs', { icon: 'activity', attrs: 'data-sc="jobs"' })) +
         `<div class="u-col">${h.group('Today and next', AXIS + jobs.map(j => row(j, now)).join(''))}</div>`;
     },

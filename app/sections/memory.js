@@ -8,24 +8,33 @@
   const action = (label, kind, item, variant = 'quiet') => h.button(label, { variant, size: 'sm',
     attrs: `data-memory-action="${kind}"` + (item ? ` data-item="${esc(item.id)}" aria-label="${label} ${esc(item.topic)}"` : '') });
   const chat = id => H.data.list('chats').find(c => c.id === id);
+  const SHARE = 'Use with Claude and Codex', isSuggestion = m => !!m?.id.startsWith('suggestion-');
   const date = s => new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
+  const origin = m => { const original = chat(m.source); return original ? `<a href="#/chats/${esc(m.source)}">${esc(original.title || 'Original chat')}</a>` : m.source === 'settings' ? 'Settings' : 'Past chat'; };
+  const audience = m => m.claudeCodex ? 'Local, Claude and Codex' : m.sensitivity === 'cloud' ? 'Local and cloud' : 'Local only';
+  const cloudBox = (label, on, s) => `<label class="mem-cloud"><ui-checkbox aria-label="${label}${s ? ': ' + esc(s.topic) : ''}"${on ? ' default-checked' : ''}${s ? ` data-memory-share="${esc(s.id)}"` : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>${label}</label>`;
+
   function row(m) {
-    const original = chat(m.source);
-    const source = original ? `<a href="#/chats/${esc(m.source)}">${esc(original.title || 'Original chat')}</a>` : m.source === 'settings' ? 'Settings' : 'Past chat';
     const flags = (m.pinned ? h.icon('pin', 's14') : '') + (m.conflict ? h.pill('Conflicting answers', 'need') : '') + (m.stale ? h.pill('Review due', 'warn') : '');
-    const detail = `<span class="mem-value">${esc(m.text)}</span><span class="mem-meta">${m.sensitivity === 'cloud' ? 'Local and cloud' : 'Local only'} · ${source} · ${date(m.created)}${date(m.updated) !== date(m.created) ? ' · Updated ' + date(m.updated) : ''}</span>`;
+    const detail = `<span class="mem-value">${esc(m.text)}</span><span class="mem-meta">${audience(m)} · ${origin(m)} · ${date(m.created)}${date(m.updated) !== date(m.created) ? ' · Updated ' + date(m.updated) : ''}</span>`;
     return h.lrow(`${esc(m.topic)} ${flags}`, detail, action(m.pinned ? 'Unpin' : 'Pin', 'pin', m, 'ghost') +
       action('Edit', 'edit', m) + action('Forget', 'forget', m, 'ghost'), { cls: 'mem-row' });
   }
-  function editor(m, from) {
+  function suggestionRow(s, ticked) {
+    return h.lrow(esc(s.topic) + (s.conflict ? ' ' + h.pill('Differs from a saved memory', 'need') : ''),
+      `<span class="mem-value">${esc(s.text)}</span><span class="mem-meta">${s.canShare ? '' : 'Local only · '}${origin(s)} · ${date(s.created)}</span>` +
+        (s.canShare ? cloudBox(SHARE, ticked, s) : ''),
+      action('Accept', 'accept', s) + action('Edit', 'edit', s) + action('Dismiss', 'dismiss', s, 'ghost'), { cls: 'mem-row mem-suggested' });
+  }
+  function editor(m, from, ticked) {
     const text = m?.text ?? from?.messages.findLast(x => x.role === 'user')?.text ?? '';
-    const allow = !from && (!m || m.sensitivity === 'cloud');
-    return h.group(m ? 'Edit memory' : 'New memory', `<form class="mem-editor">
+    const suggested = isSuggestion(m), share = suggested ? m.canShare : m?.claudeCodex, allow = !from && (!m || share || m.sensitivity === 'cloud');
+    return h.group(suggested ? 'Edit suggestion' : m ? 'Edit memory' : 'New memory', `<form class="mem-editor">
       <label>Topic<input class="input" name="topic" autocomplete="off" spellcheck="false" required maxlength="80" value="${esc(m?.topic || '')}" placeholder="Meeting times"></label>
       <label>What to remember<textarea class="input" name="text" autocomplete="off" spellcheck="false" required maxlength="1000" rows="4" placeholder="I prefer afternoon meetings.">${esc(text)}</textarea></label>
-      ${allow ? `<label class="mem-cloud"><ui-checkbox aria-label="Allow cloud models"${m ? ' default-checked' : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>Allow cloud models</label>` : ''}
-      <p>${!allow ? 'Local models only. This memory stays on the Studio.' : 'Cloud models can receive this memory when it matches a chat or is pinned. Keep private details local.'}</p>
+      ${allow ? cloudBox(share ? SHARE : 'Allow cloud models', suggested ? ticked : !!m) : ''}
+      <p>${!allow ? 'Local models only. This memory stays on the Studio.' : share ? 'Claude and Codex can receive this memory while its chat stays shareable. Other cloud models never do.' : 'Cloud models can receive this memory when it matches a chat or is pinned. Keep private details local.'}</p>
       <div class="mem-actions">${action('Cancel', 'cancel')}<button type="submit" class="btn btn-primary">Save memory</button></div>
     </form>`, { sub: from ? 'From ' + esc(from.title) + '. Review the text before saving.' : 'Use one topic for each preference or decision.' });
   }
@@ -34,7 +43,8 @@
     // Settings can rerender on a data refresh. Keep the current form and keyboard selection.
     if (activeRoot && activeRoot !== root) { root.replaceWith(activeRoot); return; }
     activeRoot = root;
-    let items = [], from = pendingChat, editing, busy = false, query = '';
+    let items = [], from = pendingChat, editing, busy = false, query = '', suggested = [], enabled;
+    const ticked = new Set();   // boxes ticked on suggestions not reviewed yet
     pendingChat = null;
     const focus = selector => root.querySelector(selector)?.focus();
     function filter() {
@@ -48,6 +58,17 @@
           sub: 'Helios skips conflicting answers and memories older than 180 days. Edit and save to confirm, or forget outdated entries.' }) : '')
         : h.lrow('No matching memories', 'Try another topic or phrase.', action('Clear search', 'clear'), { cls: 'mem-row' });
     }
+    function review() {
+      if (enabled === undefined) return h.group('', h.lrow('Suggestions unavailable', '', action('Retry', 'reload')));
+      return h.group('', h.lrow('Suggest memories from chats', 'Each night Helios looks for lasting facts in what you wrote. Nothing is remembered until you accept it.',
+        `<ui-switch class="set-pref-switch" data-memory-suggest aria-label="Suggest memories from chats"${enabled ? ' default-checked' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`)) +
+        (suggested.length ? h.group('Suggested', suggested.map(s => suggestionRow(s, ticked.has(s.id))).join(''), {
+          sub: `Tick “${SHARE}” to let those two receive a memory you accept. Everything else stays with local models.` }) : '');
+    }
+    async function loadSuggestions() {
+      try { ({ enabled, suggestions: suggested } = await H.call('GET', '/api/memory/suggestions')); }
+      catch { enabled = undefined; suggested = []; }   // saved memories still show
+    }
     function draw(focusId) {
       editing = from = null;
       if (!items.length) query = '';
@@ -57,7 +78,7 @@
           <span class="mem-count num" role="status"></span>
         </div><div class="mem-results"></div>`
         : '<p class="set-empty">No memories yet. Add one here or save your last message from a chat.</p>';
-      root.innerHTML = h.group('Saved preferences and decisions', content, {
+      root.innerHTML = review() + h.group('Saved preferences and decisions', content, {
         sub: 'Helios uses up to six memories per turn, starting with pinned ones. Local memories only apply to local replies.',
         actions: action('Add memory', 'add', null, 'primary') });
       if (items.length) filter();
@@ -74,13 +95,13 @@
     }
     function edit(item) {
       editing = item;
-      root.innerHTML = editor(item, from);
+      root.innerHTML = editor(item, from, ticked.has(item?.id));
       focus('[name="topic"]');
     }
-    async function load() {
+    async function load(focusId = editing?.id) {
       try {
-        items = await H.call('GET', '/api/memory');
-        if (root === activeRoot) from ? edit() : draw(editing?.id);
+        [items] = await Promise.all([H.call('GET', '/api/memory'), loadSuggestions()]);
+        if (root === activeRoot) from ? edit() : draw(focusId);
       } catch {
         root.innerHTML = h.group('', h.lrow('Memory unavailable', '', action('Retry', 'reload')));
       }
@@ -92,21 +113,24 @@
       try {
         items = await H.call('POST', '/api/memory', { action, ...(item ? { id: item.id, revision: item.revision } : {}), ...values });
         if (action === 'add') query = '';
-        if (root === activeRoot) draw(action === 'forget' ? 'add' : item?.id || 'add');
-        H.toast(action === 'forget' ? 'Memory forgotten' : 'Memory saved');
+        const at = suggested.findIndex(s => s.id === item?.id);
+        const next = at < 0 ? item?.id : (suggested[at + 1] ?? suggested[at - 1])?.id;
+        await loadSuggestions();   // what differs from a saved memory may have changed
+        if (root === activeRoot) draw(action === 'forget' ? 'add' : next || 'add');
+        H.toast(action === 'forget' ? 'Memory forgotten' : action === 'dismiss' ? 'Suggestion dismissed' : 'Memory saved');
       } catch (e) {
         const conflict = root.isConnected && /changed|refresh/i.test(e.message);
-        if (conflict && action === 'edit') {
+        const form = root.querySelector('.mem-editor');
+        if (conflict && form) {
           // A stale revision must never overwrite a newer edit. Keep the draft until explicit dismissal.
-          const form = root.querySelector('.mem-editor');
           form.querySelector('[type="submit"]').disabled = true;
           form.querySelector('[data-memory-action="cancel"]').dataset.memoryAction = 'reload';
           form.querySelector('.mem-actions').insertAdjacentHTML('beforebegin',
-            '<p role="alert">This memory changed elsewhere. Copy any edits you want to keep, then cancel to reload the saved memories.</p>');
+            `<p role="alert">This ${isSuggestion(item) ? 'suggestion' : 'memory'} changed elsewhere. Copy any edits you want to keep, then cancel to reload the saved memories.</p>`);
           focus('[name="text"]');
         } else {
           H.toast(e.message);
-          if (conflict) await load();
+          if (conflict || (isSuggestion(item) && !form)) await load(item?.id);
         }
       } finally { busy = false; root.removeAttribute('aria-busy'); }
     }
@@ -124,16 +148,25 @@
     root.addEventListener('submit', e => {
       e.preventDefault();
       const form = e.target, check = form.querySelector('ui-checkbox');
-      save(editing ? 'edit' : 'add', editing, { topic: form.elements.topic.value, text: form.elements.text.value,
+      save(isSuggestion(editing) ? 'accept' : editing ? 'edit' : 'add', editing, { topic: form.elements.topic.value, text: form.elements.text.value,
         cloud: check?.checked === true, ...(from ? { chatId: from.id } : {}) });
     });
+    root.addEventListener('checkedchange', async e => {
+      const { memoryShare } = e.target.dataset, on = e.detail.value;
+      if (memoryShare) return void ticked[on ? 'add' : 'delete'](memoryShare);
+      if (!e.target.matches('[data-memory-suggest]') || on === enabled) return;
+      try { ({ enabled } = await H.call('POST', '/api/memory/suggestions', { enabled: on })); }
+      catch (error) { H.toast(error.message); }
+      e.target.checked = enabled;
+    }, true);
     root.addEventListener('click', e => {
       const button = e.target.closest('[data-memory-action]');
       if (!button || busy) return;
-      const item = items.find(m => m.id === button.dataset.item);
+      const item = [...suggested, ...items].find(m => m.id === button.dataset.item);
       switch (button.dataset.memoryAction) {
         case 'add': case 'edit': edit(item); break;
-        case 'pin': save('pin', item); break;
+        case 'pin': case 'dismiss': save(button.dataset.memoryAction, item); break;
+        case 'accept': save('accept', item, { topic: item.topic, text: item.text, cloud: ticked.has(item.id) }); break;
         case 'clear': clearSearch(); break;
         case 'cancel': draw(editing?.id || 'add'); break;
         case 'reload': load(); break;

@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../src/vault.ts';
+import { Index } from '../src/index-db.ts';
+import { EventLog } from '../src/log.ts';
+import { createPolicy } from '../src/policy.ts';
+import { startServer } from '../src/server.ts';
+import { createWatches } from '../src/watches.ts';
+import { Client, Authenticator } from './helpers/authenticator.ts';
+
+test('watch routes: a session, plain reasons, and the trash', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'watches-http-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout(); const log = new EventLog(vault), index = new Index(':memory:');
+  const appDir = join(dir, 'app'); await mkdir(appDir); await writeFile(join(appDir, 'index.html'), 'test');
+  const jobs = new Map<string, any>(); let text = 'Closed';
+  const made = createWatches({ vault, log, scheduler: { add: j => { jobs.set(j.id, j); }, remove: id => { jobs.delete(id); }, list: () => [...jobs.values()] }, page: async () => text, ready: async () => true, runsLocal: () => undefined,
+    ask: async () => ({ changed: true, summary: 'Open now', finding: 'Open' }) }); t.after(() => made.close());
+  let broken = false; const watches = { ...made, agents: () => [{ id: 'scout', label: 'Scout', local: false }], list: () => broken ? Promise.reject(Object.assign(new Error('/secret/path'), { code: 'EIO' })) : made.list() };
+  const server = await startServer({ config: { vault: dir, root: vault.root, port: 0, dataDir: dir, owner: '', hosts: [] }, vault, log, index, policy: createPolicy(log), appDir, watches, schedule: () => [...jobs.values()] } as any);
+  t.after(() => server.close());
+  const client = new Client(server.url, `localhost:${new URL(server.url).port}`), path = '/api/watches', input = { kind: 'page', look: 'Tell me', url: 'https://a.example/jobs', when: 'daily 09:00' }, gone = path + '/watch-11111111-1111-4111-8111-111111111111';
+  const drop = (p: string, method = 'DELETE') => client.req(method, p, undefined, { origin: client.origin });
+  assert.equal((await client.get(path)).status, 401); assert.equal((await client.post(path, input)).status, 401); assert.equal((await client.post(gone + '/check', {})).status, 401); assert.equal((await drop(gone)).status, 401);
+  await client.register(new Authenticator());
+  assert.equal((await client.post(path, input, { origin: 'https://evil.example' })).status, 403);
+  const add = await client.post(path, input); assert.equal(add.status, 201); const one = `${path}/${add.body.id}`;
+  assert.equal(jobs.size, 1); assert.ok(index.search("Tell")[0], 'indexed');
+  const bad = await client.post(path, { ...input, when: 'every 5m' }); assert.equal(bad.status, 400); assert.equal(bad.body.error, 'A watch runs at most once an hour.');
+  assert.equal((await client.post(one + '/pause', {})).status, 200); let list = (await client.get(path)).body; assert.equal(list.items[0].paused, true); assert.deepEqual(list.agents.map((a: any) => a.id), ['scout']); assert.deepEqual(list.broken, []);
+  text = 'Open'; assert.equal((await client.post(one + '/check', {})).status, 200);
+  for (let i = 0; i < 200 && !(list = (await client.get(path)).body).items[0].past.length; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(list.items[0].past[0].summary, 'Open now'); assert.doesNotMatch(JSON.stringify(list), /"finding"/);
+  for (const r of [await client.post(gone + '/check', {}), await client.post(gone + '/pause', {}), await drop(gone)]) assert.equal(r.status, 404);
+  assert.equal((await drop(one, 'PATCH')).status, 405); assert.equal((await drop(path)).status, 405); assert.equal((await drop('/api/schedule')).status, 405);
+  broken = true; const failed = await client.get(path); assert.equal(failed.status, 500); assert.deepEqual(failed.body, { error: 'Could not access watches' }); broken = false;
+  assert.equal((await drop(one)).status, 200); assert.equal(jobs.size, 0); assert.equal(index.search("Tell").length, 0);
+  const items = (await client.get('/api/trash')).body; assert.equal(items.length, 1); assert.equal(items[0].kind, 'Watch');
+  assert.equal((await client.post(`/api/trash/${items[0].id}/restore`, {})).status, 200); await made.sync(); assert.equal(jobs.size, 1); assert.ok(index.search("Tell")[0]);
+});

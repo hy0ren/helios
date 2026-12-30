@@ -35,6 +35,12 @@ try {
     H.panel.tabs.open('Live panel conversation',{activate:false});
     return true;
   });assert(result);
+  // Map sits after Chats without taking a number from the others, and brings its layout library only when it opens.
+  const rail=await page.evaluate(()=>[...document.querySelectorAll('#rail-secs [data-sec]')].map(b=>[b.dataset.sec,b.dataset.keys?.match(/\d$/)?.[0]??'']));
+  assert.deepEqual(rail.slice(0,4),[['command','1'],['chats','2'],['map',''],['comms','3']]);assert.deepEqual(rail.find(([id])=>id==='plugins'),['plugins','9']);
+  assert.equal(await page.evaluate(()=>typeof window.d3),'undefined');
+  await page.keyboard.press('Control+3');await page.waitForFunction(()=>Helios.current.section==='comms');await page.keyboard.press('Control+9');await page.waitForFunction(()=>Helios.current.section==='plugins');
+  await page.evaluate(()=>Helios.navigate('command','overview'));await page.waitForFunction(()=>Helios.current.section==='command');
   // Native dialog close events are queued: reopening in the same task must dispose the old DOM now.
   assert(await page.evaluate(()=>{
     for(let i=0;i<30;i++){

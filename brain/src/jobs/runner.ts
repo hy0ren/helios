@@ -12,6 +12,7 @@ import { localDay, localClock } from '../dates.ts';
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 interface Running {
   overnight?: boolean;
+  watch?: boolean;   // a standing watch's check (watches.ts): it only looks, and its question stays out of the log
   id: string; agent: AgentDef; task: string; proj?: string; needs?: 'claude' | 'codex';
   phase: 'starting' | 'waiting' | 'running' | 'ending';
   target?: AgentTool; child?: ChildProcess; closed?: Promise<void>; token?: string; end?: Promise<void>;
@@ -36,7 +37,7 @@ export function createRunner(d: RunnerDeps) {
   const waiters = new Map<string, ((e: JobEnd) => void)[]>(), results = new Map<string, JobEnd>();
 
   const event = (r: Running, e: Partial<HeliosEvent>) => d.log.append({ type: 'run', jobId: r.id, agent: r.agent.id, by: r.agent.n, ...e,
-    ...(r.overnight ? { title: 'Overnight task', detail: undefined, link: ['briefing', 'overnight'] } : { title: r.task }) } as never);
+    ...(r.watch ? { title: 'Watch check', detail: undefined, link: ['briefing', 'watches'] } : r.overnight ? { title: 'Overnight task', detail: undefined, link: ['briefing', 'overnight'] } : { title: r.task }) } as never);
   async function recent(): Promise<HeliosEvent[]> {
     const now = new Date(), y = new Date(now); y.setDate(y.getDate() - 1);
     return [...await d.log.day(localDay(y)), ...await d.log.day(localDay(now))];
@@ -91,7 +92,7 @@ export function createRunner(d: RunnerDeps) {
         }
       }
       // A team member reports to its orchestrator. Standalone jobs notify Daniel when they finish or fail.
-      if (outcome !== 'cancel' && !r.parent) await d.log.append({ type: 'notify', tone: outcome === 'done' ? 'done' : 'warn', source: 'job', by: r.agent.n,
+      if (outcome !== 'cancel' && !r.parent && !r.watch) await d.log.append({ type: 'notify', tone: outcome === 'done' ? 'done' : 'warn', source: 'job', by: r.agent.n,
         title: `${r.agent.n} ${outcome === 'done' ? 'finished' : 'stopped'}${r.overnight ? ' overnight work' : ': ' + r.task}`,
         ...(detail && !r.overnight ? { detail } : {}), link: r.overnight ? ['briefing', 'overnight'] : ['command', 'jobs'] });
     })();
@@ -126,7 +127,7 @@ export function createRunner(d: RunnerDeps) {
       const jobDir = join(d.jobsDir, `${r.id}-${randomUUID().slice(0, 8)}`); // Resume gets a fresh launch directory.
       // An unreadable .env leaves Claude to its own saved login.
       if (t === 'claude') secret = await d.claudeToken?.().catch(() => null) ?? null;
-      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user, claudeToken: secret });
+      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user, claudeToken: secret, watch: r.watch });
       // Job configs hold no secrets; helios-agent must be able to read them, so they live outside Daniel's home.
       await mkdir(d.jobsDir, { recursive: true, mode: 0o755 });
       await mkdir(jobDir, { mode: 0o755 }); // never a folder that already exists
@@ -159,7 +160,7 @@ export function createRunner(d: RunnerDeps) {
       let parsed;
       try { parsed = parseEvent(t, JSON.parse(line)); } catch { return; }
       const at = new Date(), stamp = localClock(at);
-      for (const [summary, touched] of r.overnight ? [] : parsed.steps) {
+      for (const [summary, touched] of r.overnight || r.watch ? [] : parsed.steps) {
         chain = chain.then(() => {
           if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched });
         }).catch(() => { console.error('helios: could not record job progress', r.id); });
@@ -212,7 +213,7 @@ export function createRunner(d: RunnerDeps) {
     resuming.add(id);
     try {
       const job = foldJobs(await d.log.history('jobs')).jobs.get(id);
-      if (!job || job.overnight || !['fail', 'cancel'].includes(job.out)) return false;
+      if (!job || job.overnight || job.watch || !['fail', 'cancel'].includes(job.out)) return false;
       await d.agents.load();
       const agent = d.agents.get(job.agentId);
       if (!agent || agent.paused) return false;
@@ -237,9 +238,11 @@ export function createRunner(d: RunnerDeps) {
   return {
     createJob, cancelJob: (id: string) => cancelJob(id), resumeJob, recover, tick,
     // Team runs (CLI Task 12): a definition built for the run (not an agent note), as the run's user, under its orchestrator.
-    async startDef(agent: AgentDef, task: string, o: { overnight?: boolean; user?: string; parent?: string; proj?: string; onCreate?: (id: string) => void } = {}): Promise<string> {
+    async startDef(agent: AgentDef, task: string, o: { overnight?: boolean; watch?: boolean; user?: string; parent?: string; proj?: string; onCreate?: (id: string) => void } = {}): Promise<string> {
       if (o.parent && active.get(o.parent)?.phase !== 'running') throw Error('The orchestrator has stopped');
-      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent, overnight: o.parent ? active.get(o.parent)?.overnight : o.overnight, phase: 'starting' };
+      const r: Running = { id: `job-${randomUUID()}`, agent, task, proj: o.proj, user: o.user, parent: o.parent, overnight: o.parent ? active.get(o.parent)?.overnight : o.overnight,
+        // A watch waits for its own agent's limit: it never moves to another model.
+        ...(o.watch ? { watch: true, ...(agent.grp !== 'always' && (agent.tool === 'claude' || agent.tool === 'codex') ? { needs: agent.tool } : {}) } : {}), phase: 'starting' };
       o.onCreate?.(r.id);
       await start(r); return r.id;
     },
@@ -253,7 +256,7 @@ export function createRunner(d: RunnerDeps) {
     fail: async (id: string, detail: string) => { await cancelJob(id, 'fail', detail); },
     onEnd: (fn: (jobId: string, end: JobEnd) => void) => { ended.push(fn); },
     token: (id: string) => active.get(id)?.token,
-    byToken: (token: string) => { const id = tokens.get(token), r = id ? active.get(id) : undefined; return r?.phase === 'running' && r.target ? { jobId: r.id, agent: r.agent, target: r.target } : undefined; },
+    byToken: (token: string) => { const id = tokens.get(token), r = id ? active.get(id) : undefined; return r?.phase === 'running' && r.target ? { jobId: r.id, agent: r.agent, target: r.target, ...(r.watch ? { watch: true } : {}) } : undefined; },
   };
 }
 export type Runner = ReturnType<typeof createRunner>;

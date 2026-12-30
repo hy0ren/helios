@@ -36,6 +36,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Google Drive': 'local',
   'Agents': 'cloud',
   'Knowledge': 'cloud',
+  'Watches': 'cloud',
   'System/Log': 'cloud',
 };
 

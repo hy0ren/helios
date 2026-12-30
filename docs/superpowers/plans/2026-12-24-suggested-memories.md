@@ -2,6 +2,14 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **As built (Dec 29):** all seven tasks, with the three open questions answered as recommended. Where this differs from the steps below, this note is right.
+> - Two chats whose first message has the same time count as a chat and its branch, so the newer one starts where the older was read to.
+> - The switch sits at the top of Settings, Memory, above "Suggested", so it doesn't move when the last suggestion goes.
+> - Focus after Accept or Dismiss goes to the next suggestion, else the one before it, else "Add memory".
+> - Boxes ticked on other suggestions are kept while one is reviewed, and a tick carries into the editor.
+> - If a chat turns private while its box is ticked, Accept says "This memory stays local." and the page reloads without the box.
+> - Not checked here: real answers from Claude Haiku or a local model. The tests use stand-ins.
+
 **Goal:** Each night Helios finds lasting facts and decisions in Daniel's own chat messages and suggests them. Nothing is saved until he accepts.
 
 **Architecture:** `memory.ts` stays the only writer of memories and suggestions, so accepting uses the same queue, 128-memory limit and conflict checks. A new `memory-suggest.ts` runs the nightly pass: it picks chats, asks a model, and hands the raw answer to `memory.ts` to check. A ticked memory keeps the level `local` on disk, and only `memory.recall` honors the tick, so every other path to a model treats it as private.

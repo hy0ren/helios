@@ -221,7 +221,8 @@
     placeMenu(m, pt, el.getBoundingClientRect());
     const path = newPath();
     setTether(path, ring.style.visibility ? null : rectOf(ring), rectOf(m));
-    menu = { el: m, it, ring, path, flat, sub: null, back: document.activeElement };
+    const raw = el.getAttribute('data-ai'), twins = twinsOf(raw);
+    menu = { el: m, it, ring, path, flat, sub: null, back: document.activeElement, page: here(), raw, nth: twins.indexOf(el), count: twins.length, at: el.getBoundingClientRect() };
     m.addEventListener('keydown', menuKey);
     m.addEventListener('click', menuClick);
     m.addEventListener('mouseover', menuHover);
@@ -242,6 +243,16 @@
     if (keepRing) return m.ring;
     if (instant) m.ring.remove(); else dropRing(m.ring);
     return null;
+  }
+  const twinsOf = raw => raw == null ? [] : [...document.querySelectorAll(`#main-scroll [data-ai="${CSS.escape(raw)}"], #helios-panel [data-ai="${CSS.escape(raw)}"]`)];
+  /* fresh data re-renders the page: keep the menu, and a question half typed in it, on the same item */
+  function reattachMenu() {
+    if (!menu) return;
+    let el = menu.it.el;
+    if (!el.isConnected) { const twins = twinsOf(menu.raw); el = twins.length === menu.count ? twins[menu.nth] : null; }
+    if (!el || menu.page !== here()) { closeMenu(true); return; }
+    menu.it.el = el; menu.at = el.getBoundingClientRect();
+    setTether(menu.path, placeRing(menu.ring, el), rectOf(menu.el));
   }
   const mainItems = () => [...menu.el.querySelectorAll(':scope > .menu-item')];
 
@@ -627,7 +638,10 @@
   addEventListener('scroll', e => {
     /* close only when the scroll moved the item the menu points at (the panel thread scrolling on its own must not) */
     const t = e.target;
-    if (menu && (t === document || (t instanceof Node && !menu.el.contains(t) && t.contains(menu.it.el)))) closeMenu(false);
+    if (menu && (t === document || (t instanceof Node && !menu.el.contains(t) && t.contains(menu.it.el)))) {
+      const r = menu.it.el.getBoundingClientRect();
+      if (Math.abs(r.top - menu.at.top) > 1 || Math.abs(r.left - menu.at.left) > 1) closeMenu(false);
+    }
     schedule();
   }, true);
   addEventListener('resize', () => {
@@ -667,7 +681,7 @@
   const flag = v => v != null && v !== '' && v !== '0' && v !== 'false' && v !== false;
   if (H.on) {
     H.on('render', d => {
-      closeMenu(true);
+      reattachMenu();
       reattach();
       const q = (d && d.query) || H.query || {};
       if (!flag(q.assist) && !flag(q.minichat)) return;

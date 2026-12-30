@@ -76,7 +76,7 @@ export function installMenu({ Menu, getMain, showMain, getCompanion, restartActi
       action('git-changes', 'Open Git changes'),
       { type: 'separator' }, action('back', 'Back'), action('forward', 'Forward'),
       { label: 'Go to', submenu: [
-        action('go-overview', 'Command center'), action('go-chats', 'Chats'), action('go-comms', 'Comms'), action('go-briefings', 'Briefings'),
+        action('go-overview', 'Command center'), action('go-chats', 'Chats'), action('go-map', 'Map'), action('go-comms', 'Comms'), action('go-briefings', 'Briefings'),
         action('go-pillars', 'Pillars'), action('go-projects', 'Projects'), action('go-agents', 'Agent city'),
         action('go-connectors', 'Connectors'), action('go-plugins', 'Plugins'),
         { type: 'separator' }, action('go-calendar', 'Calendar'), action('go-jobs', 'Jobs'), action('go-models', 'Local models'), action('go-usage', 'Usage'), action('go-trash', 'Trash'),

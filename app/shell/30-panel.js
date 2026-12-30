@@ -331,11 +331,14 @@
     bindCommands: function (input, id, act) {
       var list = [['/model', 'Choose a model and how hard it thinks', act.model], ['/effort', 'Change how hard Helios thinks', act.effort], ['/local', 'Keep this chat on the Mac Studio', act.local]]
         .concat([['/research', 'Search your notes in rounds and cite them', function () { input.value = '/research '; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }]])
+        .concat([['/watch', 'Keep checking a page or a question for news', function () { input.value = '/watch '; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }]])
         .concat([['/debate', 'Choose reviewers from your models', () => chooseReviewers(input, act.selection?.())]])
         .concat(act.newChat ? [['/new', 'Start a new chat', act.newChat]] : [])
         .concat(act.project ? [['/project', 'Start a project in a folder', act.project]] : [])
         .concat(QUICK.map(function (q) { return ['/' + q[0].split(' ')[0].toLowerCase(), q[1], function () { input.value = q[1]; act.send(); }]; }));
-      return typeahead(input, id, /^\/(\S*)$/, function (word) {
+      return typeahead(input, id, /^\/(watch\s[\s\S]+|\S*)$/i, function (word) {
+        var watch = /^watch\s+([\s\S]*\S)/i.exec(word);
+        if (watch) return [{ label: 'Draft this watch', sub: 'Opens Watches. Nothing starts until you add it', run: function () { H.state.watchDraft = watch[1]; H.navigate('briefing', 'watches'); } }];
         return list.filter(function (c) { return c[0].indexOf('/' + word.toLowerCase()) === 0; }).map(function (c) { return { label: c[0], sub: c[1], run: c[2] }; });
       }, function (item) { item.run(); });
     },
@@ -1232,7 +1235,9 @@
     $('#hp-attach').addEventListener('click', function () {
       var here = H.current && H.findPage ? H.findPage(H.current.section, H.current.page) : null;
       var items = H.live ? H.data.list('notes').filter(function(n) { return n.provenance && /\.md$/i.test(n.provenance.ref); }).map(function(n) { return { label:n.title || n.id, ref:n.provenance.ref, icon:'note' }; }) : ATTACH.map(function (a) { return { label: a[0], sub: a[1], icon: a[2] }; });
-      if (here) items.unshift({ label: 'This page: ' + here.node.label, sub: 'What you are looking at now', icon: 'note', page: here.node.label });
+      /* the Map lists private titles, so its text never goes to a chat (it can also sit under Settings) */
+      if (here && !document.querySelector('#main-scroll .sec-map')) items.unshift({ label: 'This page: ' + here.node.label, sub: 'What you are looking at now', icon: 'note', page: here.node.label });
+      if (!items.length) items.push({ label: 'Nothing to attach here', icon: 'note', disabled: true });
       popMenu(this, items, function (it) {
         setCtx({ title: it.page || it.label, context: it.page && H.live ? $('#main-scroll').textContent : it.sub, ref: it.ref });
         el.input.focus();

@@ -14,6 +14,7 @@ import { startServer } from '../src/server.ts';
 import { createWindowTokens } from '../src/agent-api.ts';
 import { createAgents } from '../src/agents.ts';
 import { createApprovals } from '../src/approvals.ts';
+import { createMemory } from '../src/memory.ts';
 import { createNoteSearch } from '../src/note-search.ts';
 import { Authenticator, Client } from './helpers/authenticator.ts';
 
@@ -105,6 +106,34 @@ test('local-only notes never reach a Claude or Codex run, even inside the realm'
   const r = await f.call('vault_read', { path: 'Pillars/Financial/Accounts/x.md' }, f.job('ledger', 'claude'));
   assert.equal(r.body.status, 'denied');
   assert.equal(f.approvals.pending().length, 0);
+});
+
+test('a watch job can look and nothing else, and never asks Daniel', async t => {
+  const f = await setup(t, ['Pillars/Financial/zebra-private.md']);
+  const watch = (agent: string, target: string) => { const token = f.job(agent, target); (f.tokens.get(token) as any).watch = true; return token; };
+  const email = { to: 'a@b.c', subject: 's', body: 'b' }, input: Record<string, object> = { vault_read: { path: 'Projects/VYCE.md' }, vault_search: { q: 'zebra' }, vault_write: { path: 'Projects/x.md', body: 'x' }, draft_email: email, send_email: { draftId: 'draft-x' },
+    propose_event: { why: 'x', ev: {} }, notify: { title: 'x' }, ask_daniel: { question: 'x' }, delegate: {}, comms_post: {}, comms_read: {}, comms_crew: {}, comms_spawn: {} };
+  const scout = watch('scout', 'claude'), ledger = watch('ledger', 'local-coder'), events = f.events.length;
+  for (const [tool, args] of Object.entries(input)) assert.equal((await f.call(tool, args, scout)).body.status, 'denied', tool);
+  const approve = async (tool_name: string, token = scout) => (await f.call('approve', { tool_name, input: { command: 'ls', url: 'https://a.example/' } }, token)).body.behavior;
+  for (const tool of ['WebSearch', 'WebFetch']) { assert.equal(await approve(tool), 'allow', tool); assert.equal(await approve(tool, ledger), 'deny'); }
+  for (const tool of ['Bash', 'Edit', 'Write', 'Read', 'Other']) assert.equal(await approve(tool), 'deny', tool);
+  assert.equal(f.events.length, events, 'nothing logged'); assert.equal(f.approvals.pending().length, 0);
+  // A local agent has the notes in its folders, and only those.
+  assert.match((await f.call('vault_read', { path: 'Pillars/Financial/Accounts/x.md' }, ledger)).body.body, /Checking/);
+  assert.equal((await f.call('vault_search', { q: 'zebra' }, ledger)).body.notes.length, 1);
+  for (const [tool, args] of Object.entries({ ...input, vault_read: { path: 'Knowledge/Lab.md' } })) if (tool !== 'vault_search') assert.equal((await f.call(tool, args, ledger)).body.status, 'denied', tool);
+  assert.equal((await f.call('vault_read', { path: 'Pillars/Financial/../../Projects/VYCE.md' }, ledger)).body.status, 'denied'); assert.equal(f.approvals.pending().length, 0);
+});
+
+test('a memory ticked for Claude and Codex is still refused to a Claude agent that reads the file', async t => {
+  const f = await setup(t), chat = { id: 'chat-11111111-1111-4111-8111-111111111111', path: 'Chats/one.md' }, memory = createMemory(f.vault);
+  await f.vault.write(chat.path, { id: chat.id, type: 'chat', sensitivity: 'cloud', source: { kind: 'user', ref: chat.id } } as never, 'Hi\n');
+  await memory.suggest(chat, [{ topic: 'Tees', text: 'I use Atlas Knit.' }]);
+  const [s] = await memory.suggestions(), [m] = await memory.update({ action: 'accept', id: s.id, revision: s.revision, topic: s.topic, text: s.text, cloud: true });
+  assert.equal(m.sensitivity, 'cloud');
+  const { body } = await f.call('vault_read', { path: `System/Memory/${m.id}.md` }, f.job('scout', 'claude'));
+  assert.equal(body.status, 'denied'); assert.equal(f.approvals.pending().length, 0); assert.doesNotMatch(JSON.stringify(body), /Atlas/);
 });
 
 test('agent endpoints need a live job token; a session cookie or an expired token gets 401', async t => {

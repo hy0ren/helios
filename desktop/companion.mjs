@@ -116,7 +116,9 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     if(!onlyCompanion(event)||!expanded())throw Error('Forbidden');
     if(target?.kind==='helios') {
       const main=getMain();if(!main||main.isDestroyed()||!main.webContents.getURL().startsWith(ORIGIN+'/'))throw Error('Open a Helios page first.');
-      return main.webContents.executeJavaScript(`(() => ({app:'Helios',title:document.querySelector('.page-head h1')?.textContent || 'Current page',text:(document.getElementById('main-scroll')?.innerText || '').slice(0,60000)}))()`);
+      const page=await main.webContents.executeJavaScript(`(() => document.querySelector('#main-scroll .sec-map') ? null : ({app:'Helios',title:document.querySelector('.page-head h1')?.textContent || 'Current page',text:(document.getElementById('main-scroll')?.innerText || '').slice(0,60000)}))()`);
+      if(!page)throw Error('Helios doesn’t share the Map with models.');   // private titles
+      return page;
     }
     if(!target?.windowId)throw Error(contextError || 'Open Helios from the app you want to ask about, then use screen context.');
     if(capturing)throw Error('Already reading this window');capturing=true;

@@ -26,7 +26,7 @@ export function dropFakeCitations(text: string, count: number): string {
   });
 }
 // JSON with `<` escaped, so no note or message can close its own block.
-const block = (tag: string, value: unknown) => `<${tag}>\n${JSON.stringify(value).replaceAll('<', '\\u003c')}\n</${tag}>`;
+export const block = (tag: string, value: unknown) => `<${tag}>\n${JSON.stringify(value).replaceAll('<', '\\u003c')}\n</${tag}>`;
 function queries(reply: string, question: string): string[] {
   try {
     const { queries: q } = JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1));

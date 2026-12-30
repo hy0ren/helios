@@ -6,10 +6,12 @@ import type { EventLog, HeliosEvent } from './log.ts';
 import { COLLECTIONS } from './collections.ts';
 import { isAgentJob, foldJob, foldJobs } from './jobs/store.ts';
 import { localDay, localClock, localMidnight } from './dates.ts';
+import { linksIn, type NoteLink } from './map.ts';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const OUTCOMES = ['run', 'done', 'fail', 'need', 'cancel', 'pause'];
 const NOTE_READ_BATCH = 16;
+const SHOWN = "path NOT LIKE 'System/%' AND path NOT LIKE 'Tools/%' AND path NOT LIKE 'Agents/%'";
 const pick = <T>(v: unknown, ok: readonly T[], dflt: T): T => (ok.includes(v as T) ? (v as T) : dflt);
 const str = (v: unknown, dflt: string) => (typeof v === 'string' ? v : dflt);
 const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string') ? v as [string, string] : undefined);
@@ -58,6 +60,7 @@ export class Index {
     this.#db = new DatabaseSync(file);
     this.#db.function('folded', { deterministic: true }, (s) => String(s).toLowerCase()); // SQLite's lower() is ASCII only
     this.#db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(path UNINDEXED, title, body)');
+    this.#db.exec('CREATE TABLE IF NOT EXISTS note_links(source TEXT, kind TEXT, target TEXT, wiki INTEGER); CREATE INDEX IF NOT EXISTS note_links_source ON note_links(source)');
     this.#db.exec('CREATE TABLE IF NOT EXISTS records(type TEXT, id TEXT, json TEXT, updated TEXT, PRIMARY KEY(type,id))');
   }
 
@@ -116,15 +119,21 @@ export class Index {
 
   upsertNote(note: Note): void {
     this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(note.path);
-    this.#insertNote(note, this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)'));
+    this.#db.prepare('DELETE FROM note_links WHERE source=?').run(note.path);
+    this.#insertNote(note, this.#noteInserts());
     this.#emit('notes');
   }
 
-  #insertNote(note: Note, insert: StatementSync): void {
-    insert.run(note.path, noteTitle(note), note.body);
+  #noteInserts(): { text: StatementSync; link: StatementSync } {
+    return { text: this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)'), link: this.#db.prepare('INSERT INTO note_links VALUES (?,?,?,?)') };
+  }
+  #insertNote(note: Note, insert: { text: StatementSync; link: StatementSync }): void {
+    insert.text.run(note.path, noteTitle(note), note.body);
+    for (const l of linksIn(note)) insert.link.run(note.path, l.kind, l.target, Number(l.wiki));
   }
 
   removeNote(path: string): void {
+    this.#db.prepare('DELETE FROM note_links WHERE source=?').run(path);
     if (this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(path).changes) this.#emit('notes');
   }
 
@@ -143,8 +152,28 @@ export class Index {
     const match = terms.map(t => '"' + t.replaceAll('"', '""') + '"*').join(' OR ');
     const prefixes = (folders ?? []).map(f => `${f.replace(/\/+$/, '').toLowerCase()}/`);
     const within = prefixes.length ? ` AND (${prefixes.map(() => 'instr(folded(path),?)=1').join(' OR ')})` : '';
-    return this.#db.prepare(`SELECT path,title,body FROM notes_fts WHERE notes_fts MATCH ? AND path NOT LIKE 'System/%' AND path NOT LIKE 'Tools/%' AND path NOT LIKE 'Agents/%'${within} ORDER BY bm25(notes_fts,0,5,1),path LIMIT ?`).all(match, ...prefixes, limit)
+    return this.#db.prepare(`SELECT path,title,body FROM notes_fts WHERE notes_fts MATCH ? AND ${SHOWN}${within} ORDER BY bm25(notes_fts,0,5,1),path LIMIT ?`).all(match, ...prefixes, limit)
       .map(r => ({ path: String(r.path), title: String(r.title), body: String(r.body) }));
+  }
+
+  /** What buildMap (map.ts) needs: titles, links as written, and the records whose notes have pages of their own. */
+  mapRows(): { notes: { path: string; title: string }[]; links: (NoteLink & { source: string })[]; records: { type: 'people' | 'projects' | 'chats'; id: string; name: string; ref: string }[] } {
+    return {
+      notes: this.#db.prepare(`SELECT path,title FROM notes_fts WHERE ${SHOWN}`).all().map(r => ({ path: String(r.path), title: String(r.title) })),
+      links: this.#db.prepare('SELECT source,kind,target,wiki FROM note_links').all().map(r => ({ source: String(r.source), kind: r.kind as NoteLink['kind'], target: String(r.target), wiki: r.wiki === 1 })),
+      records: this.#db.prepare("SELECT type,id,coalesce(json_extract(json,'$.name'),json_extract(json,'$.title'),'') AS name,json_extract(json,'$.provenance.ref') AS ref FROM records WHERE type IN ('people','projects','chats') ORDER BY type,id").all()
+        .map(r => ({ type: r.type as 'people' | 'projects' | 'chats', id: String(r.id), name: String(r.name), ref: String(r.ref) })),
+    };
+  }
+
+  /** Paths of the notes whose text holds this name as whole words. A one-word name must be written with the same capitals. */
+  mentioning(name: string): string[] {
+    const words = name.trim().split(/\s+/), one = words.length === 1;
+    if (!/[\p{L}\p{N}]/u.test(name) || (one && /^(daniel|helios)$/i.test(words[0]))) return [];   // both head every chat message
+    const match = `body : "${name.replaceAll('"', '""')}"`;
+    if (!one) return this.#db.prepare('SELECT path FROM notes_fts WHERE notes_fts MATCH ?').all(match).map(r => String(r.path));
+    const exact = new RegExp(`(?<![\\p{L}\\p{N}])${words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u');
+    return this.#db.prepare('SELECT path,body FROM notes_fts WHERE notes_fts MATCH ? AND instr(body,?)>0').all(match, words[0]).filter(r => exact.test(String(r.body))).map(r => String(r.path));
   }
 
   list(type: string): object[] {
@@ -255,8 +284,8 @@ export class Index {
     }
     this.#db.exec('BEGIN');
     try {
-      this.#db.exec('DELETE FROM records; DELETE FROM notes_fts');
-      const insertNote = this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)');
+      this.#db.exec('DELETE FROM records; DELETE FROM notes_fts; DELETE FROM note_links');
+      const insertNote = this.#noteInserts();
       for (const note of notes) this.#insertNote(note, insertNote);
       for (const [t, r] of rows) this.#put(t, r);
       this.#db.exec('COMMIT');

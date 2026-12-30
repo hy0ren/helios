@@ -1,0 +1,56 @@
+.sec-map .map-cols{display:grid;grid-template-columns:200px minmax(0,1fr) 240px;gap:24px;align-items:start}
+.sec-map .map-graph{position:sticky;top:0;min-width:0}
+.sec-map .map-stage{position:relative;height:clamp(360px,calc(100dvh - 260px),900px)}
+.sec-map canvas{display:block;width:100%;height:100%;font-family:var(--ui);touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.sec-map .map-none{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.sec-map .map-none[hidden]{display:none}
+.sec-map .map-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-top:8px}
+.sec-map .map-status,.sec-map .map-found,.sec-map .map-hint,.sec-map .map-kind{font-size:var(--t-sm);line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.sec-map .map-zoom{display:flex;align-items:center;gap:6px;margin-left:auto}
+.sec-map .map-key{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0 0;padding:0;list-style:none;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-map .map-key li{display:flex;align-items:center;gap:6px}
+.sec-map .map-key i{flex:none;border-radius:50%}
+.sec-map .k-project{width:12px;height:12px;background:var(--ink)}
+.sec-map .k-person{width:10px;height:10px;border:2px solid var(--ink)}
+.sec-map .k-note{width:8px;height:8px;background:var(--ink-2)}
+.sec-map .k-chat{width:6px;height:6px;background:var(--ink-3)}
+.sec-map .map-key :is(.k-line,.k-dash){width:20px;height:0;border-radius:0;border-top:1px solid var(--tick-hi)}
+.sec-map .map-key .k-dash{border-top-style:dashed}
+.sec-map .map-find .input{width:100%}
+.sec-map .map-found{margin:12px 0 4px;min-height:17px}
+.sec-map .map-list{margin:0;padding:0;list-style:none}
+.sec-map .map-note{display:flex;align-items:baseline;justify-content:space-between;gap:12px;width:calc(100% + 16px);margin-inline:-8px;padding:6px 8px;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.sec-map .map-note:is(:hover,:focus-visible){background:var(--hover)}
+.sec-map .map-note:active{background:var(--hover);transition-duration:0s}
+.sec-map .map-note span{min-width:0;overflow-wrap:anywhere}
+.sec-map .map-note small{flex:none;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-map .map-show{display:grid;gap:8px;margin:20px 0 0;padding:0;border:0}
+.sec-map .map-show legend{margin-bottom:8px;padding:0;font-size:var(--t-sm);color:var(--ink-2)}
+.sec-map .map-check{display:flex;align-items:center;gap:10px;font-size:var(--t-md);color:var(--ink);cursor:pointer}
+.sec-map .map-check ui-checkbox{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--ink-2);border-radius:var(--r-ctl);cursor:pointer}
+.sec-map .map-check ui-checkbox[data-checked]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
+.sec-map .map-check ui-checkbox:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
+.sec-map .map-about{min-width:0}
+.sec-map .map-about h2{font:600 var(--t-lg)/1.3 var(--ui);color:var(--ink);overflow-wrap:anywhere}
+.sec-map .map-about h2:focus{outline:none}
+.sec-map .map-about h2:focus-visible{outline:2px solid var(--arc);outline-offset:4px;border-radius:var(--r-sharp)}
+.sec-map .map-about h3{margin:20px 0 4px;font:500 var(--t-sm)/1.4 var(--ui);color:var(--ink-2)}
+.sec-map .map-acts{display:flex;gap:8px;margin-top:12px}
+.sec-map .map-acts [aria-pressed=true]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
+@container main (max-width:900px){
+  .sec-map .map-cols{grid-template-columns:180px minmax(0,1fr)}
+  .sec-map .map-graph{position:static}
+  .sec-map .map-find{grid-row:1 / span 2}
+  .sec-map .map-stage{height:min(60dvh,520px)}
+}
+@media(max-width:639px){
+  .sec-map .map-cols{grid-template-columns:minmax(0,1fr)}
+  .sec-map .map-find{grid-row:auto}
+  .sec-map .map-graph{order:3}
+  .sec-map .map-stage{height:min(56dvh,420px)}
+  .sec-map .map-find .input{height:44px;font-size:16px}
+  .sec-map .map-show{grid-template-columns:1fr 1fr;gap:0 16px}
+  .sec-map .map-check,.sec-map .map-note,.sec-map .btn{min-height:44px}
+  .sec-map .map-note{align-items:center}
+  .sec-map .map-zoom [aria-label]{min-width:44px}
+}

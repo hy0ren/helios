@@ -474,7 +474,8 @@
     const doneRows = pick(j => j.st === 'done' || j.st === 'fail' || cancelled(j)).slice(0, 12).map(j => {
       const status = cancelled(j) ? '<span>Cancelled</span>' : j.st === 'fail'
         ? '<span class="jb-stop">Failed</span>' : `<span class="num">${esc(j.when)}</span>`;
-      const trail = status + (j.overnight ? '<a class="btn sm" href="#/briefing/overnight">Open overnight</a>'
+      const trail = status + (j.watch ? '<a class="btn sm" href="#/briefing/watches">Open watches</a>'
+        : j.overnight ? '<a class="btn sm" href="#/briefing/overnight">Open overnight</a>'
         : j.st === 'fail' && !cancelled(j) ? h.button('Resume', { size: 'sm', attrs: `data-act="resume" data-id="${esc(j.id)}" aria-label="Resume ${esc(j.t)}"` }) : '');
       return h.lrow(esc(j.t), jobBy(j), trail, { lead: jobLead(j), attrs: jobRowAttrs(j) });
     });

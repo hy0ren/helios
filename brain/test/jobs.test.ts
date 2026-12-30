@@ -331,3 +331,31 @@ test('a job won\'t launch from a folder another user could write', async () => {
   assert.equal(f.calls.length, 0);
   assert.match(foldJobs(f.events).runs.get(created.id)!.x, /not safe/);
 });
+
+test('a watch job leaves its question out of the log, sends no notification and can’t be resumed', async () => {
+  for (const scenario of ['ok', 'missing']) {
+    const f = await setup({ scenario }); let ended!: Promise<{ outcome: string }>;
+    const id = await f.runner.startDef(f.agents.get('scout')!, 'Has SECRET_QUESTION changed?', { watch: true, onCreate: id => { ended = f.runner.waitEnd(id); } });
+    const end = await ended; assert.equal(end.outcome, scenario === 'ok' ? 'done' : 'fail');
+    await new Promise(r => setTimeout(r, 50));
+    assert.match(f.calls[0].input, /SECRET_QUESTION/);
+    assert.doesNotMatch(JSON.stringify(f.events), /SECRET_QUESTION|prices\.md|isn't installed/); assert.equal(f.events.filter(e => e.type === 'notify').length, 0);
+    const job = f.job(id)!; assert.deepEqual([job.t, job.watch, job.steps, job.overnight], ['Watch check', true, 0, undefined]);
+    assert.deepEqual(foldJobs(f.events).runs.get(id)!.go, ['Open watches', '#/briefing/watches']); assert.equal(await f.runner.resumeJob(id), false);
+  }
+});
+
+test('a watch job starts with nothing that can write, and other jobs start as before', async () => {
+  const f = await setup(), o = { jobDir: '/j', token: 't', url: 'http://u', mcp: { command: 'n', args: [] } }, scout = f.agents.get('scout')!;
+  const args = (tool: 'claude' | 'codex' | 'local-general', watch?: boolean) => launchSpec({ ...scout, tool }, tool, 'x', { ...o, watch });
+  assert.equal(args('claude', true).args[args('claude', true).args.indexOf('--tools') + 1], 'WebSearch,WebFetch'); assert.ok(!args('claude').args.includes('--tools'));
+  assert.equal(args('codex', true).args[args('codex', true).args.indexOf('--sandbox') + 1], 'read-only'); assert.equal(args('codex').args[args('codex').args.indexOf('--sandbox') + 1], 'workspace-write');
+  const permission = (watch?: boolean) => JSON.parse(args('local-general', watch).env.OPENCODE_CONFIG_CONTENT!).permission;
+  assert.deepEqual(permission(true), { edit: 'deny', bash: 'deny', webfetch: 'deny', external_directory: 'deny' }); assert.equal(permission().edit, 'allow');
+});
+
+test('a watch job waits for its own agent’s limit instead of moving to another model', async () => {
+  const capped = { claude: true }, f = await setup({ capped }); let ended!: Promise<{ outcome: string }>;
+  await f.runner.startDef(f.agents.get('scout')!, 'x', { watch: true, onCreate: id => { ended = f.runner.waitEnd(id); } }); assert.equal(f.calls.length, 0);
+  capped.claude = false; await f.runner.tick(); assert.equal((await ended).outcome, 'done'); assert.ok(f.calls[0].args.includes('claude'));
+});

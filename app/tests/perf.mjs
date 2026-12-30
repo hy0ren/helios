@@ -15,12 +15,17 @@ import { Index } from '../../brain/src/index-db.ts';
 import { createNoteSearch } from '../../brain/src/note-search.ts';
 import { Vault } from '../../brain/src/vault.ts';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), NOTES = 3000;
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..'), NOTES = 3000, PEOPLE = 500;
+/* two-word names, for the Map */
+const person = i => `${'Ana Ben Cleo Dev Eve Finn Gia Hal Ida Jon'.split(' ')[i % 10]} ${'QWRTPSDFGH'[Math.floor(i / 10) % 10]}${'aeiou'[Math.floor(i / 100)]}lden`;
 execFileSync('python3', [join(repo, 'app/assemble.py'), '--out', join(repo, 'app/dist/index.html')]);
 const work = await mkdtemp(join(tmpdir(), 'hp-')), vault = join(work, 'v'), home = join(work, 'h'), socket = join(home, 'b/brain.sock');
 await mkdir(join(vault, 'Helios/Perf'), { recursive: true }); await mkdir(join(home, 'b'), { recursive: true, mode: 0o700 });
 for (let i = 0; i < NOTES; i++) await writeFile(join(vault, `Helios/Perf/n${i}.md`),
-  `---\nid: n${i}\ntype: note\ncreated: "2026-01-01T00:00:00Z"\nupdated: "2026-01-01T00:00:00Z"\nsource: {kind: user, ref: perf}\nsensitivity: cloud\n---\nNote ${i} about lactate threshold training, tutoring prices and orbit ${i % 50}.\n`);
+  `---\nid: n${i}\ntype: note\ncreated: "2026-01-01T00:00:00Z"\nupdated: "2026-01-01T00:00:00Z"\nsource: {kind: user, ref: perf}\nsensitivity: cloud\n---\nNote ${i} about lactate threshold training, tutoring prices and orbit ${i % 50}.\n[[n${i + 1}]] [[n${i % 50}]]${i % 3 ? '' : ' ' + person(i / 3 % PEOPLE)}\n`);
+await mkdir(join(vault, 'Helios/People'));
+for (let i = 0; i < PEOPLE; i++) await writeFile(join(vault, `Helios/People/p${i}.md`),
+  `---\nid: p${i}\ntype: person\nname: ${person(i)}\ncontactId: p${i}\ncircle: Friendship\ncadence: 30\nbday: null\ngroups: []\nbring: []\nupdates: []\nlog: []\nhandles: []\ninContacts: true\nline: ""\ncreated: "2026-01-01T00:00:00Z"\nupdated: "2026-01-01T00:00:00Z"\nsource: {kind: user, ref: perf}\nsensitivity: local\n---\n`);
 
 const call = (method, path, body) => new Promise((ok, bad) => {
   const r = http.request({ socketPath: socket, method, path, headers: body ? { 'content-type': 'application/json' } : {} }, res => {
@@ -66,7 +71,7 @@ async function noteSearch() {
   await measure('note search with few matches', 100, 'lactate threshold training marathon sourdough mortgage passport telescope', { looks: 2, passages: 3, private: 0 });
 }
 
-async function phone(port) {
+async function loadChromium() {
   const require = createRequire(import.meta.url);
   let chromium;
   for (const file of [process.env.PLAYWRIGHT_MODULE, 'playwright', 'playwright-core',
@@ -74,7 +79,36 @@ async function phone(port) {
     try { ({ chromium } = require(file)); if (chromium) break; } catch {}
   }
   assert(chromium, 'Playwright required');
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+  return chromium.launch({ executablePath: process.env.CHROME_BINARY || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+}
+
+/** The Map opened on a desktop: nothing of it loads before, and its layout never blocks the page. */
+async function map(port, storageState) {
+  const browser = await loadChromium();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, storageState }), errors = [], assets = [];
+    page.on('pageerror', e => errors.push(e.message)); page.on('request', r => { if (r.url().includes('/assets/map-')) assets.push(r.url()); });
+    await page.goto(`http://localhost:${port}/`);
+    await page.waitForFunction(() => window.Helios?.live && !Helios.booting && document.querySelector('#main-scroll .view-overview h1') && Helios.data.status('people').status === 'ready');
+    assert.equal(assets.length, 0, 'Overview should not load the Map');
+    const stats = await page.evaluate(async () => {
+      const opened = performance.now(); Helios.navigate('map', 'all');
+      while (!Helios.mapGraph) await new Promise(r => setTimeout(r, 5));
+      const { mount } = Helios.mapGraph; let graph;
+      Helios.mapGraph.mount = (...args) => graph = mount(...args);
+      while (!graph?.stats().settled) await new Promise(r => setTimeout(r, 20));
+      const { first, slowest } = graph.stats(); return { first: first - opened, settled: performance.now() - opened, slowest, shown: document.querySelector('.map-status').textContent };
+    });
+    console.log(`map: first dots ${Math.round(stats.first)} ms (budget 1500), settled ${Math.round(stats.settled)} ms (budget 4000), slowest slice ${stats.slowest.toFixed(1)} ms (budget 50)`);
+    assert.match(stats.shown, /^Showing 500 of 3,\d\d\d connected notes\.$/);
+    assert.ok(stats.first <= 1500 && stats.settled <= 4000 && stats.slowest <= 50, 'the Map missed its budget');
+    if (process.env.HELIOS_SHOTS) await page.screenshot({ path: join(process.env.HELIOS_SHOTS, 'map-full.png') });
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+}
+
+async function phone(port) {
+  const browser = await loadChromium();
   try {
     const phoneOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' };
     const network = { offline: false, latency: 100, downloadThroughput: 500000, uploadThroughput: 125000 };
@@ -93,7 +127,7 @@ async function phone(port) {
     await login.goto(`http://localhost:${port}/`);
     await login.locator('.signin-go').click();
     await login.waitForFunction(() => window.Helios?.live && !Helios.booting);
-    const live = await coldPage(await login.context().storageState());
+    const session = await login.context().storageState(), live = await coldPage(session);
     await login.close();
     const response = await live.goto(`http://localhost:${port}/#/command/overview`, { waitUntil:'domcontentloaded' });
     assert.equal(response.headers()['content-encoding'], 'gzip');
@@ -153,6 +187,7 @@ async function phone(port) {
     await page.locator('.sec-connectors .u-col').waitFor();
     assert.equal(await page.locator('#helios-errors').textContent(), '');
     assert.deepEqual(errors, []);
+    return session;
   } finally { await browser.close(); }
 }
 
@@ -176,7 +211,8 @@ try {
   const space = JSON.parse((await call('POST', '/api/spaces', { kind: 'section', label: 'Perf' })).text);
   await p95('create note', 300, i => call('POST', '/api/notes', { folder: `${space.id}/${space.pages[0].id}`, title: `Perf ${i}`, body: 'Body' }));
   await p95('trash list', 150, () => call('GET', '/api/trash'));
-  await phone(port);
+  await p95('map', 300, () => call('GET', '/api/map'));
+  await map(port, await phone(port));
   await noteSearch();
   console.log('perf: PASS');
 } finally {

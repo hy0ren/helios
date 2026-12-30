@@ -13,7 +13,7 @@ import type { HarnessContext } from './harness/session.ts';
 import type { Comms } from './comms.ts';
 import type { NoteSearch } from './note-search.ts';
 
-export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool }
+export interface JobContext { jobId: string; agent: AgentDef; target: AgentTool; watch?: boolean }   // watch: a standing watch's check, which may only look
 type Result = Record<string, unknown>;
 
 // Hermes runs on a local model but is sandboxed like a cloud agent (§7e): no local-only folders, ever.
@@ -188,9 +188,22 @@ export function createAgentApi(d: { vault: Vault; log: EventLog; policy: ReturnT
     async comms_spawn(c, a) { return d.comms ? d.comms.spawn(c, a) : { status: 'error', reason: 'Comms is off' }; },
   };
 
+  // A standing watch reads pages anyone may have written, with nobody there to ask. So it gets the web or its notes, never both, and
+  // everything else is refused, not asked: a cloud agent has web search, a local one has the notes in its own folders.
+  function watchRefuses(tool: string, a: any, c: JobContext): Result | undefined {
+    if (tool === 'approve') return ['WebSearch', 'WebFetch'].includes(a?.tool_name) && !c.target.startsWith('local-') ? undefined : { behavior: 'deny', message: 'A watch can only look.' };
+    const reads = (tool === 'vault_read' && safePath(a?.path) && inRealm(c, a.path)) || tool === 'vault_search';
+    if (reads && c.target.startsWith('local-') && !isCloud(c) && d.policy.decision(c.agent, 'read') === 'allow') return;
+    return { status: 'denied', reason: 'A watch can only look, inside its own folders.' };
+  }
+
   async function handle(tool: string, input: unknown, c: JobContext): Promise<Result | null> {
     const fn = tools[tool];
     if (!fn) return null;
+    if (c.watch) {
+      const refused = watchRefuses(tool, input as any, c);
+      if (refused) return refused;
+    }
     // A protected ceiling (money, Recruiter sending) answers with its own reason and is logged by the policy.
     const action = ACTION_OF[tool];
     const isSub = !!d.comms?.agent?.(c.agent.id);

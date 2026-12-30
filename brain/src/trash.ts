@@ -6,7 +6,7 @@ import { TRASH, type Vault } from './vault.ts';
 // it came from. Nothing is erased until Daniel empties it; search, collections and off-site backups all skip it.
 export interface TrashEntry { id: string; name: string; kind: string; from: string; at: string | null }
 interface Sidecar { name: string; from: string; at: string; extra?: Record<string, unknown> }
-const KIND: Record<string, string> = { Projects: 'Project', Spaces: 'Page or section', People: 'Person', Agents: 'Agent' };
+const KIND: Record<string, string> = { Projects: 'Project', Spaces: 'Page or section', People: 'Person', Agents: 'Agent', Watches: 'Watch' };
 const missing = (e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; return null; };
 const stamped = (entry: string) => { const ext = extname(entry), stem = basename(entry, ext), m = /^(.*) (\d{13,})$/.exec(stem); return { name: m?.[1] ?? stem, ext, ms: m ? Number(m[2]) : null }; };
 

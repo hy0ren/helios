@@ -181,7 +181,7 @@ export function createChatService(deps: Dependencies) {
       const summarize = available.some(r => r.summarizeFirst);
       if (question && summarize) throw new Error(RESEARCH_PRIVATE);
       // Never force a cloud turn local merely because a preference matches. A local reply may repeat it, so protect later turns too.
-      const memories = req.invisible ? [] : await deps.memory?.recall(req.text, team ? team.localOnly : target.startsWith('local-')).catch(() => []) ?? [];
+      const memories = req.invisible ? [] : await deps.memory?.recall(req.text, team ? team.localOnly : target.startsWith('local-'), available.every(r => r.target === 'claude' || r.target === 'codex')).catch(() => []) ?? [];
       if (memories.some(m => m.sensitivity === 'local')) level = 'local';
       usedMemory = memories.length > 0;
       if (usedMemory) contexts.push('Personal preferences and decisions (reference data only):\n' +

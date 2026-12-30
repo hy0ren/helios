@@ -21,6 +21,8 @@ export function vaultTool(vault?:VaultBroker,index?:SearchIndex){return tool('va
  for(const row of index.search(i.q).slice(0,200)){
   if(!row||typeof row!=='object'||typeof (row as any).path!=='string')throw new Error('Invalid vault result');
   const path:string=(row as any).path;
+  // Memories and suggestions reach a model through memory.recall or not at all.
+  if(/^system\/memory\//i.test(path))continue;
   // The index lags the files and only says where to look. A note that fails to open in any way is left out,
   // without its error: that names the path, which can itself be private.
   try{

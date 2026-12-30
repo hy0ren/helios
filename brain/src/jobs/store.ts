@@ -9,6 +9,7 @@ const TERMINAL = new Set(['done', 'fail', 'cancel']);
 
 export interface JobRecord {
   overnight?: true;
+  watch?: true;
   id: string; t: string; agent: string; agentId: string; proj: string; tool: string; cat: string; st: 'run' | 'need' | 'sched' | 'done' | 'fail';
   prog: string; appr: string; when: string; ctx: string; steps: number; step: number; acts: string; needs?: string; out: string;
   createdAt: string; updatedAt: string; provenance: { kind: string; ref: string };
@@ -32,6 +33,7 @@ export function foldJob(prev: { job: JobRecord; run: RunRecord } | undefined, e:
   const tool = e.tool ? LABEL[e.tool] ?? e.tool : prev?.job.tool ?? '';
   const base = { createdAt: started.toISOString(), updatedAt: at.toISOString(), provenance: { kind: 'vault', ref: `System/Log/${localDay(started)}.jsonl#${e.jobId}` } };
   const job: JobRecord = {
+    ...(prev?.job.watch || e.link?.[1] === 'watches' ? { watch: true } : {}),
     ...(prev?.job.overnight || e.link?.[1] === 'overnight' ? { overnight: true } : {}),
     id: e.jobId!, t: task, agent: e.by ?? prev?.job.agent ?? e.agent ?? '', agentId: e.agent ?? prev?.job.agentId ?? '', proj: e.proj ?? prev?.job.proj ?? '',
     tool, cat: prev?.job.cat ?? '', st, prog, appr: out === 'need' ? (e.detail ?? prev?.job.appr ?? '') : '', when: localClock(started), ctx: e.proj ?? prev?.job.ctx ?? '',
@@ -40,7 +42,7 @@ export function foldJob(prev: { job: JobRecord; run: RunRecord } | undefined, e:
   const run: RunRecord = {
     key: e.jobId!, id: job.agentId || 'helios', d: -Math.round((localMidnight(now) - localMidnight(started)) / 86_400_000), t: localClock(started),
     tool: e.tool ?? prev?.run.tool ?? 'gen', out: out === 'run' && e.prog === 'Waiting on limit' ? 'run' : out, x, steps, touched,
-    go: job.overnight ? ['Open overnight', '#/briefing/overnight'] : ['Open job', '#/command/jobs'], ...base,
+    go: job.watch ? ['Open watches', '#/briefing/watches'] : job.overnight ? ['Open overnight', '#/briefing/overnight'] : ['Open job', '#/command/jobs'], ...base,
   };
   return { job, run };
 }

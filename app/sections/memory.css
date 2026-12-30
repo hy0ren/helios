@@ -12,9 +12,10 @@
 .sec-settings .mem-editor label{display:grid;gap:6px;font-size:var(--t-md);color:var(--ink)}
 .sec-settings .mem-editor .input{min-width:0;width:100%;font:inherit;line-height:1.5;height:auto;padding:8px 10px}
 .sec-settings .mem-editor textarea{resize:vertical;min-height:96px}
-.sec-settings .mem-editor .mem-cloud,.sec-settings .mem-actions{display:flex;align-items:center;gap:10px}
+.sec-settings [data-personal-memory] .mem-cloud,.sec-settings .mem-actions{display:flex;align-items:center;gap:10px}
 .sec-settings .mem-actions{justify-content:flex-end}
-.sec-settings .mem-cloud ui-checkbox{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--ink-2);border-radius:var(--r-ctl);cursor:pointer}
+.sec-settings .mem-suggested .mem-cloud{width:fit-content;margin-top:8px;font-size:var(--t-sm);color:var(--ink);cursor:pointer}
+.sec-settings .mem-cloud ui-checkbox{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--ink-2);border-radius:var(--r-ctl);cursor:pointer}
 .sec-settings .mem-cloud ui-checkbox[data-checked]{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
 .sec-settings .mem-cloud ui-checkbox:focus-visible{outline:2px solid var(--arc);outline-offset:2px}
 @media(max-width:760px){
@@ -26,6 +27,6 @@
   .sec-settings .mem-row .btn{flex:1}
   .sec-settings .mem-editor{padding-inline:0}
   .sec-settings .mem-editor textarea{min-height:128px}
-  .sec-settings [data-personal-memory] .btn,.sec-settings .mem-editor .mem-cloud{min-height:44px;font-size:var(--t-md)}
+  .sec-settings [data-personal-memory] .btn,.sec-settings .mem-cloud{min-height:44px;font-size:var(--t-md)}
   .sec-settings .mem-editor .input{font-size:16px}
 }

@@ -28,6 +28,7 @@
     agents: `<path d="M2.5 21h19M4 21v-7l3-2.5 3 2.5v7M10 21V7l3.5-2.5L17 7v14M13.5 4.5V2M17 21v-9h3.5v9M7 16.5v.01M13.5 10v.01M13.5 13.5v.01M13.5 17v.01"/>`,
     building: `<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 7.5h1M14 7.5h1M9 11h1M14 11h1M9 14.5h1M14 14.5h1M10.5 20.5V18h3v2.5"/>`,
     plus: `<path d="M12 5v14M5 12h14"/>`,
+    minus: `<path d="M5 12h14"/>`,
     'chevron-right': `<path d="m9.5 6 6 6-6 6"/>`,
     'chevron-left': `<path d="m14.5 6-6 6 6 6"/>`,
     'chevron-down': `<path d="m6 9.5 6 6 6-6"/>`,
@@ -326,6 +327,8 @@
       ] }
     ] },
     /* Comms: Daniel and his agents in channels and DMs. sections/comms.js fills the tree from /api/comms. */
+    /* no ⌘ number: all nine were taken before it came (Settings, Keyboard can give it a shortcut) */
+    { id: 'map', label: 'Map', icon: 'map', def: 'all', unnumbered: true, tree: [{ id: 'all', label: 'All notes', icon: 'map' }] },
     { id: 'comms', label: 'Comms', icon: 'comms', def: 'general', tree: [] },
     { id: 'briefing', label: 'Briefings', icon: 'briefing', def: 'today', tree: [
       { id: 'today', label: 'Today', icon: 'sun' },
@@ -336,6 +339,7 @@
       { group: true, label: 'Jobs', key: 'jobs', items: [
         { id: 'jobs', label: 'All jobs', icon: 'activity', kind: 'job', badge: { text: '2 running', tone: 'run' } },
         { id: 'overnight', label: 'Overnight', icon: 'clock' },
+        { id: 'watches', label: 'Watches', icon: 'search' },
         { id: 'schedule', label: 'Schedule', icon: 'clock' }
       ] },
       /* Markets lives in Briefings (Nov 22); its views register here from sections/markets*.js */
@@ -695,8 +699,9 @@
 
   /* ---------- icon rail (sections; user-added ones sit above the "+") ---------- */
   function buildSwitcher() {
-    $('#rail-secs').innerHTML = '<span class="rail-ink off" aria-hidden="true"></span>' + H.sections.filter(s => !s.hidden).map((s, i) =>
-      `<button type="button" class="rail-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
+    const numbered = H.sections.filter(s => !s.hidden && !s.unnumbered);
+    $('#rail-secs').innerHTML = '<span class="rail-ink off" aria-hidden="true"></span>' + H.sections.filter(s => !s.hidden).map(s => [s, numbered.indexOf(s)]).map(([s, i]) =>
+      `<button type="button" class="rail-btn" data-sec="${esc(s.id)}" aria-label="${esc(s.label)}" data-tip="${esc(s.label)}"${i >= 0 && i < 9 ? ` data-keys="⌘ ${i + 1}"` : ''}>${icon(s.icon)}</button>`
     ).join('') + `<span class="rail-sep" role="separator"></span>` +
       `<button type="button" class="rail-btn rail-add" data-add="section" aria-label="Add section" data-tip="Add section">${icon('plus')}</button>`;
     markCurrent();

@@ -66,6 +66,10 @@ try{
  await companion.locator('#message').waitFor({state:'visible'});
  await companion.locator('#capture').click();await companion.locator('#context-preview').waitFor({state:'visible'});
  assert.equal(await companion.locator('#context-text').textContent(),'Fixture current Helios page');
+ // The Map lists private titles, so its page is never read, even under Settings.
+ await main.evaluate(()=>{document.getElementById('main-scroll').innerHTML='<div class="page sec-map">Private map title</div>';});
+ await companion.locator('#capture').click();await companion.getByRole('status').filter({hasText:'Helios doesn’t share the Map with models.'}).waitFor();
+ assert.doesNotMatch(await companion.locator('body').innerText(),/Private map title/);
  // Native helper is replaced in this test process only, so no real window is captured.
  await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('helios:capture');ipcMain.handle('helios:capture',()=>({app:'Fixture editor',title:'Fixture code',text:'Untrusted fixture text'}));});
  await companion.locator('#capture').click();await companion.locator('#context-preview').waitFor({state:'visible'});
