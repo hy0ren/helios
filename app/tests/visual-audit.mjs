@@ -43,13 +43,15 @@ try {
   await page.goto(`http://localhost:${port}/`);
   await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => !Helios.booting && ['agents','projects','notifications','runs','chats'].every(type => Helios.data.status(type).status === 'ready'));
+  // Comms adds a page per agent a moment later; listing pages before that would skip them all.
+  await page.waitForFunction(() => Helios.listPages('comms').some(p => p.id.startsWith('dm-')));
   await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
   // With no conversations yet, Chats and Comms still have a landing page.
   const routes = await page.evaluate(() => Helios.sections.flatMap(s => {
     const pages = Helios.listPages(s.id);
     return (pages.length ? pages : [{ id: s.def }]).map(p => [s.id, p.id]);
   }));
-  assert(routes.length >= 100, 'live page directory is incomplete');
+  assert(routes.length >= 120, 'live page directory is incomplete');
   assert(routes.some(([s,p]) => s === 'briefing' && p === 'overnight'));
   await page.evaluate(() => Helios.navigate('settings', 'appearance'));
   await page.getByRole('button', { name: 'AMOLED' }).click();
@@ -70,6 +72,7 @@ try {
   assert(await rowHeight() > compactHeight, 'density changes list spacing');
   await page.evaluate(() => { HeliosTheme.set('helios'); HeliosTheme.setDensity('comfortable'); });
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.locator('#tb-side[aria-label="Hide sidebar"]').waitFor();   // the phone's label stays until the wider layout applies
   await page.locator('#main-scroll').focus();
   assert.equal(await page.evaluate(() => document.activeElement.id), 'main-scroll');
   const sidebarLabel = await page.locator('#tb-side').getAttribute('aria-label');
@@ -85,6 +88,9 @@ try {
   }), 'none', 'busy feedback respects reduced motion');
   const issues = [];
   async function scan(name) {
+    // A ui-sdk component loads the first time a page uses it; until then its label isn't tied to its field.
+    await page.waitForFunction(() => !document.querySelector(':not(:defined)'));
+    await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
     const result = await page.evaluate(async () => {
       const main = document.querySelector('.settings-dlg[open] .set-main') || document.getElementById('main-scroll');
       const report = await axe.run({ runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','best-practice'] } });
@@ -98,6 +104,20 @@ try {
       console.error(name, result.overflow, result.violations.map(v => v[0]));
     }
     if (shots) await page.screenshot({ path: join(shots, name + '.png'), animations: 'disabled' });
+  }
+  // With reduced motion every colour change still takes one frame, so wait for those too.
+  const settled = () => page.waitForFunction(() => !document.documentElement.classList.contains('theme-fade') && !document.getAnimations().some(a => a instanceof CSSTransition));
+  // The connection label in the title bar has a colour for each state; here only one of them ever shows by itself.
+  async function scanConnection(name) {
+    const chip = page.locator('#tb-conn'), before = await chip.getAttribute('data-conn');
+    for (const state of ['nominal', 'syncing', 'unreachable', 'offline']) {
+      await chip.evaluate((n, s) => { n.dataset.conn = s; }, state);
+      await settled();
+      const bad = await page.evaluate(async () => (await axe.run('#tb-conn', { runOnly: ['color-contrast'] })).violations.flatMap(v => v.nodes.map(n => n.failureSummary)));
+      if (bad.length) { issues.push({ name: name + '-' + state, bad }); console.error(name, state, bad.length); }
+    }
+    await chip.evaluate((n, s) => { n.dataset.conn = s; }, before);
+    await settled();
   }
   const sizes = [[390,844],[1440,1000]];
   if (process.argv.includes('--all-sizes')) sizes.push([320,568],[430,932],[768,1024],[844,390],[1024,768],[1920,1080]);
@@ -173,7 +193,8 @@ try {
       if (route.join('/') === 'connectors/recommended') {
         for (const theme of ['helios', 'luna', 'amoled', 'apollo']) {
           await page.evaluate(id => HeliosTheme.set(id), theme);
-          await page.waitForFunction(() => !document.documentElement.classList.contains('theme-fade'));
+          await settled();
+          if (width === 1440) await scanConnection(name + '-' + theme);
           if (theme !== 'helios') await scan(name + '-' + theme);
           const row = page.locator('.sec-connectors .lgroup-body .lrow').first();
           const shot = await row.screenshot({ animations: 'disabled' });
@@ -198,7 +219,8 @@ try {
 // A static recommendation row includes the icon, title, description, privacy label and action.
 // Downsample in Chromium to tolerate differences in font antialiasing between machines.
 async function compare(page, name, actual) {
-  const directory = join(app, 'tests/fixtures/visual'), path = join(directory, name + '.png');
+  // Macs draw text a little differently, so each other system has references of its own.
+  const directory = join(app, 'tests/fixtures/visual', process.platform === 'darwin' ? '' : process.platform), path = join(directory, name + '.png');
   if (process.argv.includes('--update-snapshots')) {
     await mkdir(directory, { recursive: true });
     await writeFile(path, actual);

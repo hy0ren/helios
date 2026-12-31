@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/mac-stand-in.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';

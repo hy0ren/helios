@@ -67,3 +67,15 @@ test('notifications: off by default, never in quiet hours, one per four hours, e
   now += 4 * HOUR; await a.tick(); assert.equal(sent.length, 2); assert.equal(sent[1].title, 'Something needs your attention');
   now += 5 * HOUR; await a.tick(); assert.equal(sent.length, 2, 'each alert once');
 });
+
+test('mark as seen covers what the page had shown, never a later moment, and never goes back', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'attention-seen-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = NOW; const iso = (n: number) => new Date(n).toISOString();
+  const a = createAttention({ dir, log: { append: async e => e as any }, now: () => now, data: async () => ({ data: none(), unavailable: [] }) });
+  const shown = (await a.view() as any).at; assert.equal(shown, iso(NOW));
+  now += HOUR; assert.equal((await a.act({ action: 'checked', at: shown }) as any).checkedAt, shown);
+  assert.equal((await a.act({ action: 'checked', at: iso(NOW - HOUR) }) as any).checkedAt, shown, 'a stale page on another device');
+  for (const at of ['soon', 5, iso(now + HOUR)]) assert.ok('error' in await a.act({ action: 'checked', at }));
+  assert.equal((await a.view() as any).checkedAt, shown);
+  assert.equal((await a.act({ action: 'checked' }) as any).checkedAt, iso(now), 'an app that sends no time');
+});

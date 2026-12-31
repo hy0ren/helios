@@ -113,7 +113,7 @@ export function createAttention(d: { dir: string; log: Pick<EventLog, 'append'>;
     const { open, unavailable, state: s } = await check(), ids = new Set(open.map(f => f.id)), at = new Date(now()).toISOString();
     const history = Object.entries(s.seen).filter(([id]) => !ids.has(id)).map(([id, v]) => ({ id, kind: v.kind, title: v.title, first: v.first,
       state: v.gone ? 'resolved' : v.hidden ? 'dismissed' : v.until && v.until > at ? 'snoozed' : 'off', at: v.gone ?? v.hidden ?? v.until ?? v.first }));
-    return { items: open.map(f => ({ ...f, first: s.seen[f.id].first })), history: history.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50), settings: s.settings, unavailable, checkedAt: s.checkedAt };
+    return { items: open.map(f => ({ ...f, first: s.seen[f.id].first })), history: history.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50), settings: s.settings, unavailable, checkedAt: s.checkedAt, at };
   }
   async function act(input: any) {
     const s = await load();
@@ -123,7 +123,12 @@ export function createAttention(d: { dir: string; log: Pick<EventLog, 'append'>;
       await save({ ...s, settings });
       return view();
     }
-    if (input?.action === 'checked') { await save({ ...s, checkedAt: new Date(now()).toISOString() }); return view(); }   // where “What changed” starts next time
+    if (input?.action === 'checked') {   // where “What changed” starts next time: when the page was read, not when the button was pressed
+      const seen = input.at === undefined ? now() : typeof input.at === 'string' ? Date.parse(input.at) : NaN;
+      if (!(seen <= now())) return { error: 'Refresh the briefing and try again.' };
+      if (!(seen <= Date.parse(s.checkedAt))) await save({ ...s, checkedAt: new Date(seen).toISOString() });
+      return view();
+    }
     const one = typeof input?.id === 'string' && Object.hasOwn(s.seen, input.id) ? s.seen[input.id] : undefined;
     if (!one) return { error: 'That alert has already changed. Refresh to see what’s left.' };
     const at = new Date(now()).toISOString(), change: Partial<Seen> | null = input.action === 'dismiss' ? { hidden: at, until: undefined }

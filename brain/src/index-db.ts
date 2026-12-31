@@ -137,12 +137,12 @@ export class Index {
     if (this.#db.prepare('DELETE FROM notes_fts WHERE path=?').run(path).changes) this.#emit('notes');
   }
 
-  search(q: string): { path: string; title: string; folder: string; snippet: string }[] {
+  search(q: string, limit = 8): { path: string; title: string; folder: string; snippet: string }[] {
     if (q.trim().length < 2) return [];
     const terms = q.slice(0, 2000).match(/[\p{L}\p{N}]+/gu) ?? [];
     if (!terms.length) return [];
     const match = terms.slice(0, 32).map(t => '"' + t + '"*').join(' AND ');
-    return this.#db.prepare("SELECT path,title,snippet(notes_fts,2,'','',' … ',32) AS snippet FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank,path LIMIT 8").all(match)
+    return this.#db.prepare("SELECT path,title,snippet(notes_fts,2,'','',' … ',32) AS snippet FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank,path LIMIT ?").all(match, limit)
       .map(r => ({ path: String(r.path), title: String(r.title), folder: dirname(String(r.path)), snippet: String(r.snippet) }));
   }
 

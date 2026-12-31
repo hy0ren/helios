@@ -161,8 +161,19 @@
     const on = !!(motion && motion.matches);
     return h.lrow('Reduce motion', `Follows your Mac’s setting: ${on ? 'on' : 'off'}`, '');
   }
+  let updates = 'Checking for updates…';   // the last answer, so a redraw doesn't flash
+  async function updateState(el) {
+    let next;
+    try {
+      const [report, mac] = await Promise.all([H.call('GET', '/api/releases'), window.heliosDesktop?.releaseInfo?.()]);
+      next = H.releaseChanges(report).length || mac?.canUpdate ? 'Update available' : 'No updates waiting';
+    } catch { next = 'Could not check for updates'; }
+    updates = next;
+    const out = el.querySelector('[data-update-state]');
+    if (out && out.textContent !== next) out.textContent = next;
+  }
   function aboutRows(hl) {
-    return h.lrow('Releases and updates', hl.build?.number ? 'Release #'+hl.build.number : hl.build ? 'Development after release #'+hl.build.latest : 'Check versions on this Mac',
+    return h.lrow('Releases and updates', (hl.build?.number ? 'Release #'+hl.build.number+'. ' : hl.build ? 'Development after release #'+hl.build.latest+'. ' : '')+'<span data-update-state role="status">'+updates+'</span>',
       h.button('About Helios',{size:'sm',attrs:'data-set-act="releases"'})) +
       h.lrow('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) +
       h.lrow('Running since', '', hl.brainStartedAt ? esc(new Date(hl.brainStartedAt).toLocaleString()) : 'Unknown') +
@@ -350,6 +361,7 @@
   }
 
   function mount(el, key) {
+    if (key === 'studio' && H.live) updateState(el);
     if (!attempted && key !== 'memory') loadAll();
     const search = el.querySelector('[data-settings-search]'), body = el.querySelector('[data-settings-body]'), main = el.querySelector('[data-set-main]');
     const dlg = el.closest('dialog');

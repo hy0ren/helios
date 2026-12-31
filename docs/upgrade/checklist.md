@@ -5,17 +5,18 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 | Work | Stage | Evidence |
 |---|---|---|
 | Baseline | Verified | 3,000 notes, 1,009 ms startup, 2,020 ms phone, 619,896 compressed bytes, 105 routes each at 390 and 1440 px |
-| Releases (1) | Integrated | [Workflow](releases.md), `release-build`, `release-counter` and `desktop/update` tests, `releases.mjs`. A real installation is an operator step. |
+| Releases (1) | Integrated | [Workflow](releases.md), `release-build`, `release-counter` and `desktop/update` tests, `releases.mjs`, `server.test.ts` (when a restart is safe). A real installation is an operator step. |
 | Missions (2) | Verified | [Mission workflows](../missions.md), `missions.test.ts`, `missions.mjs` |
-| Attention, briefing, memory (3, 11) | Integrated | `attention.test.ts`, `memory.test.ts`, `intelligence.mjs`. The afternoon and evening briefings have no test. |
+| Attention, briefing, memory (3, 11) | Integrated | `attention.test.ts`, `memory.test.ts`, `intelligence.mjs`. "What changed" is tested for bursts of system events, items that land while the page is open, and focus. |
 | Map (3) | Verified | `map.test.ts`, `map-api.test.ts`, `map.mjs`, including corrections kept in the vault |
 | Agent control (4) | Integrated | `agent-control.test.ts`, `overnight.test.ts`, `agent-control.mjs`. Automatic agent choice from past results is not built. |
 | Dashboard, favorites, themes (5) | Integrated | `layout.mjs`, `visual-audit.mjs`, `button-motion.mjs`, [review](../design-review.md). The full visual and motion audits are not done. |
 | Timeline (6) | Integrated | `activity.test.ts`, `intelligence.mjs`. No restore or historical summary. |
-| Search (7) | Integrated | `search-records.test.ts`, `search.mjs`, `intelligence.mjs`. No filter by person, project or sensitivity. |
+| Search (7) | Integrated | `search-records.test.ts`, `search-notes.test.ts`, `search.mjs`, `intelligence.mjs`. Keyword only: no semantic search. |
 | Meetings (8) | Integrated | `planning.test.ts`, `intelligence.mjs`. Summaries were tested with a stand-in model. No transcription. |
 | What if (9) | Verified | `planning.test.ts`, `intelligence.mjs` |
 | Cross-device continuity (10) | Planned | Not started |
+| Checks and testing (13, 15) | Integrated | `tools/check.mjs` (fast and full); `visual-audit.mjs` for accessibility, contrast and visual regression; `invisible-chat.test.ts`, `isolation.test.ts` and `note-search.test.ts` for privacy; `live-source.mjs` for losing and regaining the brain. A restore on the Studio is an operator step. |
 | Rust and performance (12) | In progress | Existing helpers and `perf.mjs` budgets only |
 
 A ticked item has a passing test or a direct check behind it. An open item is unbuilt, partly built or unproven.
@@ -63,23 +64,23 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Respect the existing manual Git workflow. Never create Git commits, tags, or releases automatically.
 ### Version management
 - [x] Remove hardcoded placeholder version numbers.
-- [ ] Track the installed desktop version, running desktop version, brain version, UI version, CLI version, and Rust helper versions.
+- [x] Track the installed desktop version, running desktop version, brain version, UI version, CLI version, and Rust helper versions.
 - [x] Show the latest locally available version.
-- [ ] Detect mismatches between installed and running components.
-- [ ] Detect when source changes require rebuilding or restarting.
-- [ ] Show a clear update status in Settings and the appropriate system menus.
+- [x] Detect mismatches between installed and running components.
+- [x] Detect when source changes require rebuilding or restarting.
+- [x] Show a clear update status in Settings and the appropriate system menus.
 - [x] Include release information in diagnostics.
 - [x] Add an About Helios page.
 ### Automatic updates
-- [ ] Implement a reliable update detection mechanism.
+- [x] Implement a reliable update detection mechanism.
 - [x] Add an Update and restart button.
 - [x] Support optional automatic update checks.
-- [ ] Show which components need updating.
-- [ ] Provide progress indicators and useful error explanations.
-- [ ] Preserve drafts, open tabs, projects, workspace layouts, and recoverable sessions.
-- [ ] Handle running agents and unfinished work gracefully.
-- [ ] Avoid interrupting important work without confirmation.
-- [ ] Validate update integrity and source authenticity.
+- [x] Show which components need updating.
+- [x] Provide progress indicators and useful error explanations.
+- [x] Preserve drafts, open tabs, projects, workspace layouts, and recoverable sessions.
+- [x] Handle running agents and unfinished work gracefully.
+- [x] Avoid interrupting important work without confirmation.
+- [x] Validate update integrity and source authenticity.
 - [x] Provide safe rollback to the last working installation.
 - [x] Prevent partial updates from leaving Helios unusable.
 - [x] Add a What's New page with categorized release notes, improvements, fixes, and known issues.
@@ -112,7 +113,7 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Explain why each recommendation matters.
 - [x] Include source links and supporting evidence.
 - [x] Avoid repetitive or unnecessary notifications.
-- [ ] Support morning, afternoon, and evening briefings.
+- [x] Support morning, afternoon, and evening briefings.
 - [x] Allow customizable briefing sections.
 - [x] Include a concise “What changed since I last checked?” view.
 - [ ] Make recommendations actionable directly from the briefing.
@@ -245,7 +246,7 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 ### Accessibility
 - [ ] Improve screen reader support.
 - [ ] Ensure keyboard accessibility and logical focus handling.
-- [ ] Verify readable contrast.
+- [x] Verify readable contrast.
 - [ ] Support reduced motion and browser zoom.
 - [ ] Run automated accessibility scans and manual interaction tests.
 ## 6. Time Machine and historical exploration
@@ -264,7 +265,7 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Search notes, conversations, projects, files, missions, decisions, people, schedules, agent activity, and other authorized sources.
 - [ ] Combine keyword, structured, and semantic search where appropriate.
 - [ ] Support natural-language questions.
-- [ ] Add filters by date, type, person, project, sensitivity, and source.
+- [x] Add filters by date, type, person, project, sensitivity, and source.
 - [x] Provide useful snippets and citations.
 - [x] Highlight matching information.
 - [x] Support keyboard-first interaction.
@@ -311,7 +312,7 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [ ] Monitor selected projects, deadlines, scheduled jobs, services, backups, connectors, and other authorized resources.
 - [x] Detect meaningful changes and failures.
 - [x] Support custom rules and thresholds.
-- [ ] Include quiet hours, notification priorities, cooldowns, and deduplication.
+- [x] Include quiet hours, notification priorities, cooldowns, and deduplication.
 - [x] Explain why an alert was triggered.
 - [x] Include evidence and suggested next actions.
 - [x] Allow snoozing, muting, acknowledging, and resolving alerts.
@@ -351,10 +352,10 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [ ] Long-running session stability.
 ## 13. Production reliability and remaining backlog
 - [ ] Release automation and validation.
-- [ ] Fast and full development checks.
+- [x] Fast and full development checks.
 - [ ] Appropriate linting using approved tooling.
 - [ ] Regression testing.
-- [ ] Dependency maintenance recommendations.
+- [x] Dependency maintenance recommendations.
 - [ ] Backup integrity diagnostics.
 - [x] Restore verification fixtures.
 - [ ] Failure recovery.
@@ -387,18 +388,18 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Type checking.
 - [x] Application assembly and smoke tests.
 - [x] Offline operations tests.
-- [ ] Accessibility audits.
-- [ ] Visual regression testing.
+- [x] Accessibility audits.
+- [x] Visual regression testing.
 - [x] Mobile and desktop performance benchmarks.
 - [x] Release counter and updater tests.
 - [x] Upgrade and rollback simulations.
 - [x] Persistence and restart tests.
 - [x] Agent coordination and conflict tests.
 - [x] Mission recovery tests.
-- [ ] Privacy and sensitivity regression tests.
+- [x] Privacy and sensitivity regression tests.
 - [x] Invisible-chat regression tests.
-- [ ] Keyboard and focus tests.
-- [ ] Offline and reconnection tests.
+- [x] Keyboard and focus tests.
+- [x] Offline and reconnection tests.
 ## 16. Execution strategy
 - [ ] Planned.
 - [ ] In progress.

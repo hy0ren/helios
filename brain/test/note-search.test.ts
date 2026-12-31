@@ -45,7 +45,7 @@ test('filler and greetings search nothing', () => {
 
 test('a note whose level cannot be read counts as private', async t => {
   const { index } = await setup(t, { 'Projects/Print shop.md': 'print shop' });
-  const search = createNoteSearch({ index, vault: { read: async path => ({ path, fm: {} as never, body: 'print shop' }), sensitivityFor: async () => { throw new Error('unreadable'); } } });
+  const search = createNoteSearch({ index, vault: { read: async path => ({ path, fm: {} as never, body: 'print shop' }), folderLevels: async () => ({}), sensitivityFor: async () => { throw new Error('unreadable'); } } });
   assert.deepEqual(await search('print shop', { local: false }), { passages: [], private: 1 });
 });
 
@@ -112,7 +112,7 @@ test('a note that cannot be read is private to a cloud model and skipped by a lo
 
 test("the note's own level withholds it even when sensitivityFor says cloud", async t => {
   const { index } = await setup(t, { 'Projects/a.md': 'print shop' });
-  const search = createNoteSearch({ index, vault: { read: async path => ({ path, fm: { sensitivity: 'local' } as never, body: 'print shop' }), sensitivityFor: async () => 'cloud' } });
+  const search = createNoteSearch({ index, vault: { read: async path => ({ path, fm: { sensitivity: 'local' } as never, body: 'print shop' }), folderLevels: async () => ({}), sensitivityFor: async () => 'cloud' } });
   assert.deepEqual(await search('print shop', { local: false }), { passages: [], private: 1 });
   assert.equal((await search('print shop', { local: true })).passages[0].sensitivity, 'local');
 });
@@ -195,4 +195,24 @@ test('a long passage comes with the 1,200 characters around the match, wherever 
     assert.match(p.short!, /alpha bravo/, p.ref);
   }
   assert.ok((await search('alpha bravo', { local: false })).passages.every(p => p.short === undefined));
+});
+
+test('folder levels are read once a batch, after every text in it, so a folder made private meanwhile is withheld', async t => {
+  const { vault, index } = await setup(t, Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`Projects/n${i}.md`, 'print shop'])));
+  const order: string[] = [];
+  const watched = { read: async (p: string) => { const n = await vault.read(p); order.push('text'); return n; }, sensitivityFor: vault.sensitivityFor.bind(vault),
+    folderLevels: async () => {
+      order.push('levels');
+      await vault.write('System/Sensitivity.md', { id: 'sensitivity', type: 'config', sensitivity: 'local', source: { kind: 'user', ref: 'test' }, folders: { Projects: 'local' } }, '');
+      return vault.folderLevels();
+    } };
+  const r = await createNoteSearch({ index, vault: watched })('print shop', { local: false });
+  assert.deepEqual(order, [...Array(16).fill('text'), 'levels', ...Array(4).fill('text'), 'levels']);
+  assert.deepEqual(r, { passages: [], private: 20 });
+});
+
+test('folder levels that cannot be read keep every match private', async t => {
+  const { vault, index } = await setup(t, { 'Projects/a.md': 'print shop' });
+  const failing = { read: vault.read.bind(vault), sensitivityFor: vault.sensitivityFor.bind(vault), folderLevels: async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); } };
+  assert.deepEqual(await createNoteSearch({ index, vault: failing })('print shop', { local: false }), { passages: [], private: 1 });
 });

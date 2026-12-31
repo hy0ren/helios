@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* The Chats workspace: tiled chat windows on a real brain, temp vault, fake models. */
+import './fixtures/mac-stand-in.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';

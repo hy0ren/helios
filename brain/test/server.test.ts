@@ -434,3 +434,22 @@ test('saved chat model selections are authenticated, validated and independent o
   assert.equal(transcript.body, 'Original transcript');
   assert.equal(transcript.fm.selection, undefined);
 });
+
+test('an update may restart Helios only when nothing is working, and only the desktop app may ask', async t => {
+  const counts = { active: 0, queued: 0, blocked: 0, completed: 3, failed: 1, cancelled: 0 }, windows = [{ state: 'idle' }, { state: 'done' }];
+  let chatting = false;
+  const { srv, dir, mac } = await setup(undefined, { agentControl: { report: async () => ({ counts }) },
+    harness: { list: () => windows, close: async () => {} }, chat: { busy: () => chatting, close: async () => {} } } as never, true);
+  t.after(async () => { await srv.close(); await rm(dir, { recursive: true, force: true }); });
+  const ready = () => new Promise((ok, bad) => request({ socketPath: join(dir, 'brain.sock'), path: '/api/update-readiness' }, res => {
+    let body = ''; res.on('data', c => (body += c)).on('end', () => ok(JSON.parse(body).ready));
+  }).on('error', bad).end());
+  assert.equal(await ready(), true, 'finished and failed work is no reason to wait');
+  counts.active = 1; assert.equal(await ready(), false, 'an agent is working'); counts.active = 0;
+  counts.blocked = 1; assert.equal(await ready(), false, 'an agent is waiting on others'); counts.blocked = 0;
+  for (const state of ['thinking', 'waiting', 'starting']) { windows[0].state = state; assert.equal(await ready(), false, `a project window is ${state}`); }
+  windows[0].state = 'idle';
+  chatting = true; assert.equal(await ready(), false, 'a chat is answering'); chatting = false;
+  assert.equal(await ready(), true);
+  assert.equal((await fetch(srv.url + '/api/update-readiness', { headers: { cookie: mac.cookie, 'x-helios-session': mac.session } })).status, 403);
+});

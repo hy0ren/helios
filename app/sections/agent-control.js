@@ -102,7 +102,7 @@
   }
 
   function leaderboard(ranking) {
-    return ranking.length ? `<div class="ac-ranking"><table><thead><tr><th scope="col">Agent and model</th><th scope="col">Work</th>
+    return ranking.length ? `<div class="ac-ranking" role="region" aria-label="Agent ranking" tabindex="0"><table><thead><tr><th scope="col">Agent and model</th><th scope="col">Work</th>
       <th scope="col">Outcomes</th><th scope="col">Accepted / reviewed</th><th scope="col">Rank in work type</th></tr></thead><tbody>
       ${ranking.slice(0, 20).map(r => `<tr><th scope="row">${esc(r.agent)}<small>${esc(model(r))}</small></th><td>${esc(r.kind)}</td>
       <td class="num">${r.completed} done, ${r.failed} failed, ${r.cancelled} cancelled<small>${duration(r.runtime)} across ${r.total} jobs, ${r.retries} retries</small></td>

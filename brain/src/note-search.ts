@@ -74,16 +74,16 @@ const MOST = 200;
 const BATCH = 16;
 const SHOWN = 1200;
 
-export function createNoteSearch(d: { index: Pick<Index, 'matches'>; vault: Pick<Vault, 'read' | 'sensitivityFor'> }) {
-  // The index only says where to look: text and level come from the file, the level read after the text.
-  async function fresh(path: string) {
-    try {
-      const note = await d.vault.read(path);
-      // The rule for attached notes too: a note with no level of its own is local.
-      return { note, sensitivity: strictest(await d.vault.sensitivityFor(path), sensitivityOf([note])) };
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : 'unreadable';
-    }
+export function createNoteSearch(d: { index: Pick<Index, 'matches'>; vault: Pick<Vault, 'read' | 'sensitivityFor' | 'folderLevels'> }) {
+  // The index only says where to look: text and level come from the file, the levels read after the texts.
+  const missing = (e: NodeJS.ErrnoException) => e.code === 'ENOENT' ? 'gone' as const : 'unreadable' as const;
+  async function fresh(paths: string[]) {
+    const notes = await Promise.all(paths.map(p => d.vault.read(p).catch(missing)));
+    const folders = d.vault.folderLevels();
+    folders.catch(() => {});   // each note below reports it
+    // The rule for attached notes too: a note with no level of its own is local.
+    return Promise.all(notes.map(async note => typeof note === 'string' ? note
+      : d.vault.sensitivityFor(note.path, folders).then(s => ({ note, sensitivity: strictest(s, sensitivityOf([note])) }), missing)));
   }
 
   return async function search(q: string, o: SearchOptions): Promise<{ passages: Passage[]; private: number }> {
@@ -93,7 +93,7 @@ export function createNoteSearch(d: { index: Pick<Index, 'matches'>; vault: Pick
     async function look(candidates: ReturnType<Index['matches']>) {
       const found = candidates.filter(n => !o.exclude?.includes(n.path) && halfHeld(counts(`${n.title}\n${n.body}`, terms)));
       for (let i = 0; i < found.length; i += BATCH) {
-        for (const r of await Promise.all(found.slice(i, i + BATCH).map(n => fresh(n.path)))) {
+        for (const r of await fresh(found.slice(i, i + BATCH).map(n => n.path))) {
           if (r === 'gone') continue;
           if (r === 'unreadable') { if (!o.local) withheld++; continue; }
           const { note, sensitivity } = r, title = noteTitle(note), all = counts(`${title}\n${note.body}`, terms);

@@ -3,12 +3,13 @@
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/intelligence.mjs */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { appendFile, mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
+import { loadChromium, launchChrome, addPasskey, freePort, settled } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), chromium = await loadChromium(), shots = process.env.INTELLIGENCE_SHOTS;
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
@@ -33,10 +34,7 @@ try {
   const call = (method, path, body) => page.evaluate(([m, p, b]) => Helios.call(m, p, b), [method, path, body]), main = page.locator('#main-scroll');
   const go = (section, p) => page.evaluate(([s, p]) => Helios.navigate(s, p), [section, p]);
   await page.addScriptTag({ path: axe });
-  const settle = () => page.evaluate(async () => {   // theme and layout changes fade: measure once they have settled
-    await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
-    await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
-  });
+  const settle = () => settled(page);
   async function sweep(selector, name) {
     if (await page.evaluate(() => Helios.panel.isOpen())) await page.locator('#tb-panel').click();
     for (const width of [1440, 390, 320]) for (const theme of ['', 'apollo', 'luna']) {
@@ -89,6 +87,30 @@ try {
   if (shots) await page.screenshot({ path: join(shots, 'search.png'), animations: 'disabled' });
   await results.filter({ hasText: 'Use Postgres' }).click(); await page.waitForFunction(() => Helios.current.page === 'missions'); await main.getByText('Backups are simpler').first().waitFor();
 
+  // Filters the brain answers: who or what it's about, how private it is, and when the file last changed.
+  const put = (path, fm, body) => mkdir(dirname(join(work, 'vault/Helios', path)), { recursive: true }).then(() => writeFile(join(work, 'vault/Helios', path),
+    `---\n${Object.entries({ created: '"2026-10-24T09:00:00Z"', updated: '"2026-10-24T09:00:00Z"', source: '{kind: user, ref: fixture}', ...fm }).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n${body}\n`));
+  await put('People/mira.md', { id: 'mira', type: 'person', name: 'Mira Vale', circle: 'Friends', cadence: 14, sensitivity: 'local' }, 'Met at the print shop.');
+  await put('Projects/Atlas/Project.md', { id: 'atlas', type: 'project', name: 'Atlas', status: 'active', steps: '[]', next: 'Print it', sensitivity: 'cloud' }, 'A print shop catalogue.');
+  await put('Knowledge/letterpress.md', { id: 'letterpress', type: 'note', title: 'Letterpress basics', sensitivity: 'cloud' }, 'Mira Vale runs the print shop.');
+  await put('Knowledge/diary.md', { id: 'diary', type: 'note', title: 'Print diary', sensitivity: 'local' }, 'The print shop was closed.');
+  await put('Knowledge/old-ink.md', { id: 'old-ink', type: 'note', title: 'Old ink', sensitivity: 'cloud' }, 'Ink from the print shop.');
+  await utimes(join(work, 'vault/Helios/Knowledge/old-ink.md'), new Date(2026, 0, 2), new Date(2026, 0, 2));
+  await page.waitForFunction(() => Helios.data.list('people').some(p => p.id === 'mira') && Helios.data.list('projects').some(p => p.id === 'atlas'));
+  const titles = async want => { await page.waitForFunction(w => JSON.stringify([...document.querySelectorAll('.global-search [role=option] b')].map(n => n.textContent).sort()) === w, JSON.stringify([...want].sort()))
+    .catch(async e => { throw new Error(`wanted ${want}, got ${await results.locator('b').allTextContents()}: ${e.message}`); }); };
+  const pickAbout = search.getByLabel('About'), privacy = search.getByLabel('Privacy'), box = search.getByLabel('Search everything or type a command');
+  await page.evaluate(() => Helios.search.open('print shop')); await results.filter({ hasText: 'Print diary' }).waitFor();
+  await privacy.selectOption('Only this Mac'); await titles(['Mira Vale', 'Print diary']);
+  await privacy.selectOption('Cloud allowed'); await titles(['Atlas', 'Letterpress basics', 'Old ink']);
+  await search.getByLabel('Changed').selectOption('Past week'); await titles(['Atlas', 'Letterpress basics']);
+  await privacy.selectOption('Any level'); await results.filter({ hasText: 'Print diary' }).waitFor(); assert.equal(await results.filter({ hasText: 'Old ink' }).count(), 0, 'notes follow the date filter too');
+  await search.getByLabel('Changed').selectOption('Any time'); await pickAbout.selectOption('Mira Vale'); await titles(['Letterpress basics', 'Mira Vale']);
+  await box.fill(''); await titles(['Letterpress basics', 'Mira Vale']);
+  await sweep('.global-search', 'search-filters');
+  await search.getByLabel('Show').selectOption('People'); await titles(['Mira Vale']);
+  await box.press('Enter'); await page.waitForFunction(() => Helios.current.section !== 'missions' && !document.querySelector('.search-note-reader')); await main.getByText('Mira Vale').first().waitFor();
+
   // Today: the brain's note is fixture text; what changed counts real work, and "Mark as seen" starts it again.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route('**/api/notes?folder=Briefings/Daily', route => route.fulfill({ json: [{ id: 'briefing-x', path: 'Briefings/Daily/x.md', date: new Date().toLocaleDateString('en-CA'), headline: 'A quiet day', body: 'Nothing urgent.' }] }));
@@ -131,7 +153,41 @@ try {
   await call('POST', '/api/missions', { action: 'create', title: 'Fix <b>bold</b> labels', objective: 'Labels read well', description: '', criteria: '', priority: 'normal', plan: false });
   await page.evaluate(() => Helios.search.open('bold labels')); const found = page.locator('.global-search [role=option]', { hasText: 'Fix <b>bold</b> labels' }).first(); await found.waitFor();
   assert.deepEqual(await found.locator('b mark').allInnerTexts(), ['bold', 'labels']); assert.equal(await found.locator('b b').count(), 0); await page.keyboard.press('Escape');
-  //NEXT
+
+  // What changed: a burst of system events never hides real work, and "Mark as seen" only covers what the page had shown.
+  const today = new Date(), logDay = [today.getFullYear(), today.getMonth() + 1, today.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  const record = (title, at, type = 'action') => ({ id: randomUUID(), at: new Date(at).toISOString(), type, title, by: 'Reader' });
+  const logged = events => appendFile(join(work, 'vault/Helios/System/Log', logDay + '.jsonl'), events.map(e => JSON.stringify(e) + '\n').join(''));
+  await call('POST', '/api/attention', { action: 'checked' });
+  const quiet = changes.getByText('Nothing new.');
+  await go('briefing', 'today'); await quiet.waitFor();
+  await logged([record('Filed the lab notes', Date.now()), ...Array.from({ length: 90 }, () => record('Index refreshed', Date.now() + 1, 'system'))]);
+  await go('briefing', 'alerts'); await go('briefing', 'today'); await changes.getByText('Filed the lab notes').waitFor();
+  assert.match(await changes.innerText(), /90 system events, 1 action since/);
+  await sweep('#briefing-changes', 'changes');
+  await page.setViewportSize({ width: 390, height: 844 }); await settle();
+  assert.ok(await changes.locator('.lrow').first().evaluate(row => row.querySelector('.lrow-trail').getBoundingClientRect().top < row.querySelector('.lrow-main').getBoundingClientRect().bottom), 'the arrow stays beside its row');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await logged([record('Landed while reading', Date.now())]);
+  await changes.getByRole('button', { name: 'Mark as seen' }).click(); await changes.getByText('Landed while reading').waitFor();
+  assert.equal(await changes.getByText('Filed the lab notes').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.priority), 'seen', 'focus stays on the button');
+  await changes.getByRole('button', { name: 'Mark as seen' }).click(); await quiet.waitFor();
+  await logged([record('Index refreshed', Date.now(), 'system')]);
+  await go('briefing', 'alerts'); await go('briefing', 'today'); await changes.getByText('Only system events.').waitFor();
+  // After more than a week a weekday alone would be ambiguous.
+  await page.route('**/api/attention', async route => { const r = await route.fetch(), v = await r.json(); await route.fulfill({ response: r, json: { ...v, checkedAt: new Date(2026, 0, 5, 9).toISOString() } }); });
+  await go('briefing', 'alerts'); await go('briefing', 'today'); await changes.getByText(/since Jan 5, 9:00 AM\./).waitFor(); await page.unroute('**/api/attention');
+
+  // The day's list changes with the clock: tomorrow's tasks join it in the evening.
+  const due = new Date(); due.setDate(due.getDate() + 1); const next = [due.getFullYear(), due.getMonth() + 1, due.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  await page.route('**/api/briefing/commitments', route => route.fulfill({ json: { items: [{ title: 'Return the library book', due: next, source: 'Reminders' }], unavailable: [] } }));
+  for (const [hour, title, tasks] of [[9, 'Priorities', 0], [13, 'This afternoon', 0], [18, 'Tonight and tomorrow', 1]]) {
+    const at = new Date(); at.setHours(hour, 0, 0, 0); await page.clock.setFixedTime(at);
+    await go('briefing', 'alerts'); await go('briefing', 'today');
+    const list = main.locator('#briefing-priorities'); await list.getByText(title, { exact: true }).waitFor();
+    assert.equal(await list.getByText('Return the library book').count(), tasks, title);
+  }
 
   assert.deepEqual(errors, []); console.log('PASS intelligence');
 } finally { await browser?.close(); brain.kill(); await new Promise(ok => brain.exitCode !== null ? ok() : brain.once('exit', ok)); await rm(work, { recursive: true, force: true }); }

@@ -25,3 +25,9 @@ export async function addPasskey(cdp) {
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
 }
+
+/** Theme and layout changes fade, even with reduced motion: wait for them before measuring. */
+export const settled = page => page.evaluate(async () => {
+  await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
+});

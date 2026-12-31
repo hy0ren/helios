@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
+import { loadChromium, launchChrome, addPasskey, freePort, settled } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), chromium = await loadChromium(), shots = process.env.WATCHES_SHOTS;
 const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
@@ -88,7 +88,7 @@ try {
   await page.addScriptTag({ path: axe }); await go('today'); await go('watches'); await row('Changes').waitFor(); await row('Changes').getByText('2 changes found').click();
   for (const width of [1440, 390]) for (const theme of ['', 'apollo', 'luna']) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 }); await page.evaluate(t => { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }, theme);
-    await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))));
+    await settled(page);
     const bad = await main.evaluate((el, phone) => [...(el.scrollWidth > el.clientWidth + 1 ? ['page overflows'] : []), ...(phone ? [...el.querySelectorAll('.watch-work button, .watch-work .input, .watch-private')].filter(n => n.offsetParent && n.getBoundingClientRect().height < 43.5).map(n => `${n.textContent.trim() || n.name} ${n.getBoundingClientRect().height}`) : [])], width === 390);
     assert.deepEqual(bad, [], `${width} ${theme}`);
     const found = await page.evaluate(() => axe.run('.watch-work', { runOnly: ['wcag2a', 'wcag2aa'] }).then(r => r.violations.map(v => [v.id, ...v.nodes.map(n => n.target + n.failureSummary)]))); assert.deepEqual(found, [], `${width} ${theme}`);

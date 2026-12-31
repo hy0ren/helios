@@ -3,7 +3,9 @@ import type { AgentDef, AgentTool } from '../agents.ts';
 
 export interface McpCommand { command: string; args: string[] }
 export interface LaunchSpec { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; input: string; files: Record<string, string> }
-export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string; check?: 'passed' | 'failed' };
+export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string; check?: 'passed' | 'failed';
+  /** The whole call behind each step: different calls can share a label. Undefined when the tool doesn't say enough to compare. */
+  calls?: (string | undefined)[] };
 
 // Agents on Claude or Codex run as helios-agent; agents on local models as helios-agent-local, whose workspaces (holding
 // local-only data) and job tokens the cloud agents' user can't read. The token and URL travel in the environment
@@ -82,11 +84,15 @@ function step(name: string, input: any): [string, string[]] {
   return [short(`${name} ${arg}`.trim()), path && /^(Edit|Write|MultiEdit|NotebookEdit|edit|write|patch)$/.test(name) ? [path] : []];
 }
 
+const tool = (name: string, input: unknown): Parsed => ({ steps: [step(name, input)], calls: [JSON.stringify([name, input])] });
+
 // One line of a tool's JSON stream → the steps it shows and, at the end, how the run finished.
 export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed {
   if (target === 'claude') {
-    if (e.type === 'assistant' && Array.isArray(e.message?.content))
-      return { steps: e.message.content.filter((b: any) => b.type === 'tool_use').map((b: any) => step(b.name, b.input)) };
+    if (e.type === 'assistant' && Array.isArray(e.message?.content)) {
+      const used = e.message.content.filter((b: any) => b.type === 'tool_use');
+      return { steps: used.map((b: any) => step(b.name, b.input)), calls: used.map((b: any) => JSON.stringify([b.name, b.input])) };
+    }
     if (e.type === 'result') {
       if (e.is_error || e.subtype !== 'success') {
         const f = failure(typeof e.result === 'string' ? e.result : 'Claude stopped with an error', e.resets_at);
@@ -103,11 +109,11 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
         const raw = typeof item.command === 'string' ? item.command.trim() : '';
         const command = raw.match(/^\/(?:usr\/)?bin\/(?:ba|z)?sh -lc ['"]([^'"]+)['"]$/)?.[1] ?? raw;
         const check = Number.isInteger(item.exit_code) && TEST_COMMAND.test(command) ? (item.exit_code === 0 ? 'passed' : 'failed') : undefined;
-        return { steps: [[short(`Ran ${raw}`), []]], ...(check ? { check } : {}) };
+        return { steps: [[short(`Ran ${raw}`), []]], calls: [raw], ...(check ? { check } : {}) };
       }
       if (item.type === 'file_change') { const paths = (item.changes ?? []).map((c: any) => c.path).filter((p: unknown) => typeof p === 'string'); return { steps: [[short(`Edited ${paths.join(', ')}`), paths]] }; }
-      if (item.type === 'mcp_tool_call') return { steps: [[`${item.server}.${item.tool}`, []]] };
-      if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]] };
+      if (item.type === 'mcp_tool_call') return { steps: [[`${item.server}.${item.tool}`, []]], calls: [item.arguments && JSON.stringify([item.server, item.tool, item.arguments])] };
+      if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]], calls: [item.query] };
       if (item.type === 'agent_message' && typeof item.text === 'string') return { steps: [], text: item.text };
     }
     if (e.type === 'turn.completed') return { steps: [], end: { ok: true } };
@@ -123,7 +129,7 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
     if (kind === 'tool_use' || kind === 'tool_call') {
       const name = String(e.name ?? e.tool ?? e.part?.tool ?? 'tool');
       const input = e.input ?? e.args ?? e.part?.state?.input;
-      return { steps: [step(name, input)] };
+      return tool(name, input);
     }
     if (kind === 'text' || kind === 'content_block_delta') {
       const t = e.text ?? e.delta?.text ?? e.content ?? e.part?.text;
@@ -139,14 +145,14 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
     return { steps: [] };
   }
   if (target === 'cursor') {
-    if (e.type === 'tool_call' && e.subtype === 'started') { const [kind, call] = Object.entries(e.tool_call ?? {})[0] ?? ['tool', {}]; return { steps: [step(String(kind).replace(/ToolCall$/, ''), (call as any)?.args)] }; }
+    if (e.type === 'tool_call' && e.subtype === 'started') { const [kind, call] = Object.entries(e.tool_call ?? {})[0] ?? ['tool', {}]; return tool(String(kind).replace(/ToolCall$/, ''), (call as any)?.args); }
     if (e.type === 'result') {
       if (e.is_error || e.subtype !== 'success') return { steps: [], end: { ok: false, message: typeof e.result === 'string' ? e.result : 'Cursor stopped with an error' } };
       return { steps: [], end: { ok: true }, ...(typeof e.result === 'string' ? { text: e.result } : {}) };
     }
     return { steps: [] };
   }
-  if (e.type === 'tool_use' && e.part) return { steps: [step(String(e.part.tool ?? 'tool'), e.part.state?.input)] };
+  if (e.type === 'tool_use' && e.part) return tool(String(e.part.tool ?? 'tool'), e.part.state?.input);
   if (e.type === 'text' && typeof e.part?.text === 'string') return { steps: [], text: e.part.text };
   if (e.type === 'error') return { steps: [], end: { ok: false, message: String(e.error?.data?.message ?? e.error?.message ?? 'OpenCode stopped with an error') } };
   return { steps: [] };

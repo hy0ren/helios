@@ -79,6 +79,11 @@ try {
   for (const width of [320, 390, 430, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await main.evaluate(region => region.scrollWidth <= region.clientWidth + 1), 'command center fits ' + width + ' px');
+    if (width !== 320) continue;
+    // The ranking table is wider than a small phone, so it scrolls by itself, with the keyboard too.
+    const ranking = main.getByRole('region', { name: 'Agent ranking', exact: true });
+    await ranking.focus();
+    assert.ok(await ranking.evaluate(n => n === document.activeElement && n.scrollWidth > n.clientWidth), 'the ranking scrolls from the keyboard');
   }
   assert.deepEqual(errors, []);
   console.log('PASS agent command center filters, cancellation, focus, limits and seven viewport widths');

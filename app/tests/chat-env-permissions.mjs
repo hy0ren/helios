@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Environment / Folder / Git Branch bar and Local Permissions across regular chats, project windows, and Settings.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/chat-env-permissions.mjs */
+import './fixtures/mac-stand-in.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

@@ -5,6 +5,7 @@
   const localDate = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
   const here = () => H.current.section === 'briefing' && H.current.page === 'today';
   const starter = 'Draft a short project review checklist covering milestones, blockers, open decisions and a concrete next step. Use only this prompt. Do not access files, send messages or make changes.';
+  const QUIET = ['Notification', 'System', 'File'];   // counted, but the rows go to what they belong to
   let snapshot, pending, version = 0, expanded = false;
 
   function refresh() {
@@ -13,7 +14,7 @@
     pending = Promise.all([get('/api/briefing/commitments'), get('/api/approvals'), get('/api/overnight'), get('/api/attention')])
       .then(async ([tasks, asks, night, alerts]) => {
         const since = alerts?.checkedAt || new Date(Date.now() - DAY).toISOString();
-        const changes = alerts && await H.call('POST', '/api/activity', { after: since }).catch(() => null);
+        const changes = alerts && await H.call('POST', '/api/activity', { after: since, skip: QUIET }).catch(() => null);
         if (mine !== version) return;
         pending = null;
         // An older brain may not know these two: leave them out rather than break the page.
@@ -118,9 +119,11 @@
     if (!report) return '';
     const noun = { Mission: 'mission update', System: 'system event' }, seen = snapshot.alerts.checkedAt;
     const counts = Object.entries(report.counts).filter(([kind]) => kind !== 'Notification').map(([kind, n]) => { const name = noun[kind] || kind.toLowerCase(); return n + ' ' + name + (n === 1 ? '' : 's'); });
-    const rows = report.rows.filter(r => r.kind !== 'Notification' && r.kind !== 'System').slice(0, 5);
-    const since = new Date(snapshot.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return h.group('What changed since you last checked', (rows.length ? rows.map(r => h.lrow(esc(r.title), esc([r.kind, r.source === r.kind ? '' : r.source, r.outcome].filter(Boolean).join(', ')), '', { href: r.href })).join('') : '<p class="set-empty">Nothing new.</p>'),
+    const rows = report.rows.filter(r => !QUIET.includes(r.kind)).slice(0, 5);
+    const day = Date.now() - Date.parse(snapshot.since) < 6 * DAY ? { weekday: 'short' } : { month: 'short', day: 'numeric' };
+    const since = new Date(snapshot.since).toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' });
+    const empty = report.counts.File ? 'Only file changes.' : report.counts.System ? 'Only system events.' : 'Nothing new.';
+    return h.group('What changed since you last checked', (rows.length ? rows.map(r => h.lrow(esc(r.title), esc([r.kind, r.source === r.kind ? '' : r.source, r.outcome].filter(Boolean).join(', ')), '', { href: r.href })).join('') : `<p class="set-empty">${empty}</p>`),
       { id: 'briefing-changes', sub: esc((counts.length ? counts.join(', ') + ' ' : 'Quiet ') + (seen ? 'since ' + since : 'in the past day') + '.'),
         actions: '<a class="btn sm" href="#/command/timeline">Timeline</a>' + h.button('Mark as seen', { size: 'sm', attrs: 'data-priority="seen"' }) });
   }
@@ -143,7 +146,11 @@
         H.state.overnightDraft = starter;
         H.navigate('briefing', 'overnight');
       } else if (action === 'seen') {
-        H.call('POST', '/api/attention', { action: 'checked' }).then(refresh, error => H.toast(error.message));
+        H.call('POST', '/api/attention', { action: 'checked', at: snapshot?.alerts?.at }).then(async () => {
+          refresh();
+          await pending;
+          if (document.activeElement === document.body) document.querySelector('[data-priority="seen"]')?.focus();   // the redraw replaced the button
+        }, error => H.toast(error.message));
       } else if (action === 'refresh') refresh();
     });
     return () => clearInterval(tick);

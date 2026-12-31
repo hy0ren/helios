@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Git branch & worktree graph side panel across regular chats and project windows.
    Run: PATH=/opt/homebrew/opt/node@24/bin:$PATH node app/tests/git-graph.mjs */
+import './fixtures/mac-stand-in.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';

@@ -210,7 +210,7 @@ export function createRunner(d: RunnerDeps) {
     child.stdin?.end(input);
     child.stderr?.resume(); // never relayed: it can hold workspace paths and prompts
     let ended: { ok: boolean; message?: string } | undefined, buffer = '', chain: Promise<unknown> = Promise.resolve();
-    let stepCount = 0, repeatCount = 0, lastStep = '', budgetTripped = false, discardLine = false;
+    let stepCount = 0, repeatCount = 0, lastCall: string | undefined, budgetTripped = false, discardLine = false;
     child.stdout?.setEncoding('utf8');
     const handleLine = (raw: string) => {
       const line = (secret ? raw.replaceAll(secret, '[token]') : raw).replaceAll(token, '[token]'); // an agent may print it; the log never holds it
@@ -223,10 +223,11 @@ export function createRunner(d: RunnerDeps) {
       let parsed;
       try { parsed = parseEvent(t, JSON.parse(line)); } catch { return; }
       const at = new Date(), stamp = localClock(at);
-      for (const [summary, touched] of parsed.steps) {
+      for (const [i, [summary, touched]] of parsed.steps.entries()) {
         const paths = touched.flatMap(path => relativeEdit(r.workspace, path) ?? []);
-        repeatCount = summary === lastStep ? repeatCount + 1 : 1;
-        lastStep = summary;
+        const call = parsed.calls?.[i];
+        repeatCount = call !== undefined && call === lastCall ? repeatCount + 1 : 1;
+        lastCall = call;
         stepCount++;
         chain = chain.then(() => {
           if (r.phase === 'running') return event(r, { steps: [[stamp, summary]], touched,

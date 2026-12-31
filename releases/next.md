@@ -9,7 +9,7 @@
 - See what needs attention: overlapping events, deadlines, stuck missions, quiet projects, failed jobs, connections and backups. Snooze, dismiss or turn off each kind. Notifications are off until you turn them on.
 - Prepare for meetings, then turn notes into decisions and tasks in a mission. Everything stays on this Mac.
 - Try a different workload or savings plan in What if. It never changes your real records.
-- Search missions, tasks, decisions, meetings, memories and agent work, filter by kind and date, and see what matched.
+- Search missions, tasks, decisions, meetings, memories and agent work, filter by kind, date, person, project and privacy level, and see what matched.
 - Correct the Map: hide a connection found by name, or connect two notes yourself.
 - Give a memory an end date, stop using it without deleting it, confirm it is still right, and spot duplicates.
 - Compare a period in Timeline with the one before it, and filter it by mission.
@@ -22,6 +22,8 @@
 - Rain and snow show in the Weather scene again.
 - The Check for updates button on About Helios stays readable while it checks.
 - Previews of console output and data files use the monospaced font.
+- Mark as seen in the briefing no longer hides something that arrived while the page was open, and a burst of system events no longer hides real work.
+- An agent making many different calls to one tool is no longer stopped for repeating itself.
 
 ## Known issues
 

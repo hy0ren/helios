@@ -156,7 +156,7 @@ test('no answer in 12 hours fails the waiting job', async t => {
   const f = await setup(t);
   const waiting = f.ask();
   // setTimeout is mocked here, so wait for the request's real file writes with setImmediate.
-  for (let i = 0; i < 5000 && !f.approvals.pending().length; i++) await new Promise(r => setImmediate(r));
+  for (const end = Date.now() + 10_000; Date.now() < end && !f.approvals.pending().length;) await new Promise(r => setImmediate(r));
   assert.equal(f.approvals.pending().length, 1);
   t.mock.timers.tick(12 * 3_600_000);
   assert.equal(await waiting, 'expired');

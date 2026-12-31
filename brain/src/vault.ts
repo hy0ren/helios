@@ -161,18 +161,29 @@ export class Vault {
 
   // Strictest of the note's own level and its folder level (local > summary > cloud). A note with no level of its own is local;
   // one that doesn't exist takes its folder's level.
-  async sensitivityFor(rel: string): Promise<Sensitivity> {
-    const canon = relative(this.root, await this.resolve(rel));
-    const level = (v: unknown): Sensitivity | undefined => (LEVELS.includes(v as string) ? (v as Sensitivity) : undefined);
-    const safe = async (f: string) => this.read(f).then((n) => n.fm, (e) => {
+  /** A note's frontmatter for its level: missing is undefined, unparseable is local. */
+  async #levels(rel: string): Promise<Partial<Frontmatter> | undefined> {
+    return this.read(rel).then((n) => n.fm, (e) => {
       if (e.code === 'ENOENT') return undefined;
       if (String(e.message).startsWith('Invalid frontmatter')) return { sensitivity: 'local', folders: {} } as Partial<Frontmatter>;
       throw e;
     });
-    const note = await safe(canon);
-    const cfg = await safe('System/Sensitivity.md');
+  }
+
+  /** Daniel's folder overrides, or 'local' if their file can't be parsed. */
+  async folderLevels(): Promise<Record<string, unknown> | 'local'> {
+    const cfg = await this.#levels('System/Sensitivity.md');
     if (cfg?.id === undefined && cfg?.sensitivity === 'local') return 'local'; // unparseable override file: fail protective
-    const over = (cfg?.folders ?? {}) as Record<string, unknown>;
+    return (cfg?.folders ?? {}) as Record<string, unknown>;
+  }
+
+  /** folders: folderLevels() for a caller checking many notes. Read it after their text, never before. */
+  async sensitivityFor(rel: string, folders?: ReturnType<Vault['folderLevels']>): Promise<Sensitivity> {
+    const canon = relative(this.root, await this.resolve(rel));
+    const level = (v: unknown): Sensitivity | undefined => (LEVELS.includes(v as string) ? (v as Sensitivity) : undefined);
+    const note = await this.#levels(canon);
+    const over = await (folders ?? this.folderLevels());
+    if (over === 'local') return 'local';
     let folder: Sensitivity = 'cloud';
     // APFS is case-insensitive: match folders case-insensitively (stricter on case-sensitive disks)
     const lc = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));

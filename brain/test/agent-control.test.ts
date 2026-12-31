@@ -186,6 +186,26 @@ test('only supported structured checks qualify as evidence and repetitive work t
   assert.deepEqual([row.steps, row.passed, row.failed, row.canAccept], [4, 2, 1, false]);
 });
 
+test('different calls that share a label are not repetition, and the same call is', async t => {
+  const { dir, log, control } = await fixture(t);
+  const codex = agent('codex', join(dir, 'a')), claude = { ...agent('claude', join(dir, 'b')), tool: 'claude' as const };
+  await control.act({ action: 'limits', limits: { ...control.limits(), repeats: 3 } });
+  const { runner, launches } = controlledRunner({ dir, log, control }, [codex, claude]);
+  const a = await runner.createJob({ agent: 'codex', task: 'Read notes' }), b = await runner.createJob({ agent: 'claude', task: 'Edit a page' });
+  const read = (path: string) => launches[0].send({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'helios', tool: 'vault_read', arguments: { path } } });
+  const long = 'echo ' + 'x'.repeat(200);
+  for (const n of [1, 2, 3, 4]) launches[0].send({ type: 'item.completed', item: { type: 'command_execution', command: long + n, exit_code: 0 } });
+  for (const n of [1, 2, 3, 4]) read(`Projects/${n}.md`);
+  for (const id of ['i1', 'i2', 'i3', 'i4']) launches[0].send({ type: 'item.completed', item: { id, type: 'file_change', changes: [{ path: 'page.md' }] } });
+  for (const n of [1, 2, 3, 4]) launches[1].send({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: 'page.md', old_string: `${n}`, new_string: 'x' } }] } });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(runner.isRunning(a.id) && runner.isRunning(b.id), 'both jobs are still working');
+  const stopped = runner.waitEnd(a.id);
+  for (let i = 0; i < 3; i++) read('Projects/same.md');
+  assert.match((await stopped).detail!, /repeated/);
+  await runner.cancelJob(b.id);
+});
+
 test('a restarted job requires an operator checkpoint and retries preserve earlier evidence', async t => {
   const { dir, log } = await fixture(t);
   const build = agent('builder', dir), jobId = id();

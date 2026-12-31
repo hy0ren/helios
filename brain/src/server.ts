@@ -25,6 +25,7 @@ import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
 import { createMissions, MissionError } from './missions.ts';
 import { searchRecords } from './search-records.ts';
+import { searchFilter, searchNotes } from './search-notes.ts';
 import type { AgentControl } from './agent-control.ts';
 import type { Overnight } from './jobs/overnight.ts';
 import { foldJobs, isAgentJob } from './jobs/store.ts';
@@ -730,7 +731,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const counts=tally(matches);
       // The same length of time just before, so a period can be compared with the one it follows.
       const previous=after<end?tally(found.filter(row=>Date.parse(row.at)>=after-(end-after)&&Date.parse(row.at)<after)):undefined;
-      const rows=input?.kind ? matches.filter(r=>r.kind===input.kind) : matches;
+      const skip=Array.isArray(input?.skip)?input.skip:[];   // left out of the rows, still counted
+      const rows=matches.filter(r=>input?.kind ? r.kind===input.kind : !skip.includes(r.kind));
       const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
       return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,agents:report.agents,suggestions});
     }
@@ -1451,8 +1453,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     // Private titles, for Daniel's own screen: never add this to an agent route or a tool.
     if (path === '/api/map') return await stored(buildMap(index, await deps.mapFixes?.read()));
     if (path === '/api/search') {
-      const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
+      const params = new URL(req.url!, 'http://x').searchParams, q = params.get('q') ?? '';
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
+      const filter = searchFilter(params, index);
+      if (filter) return json(res, 200, { notes: await searchNotes(q, filter, { index, vault: deps.vault, fixes: await deps.mapFixes?.read() }), knowledge: [] });
       if (q.trim().length < 2) return json(res, 200, { notes: [], knowledge: [] });
       const notes = index.search(q);
       let knowledge: unknown[] = [];
@@ -1461,12 +1465,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, { notes, knowledge });
     }
     if (path === '/api/search/records') {   // missions, decisions, memories and agent work, apart from the notes so typing stays fast
-      const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
+      const params = new URL(req.url!, 'http://x').searchParams, q = params.get('q') ?? '';
       res.setHeader('cache-control', 'no-store');
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
-      if (q.trim().length < 2) return json(res, 200, { records: [] });
+      const filter = searchFilter(params, index);
+      if (q.trim().length < 2 && !filter?.about) return json(res, 200, { records: [] });
       const [plans, memories, events, meetings] = await Promise.all([missions.list(), deps.memory?.list() ?? [], deps.log.activity(), deps.meetings?.all()]);
-      return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, activity: activityReport(events, [], [], []).rows }) });
+      return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, activity: activityReport(events, [], [], []).rows,
+        logLevel: filter?.level ? await deps.vault.sensitivityFor('System/Log/.level.md') : undefined }, 40, filter) });
     }
     if (path === '/api/knowledge') {
       if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });

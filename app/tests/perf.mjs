@@ -33,7 +33,10 @@ const call = (method, path, body) => new Promise((ok, bad) => {
   });
   r.on('error', bad); r.end(body ? JSON.stringify(body) : undefined);
 });
-async function p95(label, budget, run, n = 40) {
+// The budgets are for a Mac, where Helios runs. Elsewhere they double, which still catches a rescan.
+const SLACK = process.platform === 'darwin' ? 1 : 2;
+async function p95(label, macBudget, run, n = 40) {
+  const budget = macBudget * SLACK;
   const times = [];
   for (let i = 0; i < n; i++) { const t = performance.now(); const r = await run(i); times.push(performance.now() - t); assert.ok(r.status < 300, `${label}: ${r.status} ${r.text.slice(0, 120)}`); }
   const v = times.sort((a, b) => a - b)[Math.ceil(n * .95) - 1];
