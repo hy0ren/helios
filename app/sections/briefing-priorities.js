@@ -16,7 +16,9 @@
         const changes = alerts && await H.call('POST', '/api/activity', { after: since }).catch(() => null);
         if (mine !== version) return;
         pending = null;
-        snapshot = { tasks, asks, night, alerts, changes, since };
+        // An older brain may not know these two: leave them out rather than break the page.
+        const known = Array.isArray(alerts?.items);
+        snapshot = { tasks, asks, night, alerts: known ? alerts : null, changes: known && changes?.counts && changes.rows ? changes : null, since };
         if (here()) H.rerender();
       });
   }

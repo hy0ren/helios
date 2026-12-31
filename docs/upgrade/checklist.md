@@ -379,24 +379,24 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [ ] Avoid generic placeholder implementations.
 - [ ] Never substitute mock functionality for a working production feature.
 ## 15. Testing and validation
-- [ ] Brain unit and integration tests.
-- [ ] CLI tests.
-- [ ] Browser and Playwright suites.
-- [ ] Electron tests.
-- [ ] Rust tests.
-- [ ] Type checking.
-- [ ] Application assembly and smoke tests.
-- [ ] Offline operations tests.
+- [x] Brain unit and integration tests.
+- [x] CLI tests.
+- [x] Browser and Playwright suites.
+- [x] Electron tests.
+- [x] Rust tests.
+- [x] Type checking.
+- [x] Application assembly and smoke tests.
+- [x] Offline operations tests.
 - [ ] Accessibility audits.
 - [ ] Visual regression testing.
-- [ ] Mobile and desktop performance benchmarks.
-- [ ] Release counter and updater tests.
-- [ ] Upgrade and rollback simulations.
-- [ ] Persistence and restart tests.
-- [ ] Agent coordination and conflict tests.
-- [ ] Mission recovery tests.
+- [x] Mobile and desktop performance benchmarks.
+- [x] Release counter and updater tests.
+- [x] Upgrade and rollback simulations.
+- [x] Persistence and restart tests.
+- [x] Agent coordination and conflict tests.
+- [x] Mission recovery tests.
 - [ ] Privacy and sensitivity regression tests.
-- [ ] Invisible-chat regression tests.
+- [x] Invisible-chat regression tests.
 - [ ] Keyboard and focus tests.
 - [ ] Offline and reconnection tests.
 ## 16. Execution strategy
