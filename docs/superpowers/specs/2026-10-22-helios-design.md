@@ -330,7 +330,7 @@ Daniel pasted an AI-generated answer on building "Jarvis-style" agent setups: re
 
 | Layer | The suggestion | Helios today | Take |
 |---|---|---|---|
-| **Model** | DeepSeek-V4.1-Flash on llama.cpp or MLX, on the 256 GB Studio | `ModelManager` runs `llama-server`; `POST /api/models` adds a GGUF from Hugging Face | **Conditional hardware fit; integration still needed.** Supported runtimes can keep Engram tables on SSD, with two-bit configurations estimated at 176–205 GB memory. The current loader checks 1.1 × the entire GGUF size and does not configure offloading. See the updated candidates below. |
+| **Model** | DeepSeek-V4.1-Flash on llama.cpp or MLX, on the 256 GB Studio | `ModelManager` runs `llama-server` for GGUF and connects to an existing oMLX server for MLX. | **Studio validation pending.** Supported runtimes can keep Engram tables on SSD, with two-bit configurations estimated at 176–205 GB memory. The GGUF loader checks 1.1 × the entire GGUF size. See the candidates below. |
 | **Router** | LiteLLM to assign models per agent | The brain's router enforces §7b; agents and team members already pick models | Don't add it. A second router is a path around the sensitivity rules. |
 | **Orchestrator** | Hermes or OpenClaw as the central daemon | The brain owns jobs, the scheduler, teams and the log; Hermes is one sandboxed agent (§7e) | Keep the brain as orchestrator. OpenClaw stays out. Hermes's own cron would bypass the Activity log. |
 | **Coding harness** | DeepSeek Harness (`dsh`) replaces OpenCode (Daniel, Nov 9) | The existing OpenCode adapter remains as built: `bash` and web denied; no DeepSeek Harness adapter is implemented yet | Integrate `dsh` as a sandboxed coding tool under the brain, using a selected local model. Preserve agent realms, sensitivity checks, scoped approvals and the Activity log. Hermes gains no shell or new delegation path. |
@@ -353,7 +353,7 @@ Daniel chose [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-
 
 ### Local text and image-input model candidates (updated Nov 9)
 
-**Preference and scope:** Daniel is leaning toward Qwen3.8-Flash-Next for responsiveness, with GLM-5.3-Flash and DeepSeek-V4.1-Flash-1017 as alternatives. Plan candidate evaluations around **one large model loaded at a time** on the 256 GB RAM / 4 TB Studio. A single general model may handle chat, coding, tool loops and answers grounded in retrieved sources; a separate coder is optional. This is a shortlist, not a final selection or an implemented runtime change. The Phase 2 defaults in §10 remain the as-built configuration.
+**Preference and scope:** Daniel is leaning toward Qwen3.8-Flash-Next for responsiveness, with GLM-5.3-Flash and DeepSeek-V4.1-Flash-1017 as alternatives. Plan candidate evaluations around **one large model loaded at a time** on the 256 GB RAM / 4 TB Studio. A single general model may handle chat, coding, tool loops and answers grounded in retrieved sources. A separate coder is optional. The Phase 2 defaults in §10 remain the as-built configuration.
 
 | Candidate | Hardware fit | Reported speed and capability | Position for Helios |
 |---|---|---|---|
@@ -369,7 +369,7 @@ Daniel chose [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-
 
 **RAG compatibility:** either Qwen or GLM can serve as the local answer generator over retrieved passages, and DeepSeek is also a candidate. Model choice does not replace document extraction, chunking, retrieval, optional reranking or source citations. As built, vault search uses SQLite FTS5 (`brain/src/index-db.ts`), and public-reference grounding uses query-word overlap with up to three passages (`brain/src/ground.ts`); semantic retrieval and learned reranking are potential additions, not already delivered by a model swap. Image-heavy documents need searchable extracted text/descriptions or multimodal retrieval, plus the relevant original images supplied to the vision model. Evaluate retrieval recall, faithful citations, unsupported-question handling and conflicting sources separately from general coding performance. All private-document processing follows §7b.
 
-**Runtime work before adoption:** `ModelManager` currently launches GGUFs through `llama-server`, checks 1.1 × total file size, and does not configure MLX, Engram offload or vision projectors. The reported oMLX speeds need a separate integration; a GGUF download alone will not reproduce them. Validate model loading, peak memory, text/image requests, tool parsing, thinking history, prefix caching, cancellation and long multi-turn jobs using temporary data. This research update does not change the loader, routing, defaults or security invariants.
+**Local runtimes:** `ModelManager` launches GGUFs through `llama-server` and checks 1.1 × total file size. Helios can also connect to an already-running oMLX instance for either local role. oMLX manages its models and memory. The default GGUF selection remains the same. Private notes, raw Gmail and calendar data and local background jobs stay on llama.cpp, and invisible chats cannot use oMLX. See the [oMLX runtime design](2026-12-30-omlx-design.md).
 
 **Sensible order, once the Studio and agent users are set up:** a scheduled research job that files a report in the vault, then Roblox, then video. Etsy comes last because of the money rule.
 

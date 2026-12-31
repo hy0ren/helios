@@ -18,3 +18,6 @@
 @container main (max-width:760px){
   .sec-briefing #briefing-priorities :is(.lgroup-body,.br-more-tasks){grid-template-columns:minmax(0,1fr)}
 }
+.br-sections { margin-top: 16px; }
+.br-sections summary { width: fit-content; min-height: 44px; align-content: center; color: var(--arc-hi); cursor: pointer; }
+.br-sections label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-right: 20px; }

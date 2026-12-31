@@ -26,14 +26,17 @@
     live:true,
     renderOnData: false,
     render() {
-      return h.pageHead('Timeline', 'Search chats, projects, jobs, files and approvals on this Mac.',
+      return h.pageHead('Timeline', 'Search chats, projects, missions, jobs, files and approvals on this Mac.',
         '<a class="btn" href="#/command/log">Activity log</a>') +
         `<div class="u-col history-view">
           <form><label>Search history<input class="input" type="search" name="query" maxlength="240" placeholder="What changed in my project?"></label>
           <label>Since<input class="input" type="datetime-local" name="since"></label>
+          <label>Until<input class="input" type="datetime-local" name="until"></label>
+          <label>Mission<select class="input" name="mission"><option value="">Any mission</option></select></label>
           <button class="btn" type="submit">Search</button></form>
           <div data-kinds></div>
           <p data-history-status role="status"></p>
+          <p data-history-compare></p>
           <div data-suggestions></div>
           <div data-agents></div>
           <div data-history-rows></div>
@@ -44,7 +47,7 @@
       const form=el.querySelector('.history-view form'), status=el.querySelector('[data-history-status]');
       const rows=el.querySelector('[data-history-rows]'), more=el.querySelector('[data-more]');
       if (!H.live) { status.textContent='Connect to the brain to search activity.'; return; }
-      let current=0, count=0, q='', after='', kind='', lastCounts='';
+      let current=0, count=0, q='', after='', before='', mission='', kind='', lastCounts='';
       const kinds=el.querySelector('[data-kinds]');
       function filters(counts) {
         const labels=Object.keys(counts).sort();
@@ -69,12 +72,17 @@
         const request = ++current;
         status.textContent='Searching…';
         try {
-          const report=await H.call('POST','/api/activity',{q,after,kind,offset:append?count:0});
+          const report=await H.call('POST','/api/activity',{q,after,before,mission,kind,offset:append?count:0});
           if (request!==current) return;
           filters(report.counts);
           if (!append) { rows.replaceChildren(); count=0; }
           count+=report.rows.length;
           status.textContent=report.total ? `Showing ${count} of ${report.total} ${report.total===1?'event':'events'}.` : 'No matching events.';
+          el.querySelector('[data-history-compare]').textContent=!report.previous ? '' : 'Compared with the same length of time before: '+
+            ([...new Set([...Object.keys(report.counts),...Object.keys(report.previous)])].sort().flatMap(k=>{
+              const now=report.counts[k]||0, was=report.previous[k]||0;
+              return now===was ? [] : [`${k.toLowerCase()} ${now} (was ${was})`];
+            }).join(', ')||'no difference')+'.';
           const suggestions=report.suggestions;
           el.querySelector('[data-suggestions]').innerHTML=suggestions.length ? h.group('Agents for similar work',
             suggestions.map(s=>h.lrow(esc(s.name+' on '+[s.tool,s.model].filter(Boolean).join(' / ')),esc(`${s.done} completed, ${s.failed} failed for ${s.kind} tasks`),
@@ -90,8 +98,11 @@
         kind=lastCounts='';
         q=form.elements.query.value.trim();
         after=form.elements.since.value ? new Date(form.elements.since.value).toISOString() : '';
+        before=form.elements.until.value ? new Date(form.elements.until.value).toISOString() : '';
+        mission=form.elements.mission.value;
         load();
       };
+      H.call('GET','/api/missions').then(({missions})=>form.elements.mission.append(...missions.map(m=>new Option(m.title,m.id))),()=>{});
       el.addEventListener('click',async e=>{
         const assign=e.target.closest('[data-assign]');
         if (assign) { H.state.overnightAgent=assign.dataset.assign; return; }

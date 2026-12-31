@@ -2,8 +2,9 @@ import { basename } from 'node:path';
 import { isAgentJob } from './jobs/store.ts';
 import { inferredTaskKind } from './harness/propose.ts';
 import type { HeliosEvent } from './log.ts';
+import type { Mission } from './missions.ts';
 
-type Row = { at:string; kind:string; title:string; source:string; href:string; jobId?:string; outcome?:string; feedback?:string };
+type Row = { at:string; kind:string; title:string; source:string; href:string; jobId?:string; outcome?:string; feedback?:string; mission?:string };
 type Note = { id?:string; name?:string; title?:string; updatedAt?:string; messages?:unknown[] };
 type Session = { id:string; title:string; cwd:string; updatedAt:string; changes:{path:string;at:string}[] };
 type Agent = { agent:string; name:string; done:number; failed:number; retries:number; seconds:number; accepted:number; reverted:number;
@@ -25,7 +26,7 @@ export function searchActivity(rows:Row[], query:string) {
   });
 }
 
-export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note[], sessions:Session[]) {
+export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note[], sessions:Session[], missions:Pick<Mission,'id'|'title'|'history'|'decisions'>[]=[]) {
   const rows:Row[]=[], agents=new Map<string,Agent>();
   const jobs=new Map<string,{row:Row; start:number; finished:boolean; tool?:string; model?:string; stats:Agent; files:Map<string,string>}>();
   const feedback=new Map<string,HeliosEvent>();
@@ -99,6 +100,11 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
     const href='#/chats/'+encodeURIComponent(s.id), source=basename(s.cwd);
     rows.push({kind:'Chat',title:s.title,at:s.updatedAt,source,href});
     for(const file of s.changes) rows.push({kind:'File',title:file.path,at:file.at,source:source+' / '+s.title,href});
+  }
+  for(const m of missions) {
+    const base={source:m.title,href:'#/command/missions?mission='+encodeURIComponent(m.id),mission:m.id};
+    for(const h of m.history) if(!/^(Recorded|Revised) a (recorded )?decision\.$/.test(h.text)) rows.push({...base,kind:'Mission',title:h.text,at:h.at});
+    for(const c of m.decisions) rows.push({...base,kind:'Decision',title:`${c.text} — ${c.reason}`,at:c.at,...(m.decisions.some(x=>x.supersedes===c.id)?{outcome:'replaced later'}:{})});
   }
   rows.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
   return {rows,agents:[...agents.values()]};

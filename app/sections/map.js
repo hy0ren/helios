@@ -9,7 +9,8 @@
   const S = () => H.state.map ||= { data: null, text: '', at: 0, selected: null, focus: null, all: false, query: '', show: { projects: true, people: true, chats: true, unconnected: false }, positions: new Map() };
   const count = (n, word) => n.toLocaleString('en-US') + ' ' + word + (n === 1 ? '' : 's');
   const box = (id, label, on) => `<label class="map-check"><ui-checkbox data-map-show="${id}" aria-label="${label}"${on ? ' default-checked' : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>${label}</label>`;
-  const row = n => `<li><button type="button" class="map-note" data-path="${esc(n.path)}"><span>${esc(n.title)}</span><small>${KIND[n.kind]}</small></button></li>`;
+  const row = (n, act = '') => `<li><button type="button" class="map-note" data-path="${esc(n.path)}"><span>${esc(n.title)}</span><small>${KIND[n.kind]}</small></button>${act}</li>`;
+  const fix = (act, label, n) => h.button(label, { variant: 'ghost', size: 'sm', attrs: `data-map-fix="${act}" data-to="${esc(n.path)}" aria-label="${label}: ${esc(n.title)}"` });
 
   function page() {
     const { show, query } = S();
@@ -61,15 +62,17 @@
     function details() {
       const n = chosen();
       if (n === null) return fill($('.map-about'), '<p class="map-hint">Choose a note to see its connections.</p>');
-      const groups = { Linked: new Set(), 'Cited by': new Set(), Cites: new Set(), Mentions: new Set(), 'Mentioned in': new Set() }, note = s.data.nodes[n];
+      const groups = { 'Added by you': new Set(), Linked: new Set(), 'Cited by': new Set(), Cites: new Set(), Mentions: new Set(), 'Mentioned in': new Set() }, note = s.data.nodes[n];
       for (const [from, to, why] of s.data.links) {
         if (from !== n && to !== n) continue;
-        groups[why === 'linked' ? 'Linked' : why === 'cited' ? from === n ? 'Cites' : 'Cited by' : from === n ? 'Mentions' : 'Mentioned in'].add(from === n ? to : from);
+        groups[why === 'added' ? 'Added by you' : why === 'linked' ? 'Linked' : why === 'cited' ? from === n ? 'Cites' : 'Cited by' : from === n ? 'Mentions' : 'Mentioned in'].add(from === n ? to : from);
       }
+      for (const [from, to] of s.data.hidden || []) if (from === n || to === n) (groups['Hidden by you'] ||= new Set()).add(from === n ? to : from);
+      const act = { 'Added by you': ['part', 'Remove'], Mentions: ['hide', 'Not related'], 'Mentioned in': ['hide', 'Not related'], 'Hidden by you': ['show', 'Show again'] };
       const byTitle = set => [...set].map(i => s.data.nodes[i]).sort((a, b) => a.title.localeCompare(b.title) || (a.path < b.path ? -1 : 1));
       fill($('.map-about'), `<h2 tabindex="-1">${esc(note.title)}</h2><p class="map-kind">${KIND[note.kind]}</p>
-        <div class="map-acts">${h.button('Open', { size: 'sm', attrs: 'data-map="open"' })}${h.button('Focus', { size: 'sm', attrs: `data-map="focus" aria-pressed="${!!s.focus}"` })}</div>` +
-        (Object.entries(groups).filter(([, set]) => set.size).map(([name, set]) => `<h3>${name} <span class="num">(${set.size.toLocaleString('en-US')})</span></h3><ul class="map-list">${byTitle(set).map(row).join('')}</ul>`).join('')
+        <div class="map-acts">${h.button('Open', { size: 'sm', attrs: 'data-map="open"' })}${h.button('Focus', { size: 'sm', attrs: `data-map="focus" aria-pressed="${!!s.focus}"` })}${h.button(s.joining ? 'Cancel' : 'Connect', { size: 'sm', attrs: 'data-map="join"' })}</div><p class="map-hint" role="status" data-map-note>${esc(s.note || '')}</p>` +
+        (Object.entries(groups).filter(([, set]) => set.size).map(([name, set]) => `<h3>${name} <span class="num">(${set.size.toLocaleString('en-US')})</span></h3>${/^Mention/.test(name) ? '<p class="map-hint">Found by name, so it can be wrong.</p>' : ''}<ul class="map-list">${byTitle(set).map(n => row(n, act[name] ? fix(...act[name], n) : '')).join('')}</ul>`).join('')
           || '<p class="map-hint">Nothing connects to this yet.</p>'));
     }
 
@@ -99,7 +102,16 @@
       if (phone.matches && s.selected === null && s.data.links.length) { s.selected = s.data.nodes.reduce((best, n, i) => near.get(i).size > near.get(best).size ? i : best, 0); s.selected = s.data.nodes[s.selected].path; s.focus ??= true; }
       find(); details(); paint();
     }
+    /* Corrections are saved by the brain, then the map is read again. */
+    async function correct(action, to, from = s.selected) {
+      try { await H.call('POST', '/api/map', { action, from, to }); s.note = { hide: 'Hidden. The notes themselves haven’t changed.', show: 'Shown again.', join: 'Connected.', part: 'Removed.' }[action]; }
+      catch (e) { s.note = e.message; }
+      if (off.signal.aborted) return;
+      await load(); if (graph) { details(); $('.map-about h2')?.focus(); }
+    }
     function select(path, move) {
+      if (s.joining && path !== s.joining) { const from = s.joining; s.joining = null; s.selected = from; void correct('join', path, from); return; }
+      s.note = '';
       s.selected = path; details(); paint();
       if (move) { graph.center(chosen()); $('.map-about h2').focus(); }
     }
@@ -129,10 +141,13 @@
 
     root.addEventListener('input', e => { if (e.target.matches('[data-map-search]')) { s.query = e.target.value; find(); } });
     root.addEventListener('click', e => {
+      const change = e.target.closest('[data-map-fix]')?.dataset;
+      if (change) return void correct(change.mapFix, change.to);
       const note = e.target.closest('[data-path]'), act = e.target.closest('[data-map]')?.dataset.map;
       if (note) return select(note.dataset.path, true);
       if (act === 'open') open();
       else if (act === 'focus') { s.focus = !s.focus; graph.fit(); details(); paint(); }
+      else if (act === 'join') { s.joining = s.joining ? null : s.selected; s.note = s.joining ? 'Search for the note to connect it to, then choose it.' : ''; details(); if (s.joining) $('[data-map-search]').focus(); }
       else if (act === 'in') graph.zoom(1.4);
       else if (act === 'out') graph.zoom(1 / 1.4);
       else if (act === 'fit') graph.fit();

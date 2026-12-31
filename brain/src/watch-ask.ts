@@ -4,7 +4,7 @@ import type { Caps } from './caps.ts';
 import { runClaude } from './cli/claude.ts';
 import type { JobEnd, Runner } from './jobs/runner.ts';
 import { streamLocal } from './local-llm.ts';
-import type { ModelManager } from './models.ts';
+import { localEndpoint, type LocalModels } from './omlx.ts';
 import type { Ask, AskInput, Reply } from './watches.ts';
 
 const CHANGE = 20_000, CALL_MS = 120_000;
@@ -37,7 +37,7 @@ function promptFor(i: AskInput): string {
 }
 
 export function createWatchAsk(d: { agents: Pick<Agents, 'load' | 'get'>; runner: Pick<Runner, 'startDef' | 'waitEnd' | 'cancelJob'>; caps: Pick<Caps, 'capped' | 'hit'>;
-  models: Pick<ModelManager, 'url'>; cwd: string; claude?: typeof runClaude; local?: typeof streamLocal; jobMs?: number }): Ask {
+  models: LocalModels; cwd: string; claude?: typeof runClaude; local?: typeof streamLocal; jobMs?: number }): Ask {
   const read = (text: string | undefined): Reply => {
     const reply = parseReply(text ?? '');
     if (!reply) throw new Error('The answer couldn’t be read');
@@ -45,7 +45,7 @@ export function createWatchAsk(d: { agents: Pick<Agents, 'load' | 'get'>; runner
   };
 
   async function page(i: AskInput, signal: AbortSignal): ReturnType<Ask> {
-    const url = d.models.url('general'), cloud = !i.private && !d.caps.capped('claude');
+    const url = localEndpoint(d.models, 'general', i.private), cloud = !i.private && !d.caps.capped('claude');
     if (!cloud && !url) return { wait: i.private ? 'local' : 'claude' };
     const limit = AbortSignal.any([signal, AbortSignal.timeout(CALL_MS)]), prompt = promptFor(i);
     if (cloud) await mkdir(d.cwd, { recursive: true, mode: 0o700 });
@@ -70,7 +70,7 @@ export function createWatchAsk(d: { agents: Pick<Agents, 'load' | 'get'>; runner
     const agent = d.agents.get(i.agent!);
     if (!agent || !usable(agent)) throw new Error(`${agent?.n ?? 'That agent'} can’t run a watch${agent?.paused ? ' while paused' : ''}. Choose another.`);
     const local = isLocal(agent), tool = agent.tool === 'codex' ? 'codex' as const : 'claude' as const;
-    if ((local || i.private) && !d.models.url('general')) return { wait: 'local' };
+    if ((local || i.private) && !localEndpoint(d.models, agent.tool === 'local-coder' ? 'coder' : 'general', true)) return { wait: 'local' };
     if (i.private && !local) throw new Error(`${agent.n} doesn’t run on a local model, and this watch is private. Choose another agent.`);
     if (!local && d.caps.capped(tool)) return { wait: tool };
     signal.throwIfAborted();

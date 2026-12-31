@@ -224,6 +224,16 @@
 .sec-command .mdl-fit.no{color:var(--stop)}
 .sec-command .mdl-alert{margin:0 2px 10px;font-size:var(--t-sm);color:var(--stop)}
 .sec-command .mdl-alert:empty{display:none}
+.omlx-address{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.omlx-address .btn{min-height:28px}
+.omlx-details{display:grid;gap:12px;min-width:0}
+.omlx-status{font-size:var(--t-sm);color:var(--ink-2)}
+.omlx-status:empty{display:none}
+.omlx-details [data-slot="select-trigger"]{display:flex;min-width:0}
+.omlx-details ui-select-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.omlx-details [data-slot="select-content"]{width:var(--anchor-width);border-radius:var(--r-float)}
+.omlx-details [data-slot="select-item"]{display:block;min-height:0;padding:5px 8px;overflow-wrap:anywhere;border-radius:max(0px,calc(var(--r-float) - 1px - var(--ui-spacing)))}
+.sec-command .mdl .mdl-stop{white-space:normal;max-width:25ch}
 
 /* ================= Offline knowledge: search, then libraries as rows ================= */
 .sec-command .kn-find{margin:0 0 var(--gap)}

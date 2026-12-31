@@ -240,7 +240,7 @@
     return { active: layouts.some(x => x.name === saved.active) ? saved.active : layouts[0].name, layouts };
   }
   function dashboardEditor() {
-    return `<ui-collapsible class="ov-custom"><ui-collapsible-trigger><button type="button" class="btn sm" data-dashboard-open>Customize dashboard</button></ui-collapsible-trigger>` +
+    return `<ui-collapsible class="ov-custom"${S.customizing ? ' default-open' : ''}><ui-collapsible-trigger><button type="button" class="btn sm" data-dashboard-open>Customize dashboard</button></ui-collapsible-trigger>` +
       `<ui-collapsible-panel hidden><div class="ov-editor"><div class="ov-workspaces"><label>Workspace layout <select class="input" data-dashboard-profile></select></label>` +
       `<label>New workspace name <input class="input" data-dashboard-name maxlength="40" placeholder="Work"></label>` +
       `<button type="button" class="btn sm" data-dashboard-action="create">Create layout</button><button type="button" class="btn sm" data-dashboard-action="delete">Delete layout</button>` +
@@ -273,6 +273,7 @@
       if (focusId && focusAction) list.querySelector(`[data-widget-id="${focusId}"][data-dashboard-action="${focusAction}"]:not(:disabled)`)?.focus();
       apply();
     }
+    root.addEventListener('openchange', e => { if (e.target === root) S.customizing = e.detail.value === true; });   // new data redraws the page: stay open
     profile.addEventListener('change', () => { state.active = profile.value; save(); paint(); });
     root.addEventListener('click', e => {
       const button = e.target.closest('[data-dashboard-action]'); if (!button) return;
@@ -1055,34 +1056,120 @@
 
   /* Live Command pages use protected APIs; the original renderers remain the mock prototype. */
   const decimalGB = value => Number.isFinite(value) ? Number(value.toFixed(2)) + ' GB' : 'Unknown';
+  function addOmlx(signal) {
+    const input = (name, label, attrs) => `<ui-field class="field"><ui-field-label class="field-label">${label}</ui-field-label><ui-input><input class="input" name="${name}" ${attrs}></ui-input></ui-field>`;
+    const select = (name, label, options, attrs = '') => `<ui-select class="field" name="${name}" ${attrs}><ui-select-label class="field-label">${label}</ui-select-label>` +
+      '<ui-select-trigger><button class="input" type="button"><ui-select-value></ui-select-value></button></ui-select-trigger>' +
+      `<ui-select-content hidden>${options || '<ui-select-list></ui-select-list>'}</ui-select-content></ui-select>`;
+    let address, models = [];
+    return H.openDialog({
+      title: 'Add oMLX model', submit: 'Add model',
+      fields: '<div class="omlx-address">' + input('baseUrl', 'oMLX address', 'type="url" value="http://127.0.0.1:8000" autocomplete="off" spellcheck="false"') +
+        '<ui-button><button class="btn" type="button" data-discover>Find models</button></ui-button></div><p class="omlx-status" role="status"></p>' +
+        '<div class="omlx-details" hidden>' + select('modelId', 'Model', '', 'placeholder="Choose a model"') +
+        input('name', 'Name', 'autocomplete="off" required') +
+        select('role', 'Role', '<ui-select-item value="general">General</ui-select-item><ui-select-item value="coder">Coder</ui-select-item>', 'default-value="general"') +
+        input('ctx', 'Context size', 'type="number" min="1" step="1" required placeholder="Tokens"') + '</div>',
+      init(dialog) {
+        const base = dialog.querySelector('[name="baseUrl"]'), find = dialog.querySelector('[data-discover]'),
+          model = dialog.querySelector('[name="modelId"]'), ctx = dialog.querySelector('[name="ctx"]'),
+          details = dialog.querySelector('.omlx-details'), status = dialog.querySelector('.omlx-status'), submit = dialog.querySelector('[type="submit"]');
+        const reset = () => { address = undefined; details.hidden = submit.disabled = true; status.textContent = ''; };
+        reset();
+        base.addEventListener('input', reset);
+        model.addEventListener('valuechange', event => {
+          const entry = models.find(m => m.id === event.detail.value);
+          if (!entry) return;
+          ctx.value = entry.ctx || '';
+          submit.disabled = false;
+        });
+        find.addEventListener('click', async () => {
+          reset();
+          const baseUrl = base.value.trim();
+          if (!baseUrl) { status.textContent = 'Enter an oMLX address.'; base.focus(); return; }
+          find.disabled = true;
+          status.textContent = 'Finding models…';
+          try {
+            const result = await H.call('POST', '/api/models/discover', { baseUrl }, undefined, signal);
+            if (!dialog.open || baseUrl !== base.value.trim()) return;
+            models = result.models;
+            status.textContent = models.length ? '' : 'oMLX reports no models.';
+            if (!models.length) return;
+            await customElements.whenDefined('ui-select');
+            if (!dialog.open || baseUrl !== base.value.trim()) return;
+            address = baseUrl;
+            model.items = models.map(m => m.id);
+            model.value = null;
+            details.hidden = false;
+            model.querySelector('button').focus();
+          } catch (e) { if (dialog.open && baseUrl === base.value.trim()) status.textContent = e.message; }
+          finally { find.disabled = false; }
+        });
+      },
+      async onSubmit(form) {
+        const value = name => form.querySelector(`[name="${name}"]`).value;
+        const baseUrl = value('baseUrl').trim(), modelId = value('modelId'), name = value('name').trim(), role = value('role'), ctx = Number(value('ctx'));
+        if (baseUrl !== address || !models.some(m => m.id === modelId)) return 'Find models and choose one from the list.';
+        if (!name || !Number.isSafeInteger(ctx) || ctx < 1) return 'Enter a name and a context size in tokens.';
+        const added = await H.call('POST', '/api/models', { runtime: 'omlx', baseUrl, modelId, name, role, ctx }, undefined, signal);
+        void H.refreshModelCaps?.();
+        H.toast('Added ' + added.name);
+        return true;
+      }
+    });
+  }
   function liveModelsRender() {
     const rows = S.liveModels, hl = HL();
     const memory = hl ? `${GB(hl.studio.memUsed)} of ${GB(hl.studio.memTotal)} GiB in use on this Mac` : 'Memory unavailable';
-    const body = !rows ? h.skeletonRows(4) : !rows.length ? h.empty('No models are set up on this Mac yet. Once one is installed, it shows up here.') : rows.map(m =>
-      h.lrow(esc(m.name), `${esc(m.role)}, ${decimalGB(m.sizeGB)}`, (m.loaded ? `<span class="mdl-state">${decimalGB(m.memGB)} in memory</span>` : '') +
-        h.button(m.loaded ? 'Unload' : 'Load', { size: 'sm', attrs: `data-model-action="${m.loaded ? 'unload' : 'load'}" data-id="${esc(m.id)}" aria-label="${m.loaded ? 'Unload' : 'Load'} ${esc(m.name)}"${S.modelBusy ? ' disabled' : ''}` }),
-        { cls: 'mdl' })).join('');
-    return h.pageHead('Local models', memory) +
-      `<div class="u-col"><p role="alert" class="mdl-alert">${esc(S.modelError || '')}</p>${h.group('On this Mac', body, { sub: 'Memory values are estimates, not measured process RSS' })}</div>`;
+    const body = !rows ? h.skeletonRows(4) : !rows.length ? h.empty('Add a model to use it on this Mac.') : rows.map(m => {
+      const omlx = m.runtime === 'omlx', active = omlx ? m.connected ?? m.loaded : m.loaded;
+      const action = omlx ? (active ? 'Disconnect' : 'Connect') : (active ? 'Unload' : 'Load');
+      const state = omlx ? m.error || (m.loaded ? 'Ready' : m.state === 'checking' ? 'Checking connection…' : 'Disconnected') : m.loaded ? `${decimalGB(m.memGB)} in memory` : '';
+      return h.lrow(esc(m.name), `${esc(m.role)}, ${omlx ? 'oMLX' : decimalGB(m.sizeGB)}`, (state ? `<span class="${omlx && m.error ? 'mdl-stop' : 'mdl-state'}">${esc(state)}</span>` : '') +
+        h.button(action, { size: 'sm', attrs: `data-model-action="${active ? 'unload' : 'load'}" data-id="${esc(m.id)}" aria-label="${action} ${esc(m.name)}"` }),
+        { cls: 'mdl' });
+    }).join('');
+    return h.pageHead('Local models', memory, h.button('Add oMLX model', { attrs: 'data-add-omlx' })) +
+      `<div class="u-col"><p role="alert" class="mdl-alert">${esc(S.modelError || '')}</p>${h.group('On this Mac', body, { sub: rows?.some(m => m.runtime !== 'omlx') ? 'llama.cpp memory values are estimates' : '' })}</div>`;
   }
   function liveModelsMount(el) {
-    let alive = true, refreshing = false, gen = 0; const abort = new AbortController();
+    let alive = true, refreshing = false, gen = 0, dialog, shown = liveModelsRender(); const abort = new AbortController();
+    function paint() {
+      const focused = document.activeElement;
+      const action = focused?.matches('[data-model-action]') ? `[data-model-action][data-id="${CSS.escape(focused.dataset.id)}"]` :
+        focused?.matches('[data-add-omlx]') ? '[data-add-omlx]' : '';
+      el.innerHTML = shown = liveModelsRender();
+      if (action && !focused.isConnected) el.querySelector(action)?.focus({ preventScroll: true });
+    }
     async function refresh() {
-      if (refreshing || S.modelBusy) return;
+      if (!alive || refreshing || S.modelBusy || dialog?.open) return;
       refreshing = true; const mine = gen;
-      try { const rows = await H.call('GET', '/api/models', undefined, undefined, abort.signal); if (alive && !S.modelBusy && mine === gen) { S.liveModels = rows; el.innerHTML = liveModelsRender(); } }
-      catch (e) { if (alive) { S.modelError = e.message; el.innerHTML = liveModelsRender(); } }
+      try {
+        const rows = await H.call('GET', '/api/models', undefined, undefined, abort.signal);
+        if (!alive || S.modelBusy || mine !== gen || dialog?.open) return;
+        S.liveModels = rows;
+        if (liveModelsRender() !== shown) paint();
+      }
+      catch (e) { if (alive && !dialog?.open) { S.modelError = e.message; paint(); } }
       finally { refreshing = false; }
     }
     el.addEventListener('click', async e => {
-      const button = e.target.closest('[data-model-action]'); if (!button || S.modelBusy) return;
-      S.modelBusy = true; gen++; S.modelError = ''; el.innerHTML = liveModelsRender();
+      if (S.modelBusy) return;
+      if (e.target.closest('[data-add-omlx]')) {
+        gen++;
+        dialog = addOmlx(abort.signal);
+        dialog.addEventListener('close', refresh, { once: true });
+        return;
+      }
+      const button = e.target.closest('[data-model-action]'); if (!button) return;
+      S.modelBusy = true; gen++; S.modelError = '';
+      el.querySelectorAll('[data-model-action], [data-add-omlx]').forEach(control => control.setAttribute('aria-disabled', 'true'));
       try { S.liveModels = await H.call('POST', '/api/models/' + encodeURIComponent(button.dataset.id) + '/' + encodeURIComponent(button.dataset.modelAction), undefined, undefined, abort.signal); }
       catch (e) { if (alive) S.modelError = e.message; }
-      finally { S.modelBusy = false; if (alive) { el.innerHTML = liveModelsRender(); refresh(); } }
+      finally { S.modelBusy = false; if (alive) { paint(); refresh(); } }
     });
     refresh(); const timer = setInterval(refresh, 5000);
-    return () => { alive = false; abort.abort(); clearInterval(timer); };
+    return () => { alive = false; abort.abort(); clearInterval(timer); if (dialog?.open) dialog.close(); };
   }
   function liveKnowledgeRender() {
     return h.pageHead('Offline knowledge', 'Search installed libraries on the Mac, and add more below.') +
@@ -1171,6 +1258,7 @@
     el.addEventListener('click', e => { if (e.target.closest('[data-sh="ask"]')) H.panel.ask('How is the Mac Studio doing?', { title: 'Studio health', context: HL() ? `${GB(HL().studio.memUsed)} of ${GB(HL().studio.memTotal)} GB memory in use` : 'No readings yet' }); });
     const offs = [H.on('health',render),H.on('conn',render)];return () => offs.forEach(off => off());
   }
+  models.renderOnData = false;   /* it fetches its own list, and a re-render would close the Add oMLX form */
   for (const [view,render,mount] of [[models,liveModelsRender,liveModelsMount],[knowledge,liveKnowledgeRender,liveKnowledgeMount],[system,liveSystemRender,liveSystemMount]]) {
     const mockRender=view.render, mockMount=view.mount;view.live=true;
     view.render=function(){return H.live ? render() : mockRender.call(this);};

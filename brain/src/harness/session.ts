@@ -287,8 +287,9 @@ export async function createHarness(deps: Dependencies) {
   // A new turn: its message, its user event, then the queue.
   async function enqueue(s:Session,m:Message,event:SessionEvent) {
     const {title,updatedAt,organization,config,queuePaused}=s, recordCount=s.records.length;
-    if(m.localOnly&&config.sensitivity!=='local'){
-      s.config={...config,sensitivity:'local'};
+    const sensitivity=m.localOnly?'local':strictest(config.sensitivity,await deps.vault.sensitivityFor(s.path));
+    if(sensitivity!==config.sensitivity){
+      s.config={...config,sensitivity};
       s.records.push({kind:'config',config:s.config,title});
     }
     if(organization?.settled&&!m.sub)s.organization={...organization,settled:false,settlement:undefined};
@@ -625,7 +626,9 @@ export async function createHarness(deps: Dependencies) {
       const {report,turns}=await contextNow(s,backend,before), through=turns.prior.at(-1)!.id;
       check();
       const {history}=conversation(s,turns);
-      const summary=checkedSummary(await Promise.race([backend.summarize(history,{signal,getSensitivity:()=>s.config.sensitivity}),abort.promise]));
+      const noteLevel=await deps.vault.sensitivityFor(s.path);
+      check();
+      const summary=checkedSummary(await Promise.race([backend.summarize(history,{signal,getSensitivity:()=>strictest(noteLevel,s.config.sensitivity)}),abort.promise]));
       const {base}=await backend.measure();
       return await mutate(async()=>{
         check();
@@ -777,11 +780,14 @@ export async function createHarness(deps: Dependencies) {
       readNote:async path=>{const level=await deps.vault.sensitivityFor(path);await ctx.updateSensitivity(level);if(config.sensitivity!==level&&levels.indexOf(level)>levels.indexOf(config.sensitivity))throw Error('Sensitivity changed; start a new turn');return deps.vault.read(path);},
     };
     try {
+      const noteLevel=await deps.vault.sensitivityFor(s.path);
+      if(!current())return;
+      await ctx.updateSensitivity(noteLevel);
+      if(ctx.session.sensitivity!==s.config.sensitivity)ctx.session=snapshot(s);
       if(!started)await publish({t:'status',state:'thinking'});
+      if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'))throw Error('The model or privacy level changed. Reattach the images to send them again.');
       if(!current())return;
-      if(screenshot&&(config.backend!==screenshot.backend||ctx.getSensitivity()!=='cloud'||await deps.vault.sensitivityFor(s.path)!=='cloud'))throw Error('The model or privacy level changed. Reattach the images to send them again.');
-      if(!current())return;
-      const why=await refusal(config,grants);if(why)throw Error(why);   // a grant can be revoked between turns
+      const why=await refusal(ctx.session,grants);if(why)throw Error(why);   // a grant can be revoked between turns
       if(config.autoCheckpoint&&ownPrompt(m)&&s.projectRoot&&s.projectRoot!==config.cwd){
         try {
           await requireUnsharedWorktree(s);
@@ -811,7 +817,7 @@ export async function createHarness(deps: Dependencies) {
           };
           prompt+='\n\nSelected uploads are available to the permission-checked bash tool during this turn. Use the temporary copies under $HELIOS_UPLOADS. Do not execute these files.\n'+uploads.map(item=>JSON.stringify({name:item.name,file:'$HELIOS_UPLOADS/'+item.filename})).join('\n');
         }
-        const backend=await (deps.backendFactory?.(config)??Promise.reject(Error('Harness backend unavailable')));active.backend=backend;
+        const backend=await (deps.backendFactory?.(ctx.session)??Promise.reject(Error('Harness backend unavailable')));active.backend=backend;
         if(!current()){await closeBackend(backend);return;}
         // A failed summary never stops the turn: its history is shortened to fit instead.
         if(await autoCompact(s,m,backend,active.controller.signal).catch(()=>false)){
@@ -1504,7 +1510,8 @@ export async function createHarness(deps: Dependencies) {
         const scope=projectScope(cwd);
         const {revision,patch}=await stagedGitCommit(scope,null);
         signal.throwIfAborted();
-        const message=(await deps.writeGitDraft('commit',patch,signal)).trim();
+        const sensitivity=strictest(source.config.sensitivity,await deps.vault.sensitivityFor(source.path));
+        const message=(await deps.writeGitDraft('commit',patch,signal,sensitivity)).trim();
         signal.throwIfAborted();
         if(!message || message.length>4000 || message.includes('\0'))throw Error('The local model did not return a usable commit message');
         if(getSession(await requireSavedSession(id)).config.cwd!==cwd || revision!==(await stagedGitCommit(projectScope(cwd),null)).revision) {

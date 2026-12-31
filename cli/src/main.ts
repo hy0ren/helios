@@ -59,7 +59,10 @@ async function main(args: string[]): Promise<void> {
     console.log(`Helios ${health.version} · Internet: ${health.internet ? 'online' : 'offline'}`);
     console.log(`Memory: ${gib(health.studio.memUsed)} / ${gib(health.studio.memTotal)} GiB`);
     console.log('Models:');
-    for (const model of models) console.log(`  ${model.name}: ${model.loaded ? 'loaded' : 'unloaded'}`);
+    for (const model of models) {
+      const state = model.runtime === 'omlx' ? model.error || model.state : model.loaded ? 'loaded' : 'unloaded';
+      console.log(`  ${model.name}: ${state}`);
+    }
     if (!models.length) console.log('  None');
     console.log('Caps:');
     for (const target of ['claude', 'codex']) {

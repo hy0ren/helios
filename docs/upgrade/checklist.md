@@ -2,14 +2,23 @@
 
 Started on master at 43a6515 with a clean checkout. Each requirement stays open until the relevant evidence is recorded. Stages are planned, in progress, implemented, integrated, verified and requires operator verification.
 
-| Work | Stage | Owner and evidence |
+| Work | Stage | Evidence |
 |---|---|---|
 | Baseline | Verified | 3,000 notes, 1,009 ms startup, 2,020 ms phone, 619,896 compressed bytes, 105 routes each at 390 and 1440 px |
-| Releases | Integrated | [Workflow](releases.md), seven build and counter tests, four transaction tests, browser and package fixtures. Recheck integrated build before staging. |
-| Missions | Integrated | [Mission workflows](../missions.md), brain and browser fixtures |
-| Agent execution | In progress | Orchestration |
-| Design and audit | In progress | [Review](../design-review.md), dashboard and navigation in progress |
-| Remaining work | Planned | See requirements below |
+| Releases (1) | Integrated | [Workflow](releases.md), `release-build`, `release-counter` and `desktop/update` tests, `releases.mjs`. A real installation is an operator step. |
+| Missions (2) | Verified | [Mission workflows](../missions.md), `missions.test.ts`, `missions.mjs` |
+| Attention, briefing, memory (3, 11) | Integrated | `attention.test.ts`, `memory.test.ts`, `intelligence.mjs`. The afternoon and evening briefings have no test. |
+| Map (3) | Verified | `map.test.ts`, `map-api.test.ts`, `map.mjs`, including corrections kept in the vault |
+| Agent control (4) | Integrated | `agent-control.test.ts`, `overnight.test.ts`, `agent-control.mjs`. Automatic agent choice from past results is not built. |
+| Dashboard, favorites, themes (5) | Integrated | `layout.mjs`, `visual-audit.mjs`, `button-motion.mjs`, [review](../design-review.md). The full visual and motion audits are not done. |
+| Timeline (6) | Integrated | `activity.test.ts`, `intelligence.mjs`. No restore or historical summary. |
+| Search (7) | Integrated | `search-records.test.ts`, `search.mjs`, `intelligence.mjs`. No filter by person, project or sensitivity. |
+| Meetings (8) | Integrated | `planning.test.ts`, `intelligence.mjs`. Summaries were tested with a stand-in model. No transcription. |
+| What if (9) | Verified | `planning.test.ts`, `intelligence.mjs` |
+| Cross-device continuity (10) | Planned | Not started |
+| Rust and performance (12) | In progress | Existing helpers and `perf.mjs` budgets only |
+
+A ticked item has a passing test or a direct check behind it. An open item is unbuilt, partly built or unproven.
 
 # HELIOS — Complete Next-Generation Upgrade
 ## 0. Operating instructions
@@ -71,112 +80,112 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Handle running agents and unfinished work gracefully.
 - [ ] Avoid interrupting important work without confirmation.
 - [ ] Validate update integrity and source authenticity.
-- [ ] Provide safe rollback to the last working installation.
-- [ ] Prevent partial updates from leaving Helios unusable.
+- [x] Provide safe rollback to the last working installation.
+- [x] Prevent partial updates from leaving Helios unusable.
 - [x] Add a What's New page with categorized release notes, improvements, fixes, and known issues.
 - [x] Maintain searchable release history.
-- [ ] Make it obvious when Helios is fully up to date.
+- [x] Make it obvious when Helios is fully up to date.
 ## 2. Persistent missions and long-term goals
-- [ ] Create persistent missions with objectives, descriptions, priorities, deadlines, milestones, dependencies, and success criteria.
-- [ ] Allow natural-language mission creation.
-- [ ] Break missions into actionable tasks.
-- [ ] Support nested milestones and task dependencies.
-- [ ] Track completed work and remaining work.
-- [ ] Resume missions across restarts and sessions.
-- [ ] Support pausing, resuming, cancellation, archival, and reprioritization.
-- [ ] Detect blocked or stalled missions.
-- [ ] Explain why progress stopped.
-- [ ] Maintain mission-specific context and decision history.
-- [ ] Connect missions to projects, agents, conversations, notes, and relevant files.
-- [ ] Generate progress summaries and next-step recommendations.
-- [ ] Provide daily and weekly mission reviews.
-- [ ] Create a dedicated Mission Control interface.
-- [ ] Include Kanban, list, timeline, and dependency views where appropriate.
-- [ ] Allow agents to contribute to missions within existing permissions and limits.
-- [ ] Support automatic replanning when circumstances change, with clear visibility and approval where required.
-- [ ] Require evidence before marking important work complete.
+- [x] Create persistent missions with objectives, descriptions, priorities, deadlines, milestones, dependencies, and success criteria.
+- [x] Allow natural-language mission creation.
+- [x] Break missions into actionable tasks.
+- [x] Support nested milestones and task dependencies.
+- [x] Track completed work and remaining work.
+- [x] Resume missions across restarts and sessions.
+- [x] Support pausing, resuming, cancellation, archival, and reprioritization.
+- [x] Detect blocked or stalled missions.
+- [x] Explain why progress stopped.
+- [x] Maintain mission-specific context and decision history.
+- [x] Connect missions to projects, agents, conversations, notes, and relevant files.
+- [x] Generate progress summaries and next-step recommendations.
+- [x] Provide daily and weekly mission reviews.
+- [x] Create a dedicated Mission Control interface.
+- [x] Include Kanban, list, timeline, and dependency views where appropriate.
+- [x] Allow agents to contribute to missions within existing permissions and limits.
+- [x] Support automatic replanning when circumstances change, with clear visibility and approval where required.
+- [x] Require evidence before marking important work complete.
 ## 3. Advanced personal intelligence
 ### Daily intelligence briefing
 - [ ] Combine calendar events, deadlines, relevant email summaries, unfinished tasks, missions, project activity, and overnight agent reports.
 - [ ] Prioritize genuinely important information.
-- [ ] Detect scheduling conflicts and approaching deadlines.
-- [ ] Explain why each recommendation matters.
-- [ ] Include source links and supporting evidence.
-- [ ] Avoid repetitive or unnecessary notifications.
+- [x] Detect scheduling conflicts and approaching deadlines.
+- [x] Explain why each recommendation matters.
+- [x] Include source links and supporting evidence.
+- [x] Avoid repetitive or unnecessary notifications.
 - [ ] Support morning, afternoon, and evening briefings.
-- [ ] Allow customizable briefing sections.
-- [ ] Include a concise “What changed since I last checked?” view.
+- [x] Allow customizable briefing sections.
+- [x] Include a concise “What changed since I last checked?” view.
 - [ ] Make recommendations actionable directly from the briefing.
 ### Predictive assistance
 - [ ] Identify recurring routines and patterns.
 - [ ] Suggest useful next actions.
-- [ ] Detect neglected projects and overdue commitments.
-- [ ] Recommend preparation for upcoming events.
+- [x] Detect neglected projects and overdue commitments.
+- [x] Recommend preparation for upcoming events.
 - [ ] Allow me to dismiss, correct, disable, or provide feedback on suggestions.
-- [ ] Keep predictive features transparent and controllable.
-- [ ] Respect all local-only data restrictions.
+- [x] Keep predictive features transparent and controllable.
+- [x] Respect all local-only data restrictions.
 ### Personal knowledge graph
 - [ ] Build connections between people, projects, goals, notes, conversations, decisions, files, and events.
-- [ ] Provide interactive graph exploration with search, zoom, filters, and relationship details.
-- [ ] Support manual and inferred relationships.
+- [x] Provide interactive graph exploration with search, zoom, filters, and relationship details.
+- [x] Support manual and inferred relationships.
 - [ ] Show evidence and confidence for inferred relationships.
-- [ ] Allow relationships to be corrected or removed.
-- [ ] Keep the graph rebuildable from authoritative data.
-- [ ] Prevent relationship metadata from leaking sensitive information.
+- [x] Allow relationships to be corrected or removed.
+- [x] Keep the graph rebuildable from authoritative data.
+- [x] Prevent relationship metadata from leaking sensitive information.
 ### Memory intelligence
 - [ ] Improve memory retrieval and relevance.
 - [ ] Add confidence scores, provenance, timestamps, and freshness indicators.
-- [ ] Detect contradictory, duplicate, and outdated memories.
-- [ ] Support reviewing and resolving conflicts.
+- [x] Detect contradictory, duplicate, and outdated memories.
+- [x] Support reviewing and resolving conflicts.
 - [ ] Explain which memories informed a response when appropriate.
-- [ ] Allow explicit memory exclusions and expiration dates.
-- [ ] Preserve existing local-only sensitivity protections and invisible-chat guarantees.
+- [x] Allow explicit memory exclusions and expiration dates.
+- [x] Preserve existing local-only sensitivity protections and invisible-chat guarantees.
 ### Decision history
-- [ ] Record important decisions and their reasoning.
+- [x] Record important decisions and their reasoning.
 - [ ] Link decisions to missions, conversations, evidence, and projects.
-- [ ] Support superseded decisions and revisions.
-- [ ] Let me ask why a particular choice was made months ago.
+- [x] Support superseded decisions and revisions.
+- [x] Let me ask why a particular choice was made months ago.
 - [ ] Distinguish confirmed decisions from inferred preferences.
 ## 4. Next-generation agent command center
 ### Live orchestration
-- [ ] Create an interactive execution graph showing agents, subagents, dependencies, delegated work, and status.
-- [ ] Show which agent requested each task.
-- [ ] Display active, queued, blocked, completed, failed, and cancelled work.
-- [ ] Show elapsed time and useful progress information.
-- [ ] Support filtering by mission, project, agent, model, and status.
-- [ ] Provide clear drill-down views.
+- [x] Create an interactive execution graph showing agents, subagents, dependencies, delegated work, and status.
+- [x] Show which agent requested each task.
+- [x] Display active, queued, blocked, completed, failed, and cancelled work.
+- [x] Show elapsed time and useful progress information.
+- [x] Support filtering by mission, project, agent, model, and status.
+- [x] Provide clear drill-down views.
 - [ ] Keep the interface usable with large crews.
 ### Intelligent resource management
-- [ ] Add configurable execution budgets.
-- [ ] Track runtime, retries, concurrency, model usage, and available resource constraints.
-- [ ] Respect existing maximum crew size, delegation depth, permissions, and concurrency restrictions.
-- [ ] Detect runaway or repetitive agent behavior.
-- [ ] Provide graceful stopping and recovery.
-- [ ] Improve scheduling and workload distribution.
+- [x] Add configurable execution budgets.
+- [x] Track runtime, retries, concurrency, model usage, and available resource constraints.
+- [x] Respect existing maximum crew size, delegation depth, permissions, and concurrency restrictions.
+- [x] Detect runaway or repetitive agent behavior.
+- [x] Provide graceful stopping and recovery.
+- [x] Improve scheduling and workload distribution.
 ### Quality control
-- [ ] Add independent review of completed agent work where useful.
-- [ ] Verify test results, requested outcomes, and supporting evidence.
-- [ ] Identify incomplete work before declaring success.
-- [ ] Distinguish agent claims from verified outcomes.
-- [ ] Support acceptance, rejection, correction, and retry.
-- [ ] Track performance by task type and model.
+- [x] Add independent review of completed agent work where useful.
+- [x] Verify test results, requested outcomes, and supporting evidence.
+- [x] Identify incomplete work before declaring success.
+- [x] Distinguish agent claims from verified outcomes.
+- [x] Support acceptance, rejection, correction, and retry.
+- [x] Track performance by task type and model.
 - [ ] Improve agent selection based on historical results.
-- [ ] Provide an agent leaderboard with meaningful metrics.
-- [ ] Expose insufficient sample sizes and avoid misleading rankings.
+- [x] Provide an agent leaderboard with meaningful metrics.
+- [x] Expose insufficient sample sizes and avoid misleading rankings.
 ### Conflict prevention
-- [ ] Detect overlapping file edits between agents.
-- [ ] Show potential resource and project conflicts.
+- [x] Detect overlapping file edits between agents.
+- [x] Show potential resource and project conflicts.
 - [ ] Preserve user edits and unrelated staged work.
-- [ ] Coordinate agents working on shared files.
+- [x] Coordinate agents working on shared files.
 - [ ] Implement safe checkpoints and recovery.
 - [ ] Prevent accidental overwriting of completed work.
 - [ ] Provide clear conflict explanations and resolution options.
 ### Persistent execution
-- [ ] Support resumable workflows after application restarts.
-- [ ] Preserve completed steps and relevant artifacts.
+- [x] Support resumable workflows after application restarts.
+- [x] Preserve completed steps and relevant artifacts.
 - [ ] Avoid repeating irreversible actions.
-- [ ] Provide reliable cancellation and cleanup.
-- [ ] Improve overnight task recovery and morning review.
+- [x] Provide reliable cancellation and cleanup.
+- [x] Improve overnight task recovery and morning review.
 ## 5. Complete UI and UX evolution
 ### Comprehensive visual audit
 - [ ] Inspect every application page and important interaction state.
@@ -201,9 +210,9 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Preserve ember for Helios and user attention.
 - [ ] Preserve arc blue for working machines.
 - [ ] Improve contrast and semantic color usage.
-- [ ] Introduce a polished optional AMOLED theme.
+- [x] Introduce a polished optional AMOLED theme.
 - [ ] Refine light themes if supported.
-- [ ] Support theme previews and persistent preferences.
+- [x] Support theme previews and persistent preferences.
 - [ ] Ensure all themes look intentionally designed.
 - [ ] Avoid excessive gradients, glow, glass effects, and decorative clutter.
 ### Motion and animation
@@ -214,19 +223,19 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Improve loading skeletons and transitions between loading and loaded content.
 - [ ] Use smooth, physically coherent motion.
 - [ ] Avoid unnecessary motion and distracting animation loops.
-- [ ] Respect reduced-motion settings.
+- [x] Respect reduced-motion settings.
 - [ ] Maintain responsiveness on phones and lower-powered devices.
 - [ ] Measure animation performance.
 ### Customization
-- [ ] Create a customizable dashboard.
-- [ ] Allow widgets to be added, removed, reordered, resized, and reset.
-- [ ] Add customizable navigation favorites.
+- [x] Create a customizable dashboard.
+- [x] Allow widgets to be added, removed, reordered, resized, and reset.
+- [x] Add customizable navigation favorites.
 - [ ] Support collapsible navigation.
-- [ ] Introduce compact, comfortable, and spacious density modes.
-- [ ] Save layout preferences.
-- [ ] Support workspace-specific layouts.
+- [x] Introduce compact, comfortable, and spacious density modes.
+- [x] Save layout preferences.
+- [x] Support workspace-specific layouts.
 - [ ] Improve keyboard navigation and shortcuts.
-- [ ] Create a polished command palette with contextual actions and search.
+- [x] Create a polished command palette with contextual actions and search.
 ### Helios companion
 - [ ] Improve the floating companion.
 - [ ] Create subtle, distinctive visual states for idle, listening, thinking, speaking, working, waiting, success, and error.
@@ -240,53 +249,53 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Support reduced motion and browser zoom.
 - [ ] Run automated accessibility scans and manual interaction tests.
 ## 6. Time Machine and historical exploration
-- [ ] Browse activity by date, project, mission, agent, and event type.
+- [x] Browse activity by date, project, mission, agent, and event type.
 - [ ] Explore previous project states and decisions.
 - [ ] Inspect file changes and agent contributions.
-- [ ] Compare changes between dates.
-- [ ] Connect timeline events to original sources.
+- [x] Compare changes between dates.
+- [x] Connect timeline events to original sources.
 - [ ] Support historical summaries.
 - [ ] Add useful checkpoints and previews.
 - [ ] Provide safe restoration workflows with explicit confirmation and preserved originals.
 - [ ] Never silently overwrite files or user work.
 - [ ] Clearly distinguish recoverable history from information that is unavailable.
-- [ ] Ensure invisible chats leave no historical records.
+- [x] Ensure invisible chats leave no historical records.
 ## 7. Universal Life Search
-- [ ] Search notes, conversations, projects, files, missions, decisions, people, schedules, agent activity, and other authorized sources.
+- [x] Search notes, conversations, projects, files, missions, decisions, people, schedules, agent activity, and other authorized sources.
 - [ ] Combine keyword, structured, and semantic search where appropriate.
 - [ ] Support natural-language questions.
 - [ ] Add filters by date, type, person, project, sensitivity, and source.
-- [ ] Provide useful snippets and citations.
-- [ ] Highlight matching information.
-- [ ] Support keyboard-first interaction.
-- [ ] Return results quickly, even with large datasets.
+- [x] Provide useful snippets and citations.
+- [x] Highlight matching information.
+- [x] Support keyboard-first interaction.
+- [x] Return results quickly, even with large datasets.
 - [ ] Respect sensitivity boundaries before retrieval and model processing.
-- [ ] Never include invisible chats.
-- [ ] Avoid sending local-only data to cloud providers.
+- [x] Never include invisible chats.
+- [x] Avoid sending local-only data to cloud providers.
 ## 8. Meeting intelligence
-- [ ] Prepare meeting briefs from permitted context.
-- [ ] Surface relevant people, previous decisions, outstanding commitments, and files.
-- [ ] Create editable agendas.
+- [x] Prepare meeting briefs from permitted context.
+- [x] Surface relevant people, previous decisions, outstanding commitments, and files.
+- [x] Create editable agendas.
 - [ ] Support optional, explicitly authorized transcription using local speech processing where available.
 - [ ] Make recording status clearly visible.
 - [ ] Support required consent and privacy controls.
-- [ ] Generate summaries and action items.
-- [ ] Extract decisions, deadlines, and follow-ups.
-- [ ] Connect meeting outcomes to missions and projects.
-- [ ] Allow review before creating external communications or calendar changes.
-- [ ] Never send messages automatically without authorization.
+- [x] Generate summaries and action items.
+- [x] Extract decisions, deadlines, and follow-ups.
+- [x] Connect meeting outcomes to missions and projects.
+- [x] Allow review before creating external communications or calendar changes.
+- [x] Never send messages automatically without authorization.
 ## 9. Personal simulation and scenario planning
-- [ ] Explore hypothetical schedules.
-- [ ] Simulate workload and capacity.
-- [ ] Compare project timelines.
-- [ ] Evaluate deadline changes and competing priorities.
-- [ ] Explore read-only financial scenarios.
-- [ ] Support adjustable assumptions.
-- [ ] Display comparisons, charts, uncertainty, and tradeoffs.
-- [ ] Save and compare scenarios.
-- [ ] Clearly distinguish hypothetical outcomes from actual data.
-- [ ] Never execute financial transactions, purchases, trades, or transfers.
-- [ ] Keep sensitive scenarios local.
+- [x] Explore hypothetical schedules.
+- [x] Simulate workload and capacity.
+- [x] Compare project timelines.
+- [x] Evaluate deadline changes and competing priorities.
+- [x] Explore read-only financial scenarios.
+- [x] Support adjustable assumptions.
+- [x] Display comparisons, charts, uncertainty, and tradeoffs.
+- [x] Save and compare scenarios.
+- [x] Clearly distinguish hypothetical outcomes from actual data.
+- [x] Never execute financial transactions, purchases, trades, or transfers.
+- [x] Keep sensitive scenarios local.
 ## 10. Cross-device continuity
 - [ ] Allow authorized devices to resume work smoothly.
 - [ ] Preserve permitted workspace state, drafts, selected projects, mission progress, and reading positions.
@@ -300,15 +309,15 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Never synchronize invisible chats or expose private data through notifications.
 ## 11. Proactive monitoring
 - [ ] Monitor selected projects, deadlines, scheduled jobs, services, backups, connectors, and other authorized resources.
-- [ ] Detect meaningful changes and failures.
-- [ ] Support custom rules and thresholds.
+- [x] Detect meaningful changes and failures.
+- [x] Support custom rules and thresholds.
 - [ ] Include quiet hours, notification priorities, cooldowns, and deduplication.
-- [ ] Explain why an alert was triggered.
-- [ ] Include evidence and suggested next actions.
-- [ ] Allow snoozing, muting, acknowledging, and resolving alerts.
-- [ ] Provide monitoring history.
-- [ ] Avoid notification fatigue.
-- [ ] Never introduce unauthorized external actions.
+- [x] Explain why an alert was triggered.
+- [x] Include evidence and suggested next actions.
+- [x] Allow snoozing, muting, acknowledging, and resolving alerts.
+- [x] Provide monitoring history.
+- [x] Avoid notification fatigue.
+- [x] Never introduce unauthorized external actions.
 ## 12. Rust optimization and performance engineering
 - [ ] Large Git diff and repository history processing.
 - [ ] Document indexing and retrieval.
@@ -332,7 +341,7 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Memory consumption.
 - [ ] Rendering performance.
 - [ ] Large list virtualization.
-- [ ] Lazy loading.
+- [x] Lazy loading.
 - [ ] Asset caching.
 - [ ] Background CPU usage.
 - [ ] Battery efficiency.
@@ -347,7 +356,7 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 - [ ] Regression testing.
 - [ ] Dependency maintenance recommendations.
 - [ ] Backup integrity diagnostics.
-- [ ] Restore verification fixtures.
+- [x] Restore verification fixtures.
 - [ ] Failure recovery.
 - [ ] Crash reporting with sensitive information removed.
 - [ ] Health monitoring.

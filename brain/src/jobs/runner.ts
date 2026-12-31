@@ -10,6 +10,7 @@ import { launchSpec, selectedModel, parseEvent, notInstalled, AGENT_USERS, type 
 import { foldJobs, type JobRecord } from './store.ts';
 import { localDay, localClock } from '../dates.ts';
 import { overlappingPath, relativeEdit, workspacePath, workspaceScope } from './coordination.ts';
+import type { LocalEndpoint } from '../omlx.ts';
 
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 type Execution = NonNullable<HeliosEvent['execution']>;
@@ -28,7 +29,7 @@ export interface JobEnd { outcome: 'done' | 'fail' | 'cancel'; detail?: string; 
 export interface RunnerDeps {
   log: EventLog; agents: Pick<Agents, 'get' | 'load'>;
   caps: { capped(t: 'claude' | 'codex'): boolean; hit(t: 'claude' | 'codex', resetsAt?: string): void };
-  jobsDir: string; url: string; mcp: McpCommand; localUrl?: (role: 'general' | 'coder') => string | null;
+  jobsDir: string; url: string; mcp: McpCommand; localEndpoint?: (role: 'general' | 'coder') => LocalEndpoint | null;
   spawn?: Spawn; exec?: (argv: string[]) => Promise<void>;
   claudeToken?: () => Promise<string | null>; // .env's long-lived subscription token, if Daniel set one
   guard?: string[]; // folders the agents read (job configs, the MCP server): each must be Daniel's and writable only by him
@@ -166,6 +167,9 @@ export function createRunner(d: RunnerDeps) {
         r.phase = 'starting';
       }
       await event(r, { outcome: 'run', tool: t, model: selectedModel(r.agent, t), proj: r.proj, needs: r.needs });
+      const endpoint = t === 'local-coder' || t === 'local-general' ? d.localEndpoint?.(t === 'local-coder' ? 'coder' : 'general') : undefined;
+      // Job prompts can grow to include private workspace files and tool results.
+      if (endpoint && typeof endpoint !== 'string') return finish(r, 'fail', 'Background jobs need a loaded llama.cpp model for this role because they may read private data.');
       // /Users/Shared is world-writable: a folder an agent user created first could swap the MCP gatekeeper or job configs.
       for (const dir of [...(d.guard ?? []), d.jobsDir]) {
         const s = await lstat(dir).catch(() => null);
@@ -177,7 +181,7 @@ export function createRunner(d: RunnerDeps) {
       const jobDir = join(d.jobsDir, `${r.id}-${randomUUID().slice(0, 8)}`); // Resume gets a fresh launch directory.
       // An unreadable .env leaves Claude to its own saved login.
       if (t === 'claude') secret = await d.claudeToken?.().catch(() => null) ?? null;
-      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: d.localUrl?.(t === 'local-coder' ? 'coder' : 'general'), user: r.user, claudeToken: secret, watch: r.watch });
+      const spec = launchSpec(r.agent, t, r.task, { jobDir, token, url: d.url, mcp: d.mcp, localUrl: endpoint, user: r.user, claudeToken: secret, watch: r.watch });
       // Job configs hold no secrets; helios-agent must be able to read them, so they live outside Daniel's home.
       await mkdir(d.jobsDir, { recursive: true, mode: 0o755 });
       await mkdir(jobDir, { mode: 0o755 }); // never a folder that already exists

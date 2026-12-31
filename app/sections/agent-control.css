@@ -1,4 +1,4 @@
-.sec-agents.view-control .ac-content { display:grid; gap:var(--gap); max-width:1200px; margin-inline:auto; }
+.sec-agents.view-control .ac-content { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap); max-width:1200px; margin-inline:auto; }
 .sec-agents.view-control .ac-content h2 { margin:0; font-size:var(--t-lg); font-weight:600; }
 .sec-agents.view-control .ac-content h3 { margin:18px 0 6px; font-size:var(--t-body); font-weight:600; }
 .sec-agents.view-control .ac-secondary,

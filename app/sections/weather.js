@@ -262,7 +262,7 @@
     const path = 'M' + D.curve.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L');
     const ticks = D.pts.map((p, i) => i === 0 ? `<span class="wxs-tick now" style="left:${X0 / 10 + 1}%">Now</span>` :
       `<span class="wxs-tick" style="left:${(X0 + (p.at - D.t0) / D.span * XW) / 10}%">${hour(at(p.at, c.tz))}</span>`).join('');
-    return `<div class="wxs-stage" data-wx-phase="${F.phase}" data-wx-fall="${F.fall}"${F.cloud ? ' data-wx-cloud' : ''} role="img" tabindex="0" aria-label="${esc(F.aria)}"${h.ai(summary(c), 'metric')}>` +
+    return `<div class="wxs-stage" data-wx-phase="${F.phase}" data-wxs-fall="${F.fall}"${F.cloud ? ' data-wx-cloud' : ''} role="img" tabindex="0" aria-label="${esc(F.aria)}"${h.ai(summary(c), 'metric')}>` +
       `<div class="wxs-stars">${STARS}</div><i class="wxs-band"></i><i class="wxs-disc wxs-sun" style="${F.sun}"></i><i class="wxs-disc wxs-moon" style="${F.moon}"></i>` +
       `<i class="wxs-cloud" style="--cx:44%"></i><i class="wxs-cloud" style="--cx:12%"></i><div class="wxs-fall">${DROPS}</div>` +
       `<svg class="wxs-land" viewBox="0 0 1000 1000" preserveAspectRatio="none"><polygon class="wxs-far" points="0,640 70,600 150,630 240,560 330,610 420,575 510,630 600,585 690,540 780,600 870,570 940,615 1000,590 1000,1000 0,1000"/>` +

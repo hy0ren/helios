@@ -106,6 +106,19 @@ test('/model add sends the repo, file, role and name, and shows the brain’s re
   await runCommand('/model add owner/x', c); assert.equal(said.at(-1)![1], 'error'); assert.equal(bodies.length, 2);
 });
 
+test('/model omlx discovers reported models and adds one without changing the active role', async () => {
+  const calls: unknown[] = [], endpoint = 'http://127.0.0.1:8000';
+  const { c, said } = context({
+    discoverOmlx: async (baseUrl: string) => { calls.push(baseUrl); return { models: [{ id: 'owner/flash', ctx: 65536 }, { id: 'owner/small' }] }; },
+    addModel: async (body: object) => { calls.push(body); return { id: 'flash-coder', name: 'Flash coder' }; },
+  });
+  await runCommand('/model omlx list', c);
+  assert.match(said.at(-1)![0], /owner\/flash[\s\S]*owner\/small/);
+  await runCommand('/model omlx add default owner/flash coder 65536 Flash coder', c);
+  assert.deepEqual(calls, [endpoint, { runtime: 'omlx', baseUrl: endpoint, modelId: 'owner/flash', role: 'coder', ctx: 65536, name: 'Flash coder' }]);
+  assert.match(said.at(-1)![0], /Added Flash coder.*\/model local flash-coder/);
+});
+
 test('/model antigravity and /model gemini select Antigravity and save Gemini model choices', async () => {
   const chosen: any[] = [], configs: any[] = [];
   const { c, said } = context({

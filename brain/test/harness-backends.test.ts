@@ -39,14 +39,16 @@ const permissions = { check: async (tool: Tool) => tool.risk === 'read' ? 'allow
 
 const fakeFree = (base: string, signal = new AbortController().signal) => ({ stream: <T, R>(attempt: (e: any) => AsyncGenerator<T, R>, picked?: (n: string) => void | Promise<void>) => (async function* () { const it = attempt({ name: 'Groq', base, model: 'm', account: 'a', key: 'k', signal }), first = await it.next(); await picked?.('Groq'); if (first.done) return first.value; yield first.value; return yield* it; })() });
 
-async function fixture(t: any, o: { url?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; freeSignal?: AbortSignal; coderOnly?: boolean; capabilities?: any }) {
+async function fixture(t: any, o: { url?: string; omlx?: string; tools: Tool[]; claude?: any; codex?: any; capped?: boolean; context?: boolean; free?: string; freeSignal?: AbortSignal; coderOnly?: boolean; capabilities?: any }) {
   const dir = await mkdtemp(join(tmpdir(), 'harness-backends-'));
   const vault = new Vault(join(dir, 'vault')); await vault.ensureLayout();
   const hits: string[] = [];
   const caps = { capped: () => !!o.capped, hit: (target: string) => { hits.push(target); } };
   const harness = await createHarness({ vault, index: new Index(':memory:'), log: new EventLog(vault), dataDir: dir,
     runTool: createDispatcher({ tools: o.tools, permissions }),
-    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null }, ...(o.free ? { free: fakeFree(o.free, o.freeSignal) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.capabilities ? { capabilities: o.capabilities } : {}), ...(o.context ? { context: createContext({ vault }) } : {}) }) });
+    backendFactory: createBackendFactory({ models: { url: (role: string) => o.coderOnly && role !== 'coder' ? null : o.url ?? null,
+      ...(o.omlx ? { endpoint: (_role: string, _id?: string, opts?: { llamaOnly?: boolean }) => opts?.llamaOnly ? o.url ?? null : { runtime: 'omlx' as const, baseUrl: o.omlx!, modelId: 'studio/deepseek', key: async () => null } } : {}) },
+      ...(o.free ? { free: fakeFree(o.free, o.freeSignal) } : {}), caps, tools: o.tools, internet: async () => true, claude: o.claude, codex: o.codex, ...(o.capabilities ? { capabilities: o.capabilities } : {}), ...(o.context ? { context: createContext({ vault }) } : {}) }) });
   t.after(async () => { await harness.close(); await rm(dir, { recursive: true, force: true }); });
   return { dir, harness, hits, vault };
 }
@@ -318,6 +320,40 @@ test('local tool round trip: fragmented arguments and split UTF-8 become call, r
   assert.ok(seen[0].tools.some((x: any) => x.function.name === 'read_file'));
 });
 
+test('oMLX project turns keep the model ID, thinking and tool history, and switch to llama for private results', async t => {
+  const seen: any[] = [], llama: any[] = [], calls: unknown[] = [];
+  const step = (id: string, name: string, reasoning: string) => sse([delta({ reasoning_content: reasoning,
+    tool_calls: [{ index: 0, id, function: { name, arguments: '{}' } }] }), { choices: [], usage: { prompt_tokens: 3, completion_tokens: 2 } }]);
+  const omlx = await fakeModel(t, [[step('one', 'public_read', 'check first')], [step('two', 'private_read', 'check again')]], seen);
+  const url = await fakeModel(t, [[sse([delta({ content: 'Completed locally' })])]], llama);
+  const f = await fixture(t, { url, omlx, tools: [fakeTool('public_read', 'read', { output: 'PUBLIC_FIXTURE' }, calls), fakeTool('private_read', 'read', { output: 'PRIVATE_FIXTURE', sensitivity: 'local' }, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default', thinking: false });
+  await f.harness.send(id, 'Read the details');
+  const events = await settle(f.harness, id);
+  assert.equal(events.find((e: any) => e.t === 'done').outcome, 'success');
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every(r => r.model === 'studio/deepseek' && r.chat_template_kwargs.enable_thinking === false));
+  assert.equal(seen[1].messages.at(-2).reasoning_content, 'check first');
+  assert.equal(seen[1].messages.at(-1).tool_call_id, 'one');
+  assert.doesNotMatch(JSON.stringify(seen), /PRIVATE_FIXTURE/);
+  assert.equal(llama.length, 1);
+  assert.match(JSON.stringify(llama[0]), /PRIVATE_FIXTURE/);
+  assert.equal(llama[0].model, undefined);
+  assert.equal(llama[0].messages.at(-2).reasoning_content, undefined);
+  assert.equal(f.harness.get(id)?.sensitivity, 'local');
+});
+
+test('a saved project chat classified local cannot send to oMLX', async t => {
+  const seen: unknown[] = [], omlx = await fakeModel(t, [[sse([delta({ content: 'unexpected' })])]], seen);
+  const f = await fixture(t, { omlx, tools: [] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local coder', mode: 'default' });
+  await f.vault.write('System/Sensitivity.md', { id: 'sensitivity', type: 'settings', sensitivity: 'local', source: { kind: 'user', ref: 'fixture' }, folders: { Chats: 'local' } }, '');
+  await f.harness.send(id, 'PRIVATE_HISTORY');
+  const events = await settle(f.harness, id);
+  assert.equal(seen.length, 0);
+  assert.ok(events.some(e => e.t === 'error' && /needs a running llama\.cpp/.test(e.message)));
+});
+
 test('40 executed steps stop the turn with Step limit reached', async t => {
   const url = await fakeModel(t, [[sse([delta({ tool_calls: [{ index: 0, id: 'x', function: { name: 'read_file', arguments: '{}' } }] })])]]);
   const calls: unknown[] = []; const f = await fixture(t, { url, tools: [fakeTool('read_file', 'read', undefined, calls)] });
@@ -325,6 +361,19 @@ test('40 executed steps stop the turn with Step limit reached', async t => {
   const events = await settle(f.harness, id);
   assert.equal(calls.length, 40); assert.ok(events.some((e: any) => e.t === 'error' && e.message === 'Step limit reached'));
   assert.equal(events.find((e: any) => e.t === 'done').outcome, 'error');
+});
+
+test('malformed oMLX tool proposals count against the turn limit without running a tool', async t => {
+  const seen: unknown[] = [], calls: unknown[] = [];
+  const invalid = sse([delta({ tool_calls: [{ index: 0, id: 'invalid', function: { name: 'read_file', arguments: '{' } }] })]);
+  const omlx = await fakeModel(t, [...Array.from({ length: 41 }, () => [invalid]), [sse([delta({ content: 'unexpected' })])]], seen);
+  const f = await fixture(t, { omlx, tools: [fakeTool('read_file', 'read', undefined, calls)] });
+  const { id } = await f.harness.create({ cwd: f.dir, backend: 'Local general', mode: 'default' });
+  await f.harness.send(id, 'Read the file');
+  const events = await settle(f.harness, id);
+  assert.equal(calls.length, 0);
+  assert.equal(seen.length, 41);
+  assert.ok(events.some(e => e.t === 'error' && e.message === 'Step limit reached'));
 });
 
 test('cloud proposals run through Helios: tool calls map to events and a write waits for Daniel', async t => {

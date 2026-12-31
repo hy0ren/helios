@@ -140,11 +140,19 @@ Health data reaches the Studio by push from the phone; it stays local-only (Pill
 
 ## Models from chat
 In the chat panel's model menu (or the CLI's `/model`) you choose the Claude model (Opus, Sonnet, Haiku or a full
-name), the Codex model, and the local model; the choices are saved in `System/Models.md`. There is one local
-model, Qwen3.8 Flash Next, and the app shows it by that name. Older sessions and agents set to Local coder, and the CLI's `/model local`, run on it too. A saved list from before Dec 4 loses the retired Helios Coder when the brain starts; its weights stay in `~/Helios/Models` until you delete them. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
+name), the Codex model, and the local model. Choices are saved in `System/Models.md`. Qwen3.8 Flash Next is the default
+llama.cpp model and serves the coder role when there is no separate coder. **Add a local model…** (or `/model add <repo> <file> <general|coder> [name]`) pins the Hugging Face
 commit and downloads the GGUF to `~/Helios/Models` in the background. It needs the Hugging Face CLI (`hf`) on the
 brain's PATH (Homebrew's bin or `~/.local/bin`), and enough disk for the weights; gated repos also need `hf auth login`.
 Check on the Studio: Codex accepts `-m <model>` and `-c model_reasoning_effort="high"` (not verified on the MacBook).
+
+For oMLX, open **Command → Local models → Add oMLX model**. Enter the running server's HTTP loopback address, find its models, choose the reported ID, then set a name, role and context size. Use **Connect** and **Disconnect** to enable routing in Helios. A ready row means the server's catalog lists the model. oMLX controls its process, model downloads, weights in memory and disk cache. In the model picker or **Settings → Models**, select the entry for its general or coder role.
+
+In the CLI, use `/model omlx list [address]` to discover models and `/model omlx add <address|default> <model-id> <general|coder> <context> [name]` to register one. Use `/model local <id>` with the Helios ID printed by the add command to select and connect it.
+
+For an authenticated server at `http://127.0.0.1:8000`, put `OMLX_API_KEY=<key>` in Helios's `.env`. Other loopback origins use `OMLX_API_KEY_IPV4_<port>` or `OMLX_API_KEY_IPV6_<port>`. The brain reads the key for the exact origin and only sends it in the Bearer header.
+
+oMLX can answer regular chat and project windows with shareable context. Private notes, raw Gmail and calendar data, the daily briefing and local background jobs require llama.cpp. Invisible chats are blocked on oMLX because its per-request native cache control leaves other potential server-side writes outside its scope. [oMLX cache controls](https://github.com/jundot/omlx/blob/v0.8.9/docs/admin-api.md#status-and-logs)
 
 ## Agent users (before any agent or background team run)
 Agents never run as you. Once, on the Studio, from your own account:

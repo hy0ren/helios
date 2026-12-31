@@ -210,7 +210,8 @@ You don’t have to set everything up at once. Each row works without the ones b
 | Nothing | The whole app on sample data |
 | The `claude` or `codex` command, signed in | Chat, project chats, `/debate` and the terminal client |
 | `llama-server` and a local model | Private notes, the morning briefing, email summaries and answers when you’re offline |
-| A Google sign-in | Your calendar and documents. Email also needs the local model |
+| An existing oMLX server | On-device chat and project windows with shareable context |
+| A Google sign-in | Your calendar and documents. Email also needs a llama.cpp model |
 | Tailscale | Helios on your phone, with a passkey and alerts |
 | Whisper and Kokoro, or Voicebox | Dictation and spoken replies, processed on your Mac |
 
@@ -220,7 +221,7 @@ You don’t have to set everything up at once. Each row works without the ones b
 
 | For | Works with |
 | --- | --- |
-| Chat | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp |
+| Chat | Claude, Codex, Antigravity, Groq, Gemini, OpenRouter, llama.cpp, oMLX |
 | Code | Claude, Codex, Cursor, OpenCode, Hermes, Antigravity |
 | Code review | GitHub, GitLab, Bitbucket |
 | Every day | Google Calendar, Gmail, Google Drive, Apple Contacts, Apple Notes, Apple Reminders, Todoist, iMessage |
@@ -244,7 +245,7 @@ Helios has no subscription of its own. It uses the Claude and ChatGPT plans you 
 <details>
 <summary><b>What kind of Mac do I need?</b></summary>
 
-With cloud models, one that runs macOS and Node.js 24. A local model needs memory to match its size: the default is a 111 GB download, and you can pick a smaller GGUF model from Hugging Face inside the app.
+With cloud models, one that runs macOS and Node.js 24. Local model memory depends on the weights and context size. The default GGUF is a 111 GB download, and you can pick a smaller GGUF or connect an existing oMLX server from the app. See [local model setup](ops/README.md#models-from-chat).
 
 </details>
 

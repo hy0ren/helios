@@ -56,6 +56,26 @@ test('conflicts and stale memories are withheld until reviewed, including pinned
   assert.equal((await later.recall('meeting', false)).length, 1);
 });
 
+test('expired, turned-off and duplicate memories: never used, never a conflict, and pointed out', async t => {
+  const { vault, memory } = await fixture(t), today = new Date().toLocaleDateString('en-CA'), text = 'I take the early train to the lab on Mondays';
+  await assert.rejects(memory.update({ ...add('Trip', 'x'), until: '2020-01-01' }), /later date/);
+  await assert.rejects(memory.update({ ...add('Trip', 'x'), until: '2099-99-99' }), /later date/);
+  const [trip] = await memory.update({ ...add('Trip', 'Staying in Lisbon'), until: today });
+  assert.equal((await memory.recall('trip', true)).length, 1, 'the last day still counts');
+  const later = createMemory(vault, () => Date.now() + 2 * 86400000);
+  assert.equal((await later.list())[0].expired, true); assert.deepEqual(await later.recall('trip', true), []);
+  assert.equal((await later.update(add('Trip', 'Staying in Porto'))).some(m => m.conflict), false);
+  const kept = (await memory.update({ ...change(trip, 'edit'), topic: 'Trip', text: 'Staying in Lisbon', until: '' })).find(m => m.id === trip.id)!;
+  assert.equal(kept.until, ''); assert.equal(kept.conflict, true);
+  const off = (await memory.update(change(kept, 'use'))).find(m => m.id === trip.id)!;
+  assert.equal(off.off, true); assert.equal((await memory.recall('trip', true))[0].text, 'Staying in Porto');
+  await memory.update(add('Commute', text));
+  const all = await memory.update(add('Mondays', text + ' usually')); assert.equal(all.find(m => m.topic === 'Commute')!.duplicate, 'Mondays');
+  assert.equal((await memory.recall('commute', true)).length, 1, 'a duplicate still works');
+  const old = createMemory(vault, () => Date.now() + 200 * 86400000), stale = (await old.list()).find(m => m.topic === 'Commute')!; assert.equal(stale.stale, true);
+  const fresh = (await old.update(change(stale, 'confirm'))).find(m => m.id === stale.id)!; assert.equal(fresh.stale, false); assert.equal(fresh.text, text);
+});
+
 test('memory honors stricter folder rules and never promotes chat-derived preferences to cloud', async t => {
   const { vault, memory } = await fixture(t);
   await memory.update(add('Writing', 'Use short sentences', true));

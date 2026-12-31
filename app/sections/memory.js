@@ -11,14 +11,17 @@
   const SHARE = 'Use with Claude and Codex', isSuggestion = m => !!m?.id.startsWith('suggestion-');
   const date = s => new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
+  const dayOf = s => date(s + 'T12:00:00');
+
   const origin = m => { const original = chat(m.source); return original ? `<a href="#/chats/${esc(m.source)}">${esc(original.title || 'Original chat')}</a>` : m.source === 'settings' ? 'Settings' : 'Past chat'; };
   const audience = m => m.claudeCodex ? 'Local, Claude and Codex' : m.sensitivity === 'cloud' ? 'Local and cloud' : 'Local only';
   const cloudBox = (label, on, s) => `<label class="mem-cloud"><ui-checkbox aria-label="${label}${s ? ': ' + esc(s.topic) : ''}"${on ? ' default-checked' : ''}${s ? ` data-memory-share="${esc(s.id)}"` : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>${label}</label>`;
 
   function row(m) {
-    const flags = (m.pinned ? h.icon('pin', 's14') : '') + (m.conflict ? h.pill('Conflicting answers', 'need') : '') + (m.stale ? h.pill('Review due', 'warn') : '');
-    const detail = `<span class="mem-value">${esc(m.text)}</span><span class="mem-meta">${audience(m)} · ${origin(m)} · ${date(m.created)}${date(m.updated) !== date(m.created) ? ' · Updated ' + date(m.updated) : ''}</span>`;
+    const flags = (m.pinned ? h.icon('pin', 's14') : '') + (m.conflict ? h.pill('Conflicting answers', 'need') : '') + (m.expired ? h.pill('Expired', 'warn') : m.stale ? h.pill('Review due', 'warn') : '') + (m.off ? h.pill('Not used') : '') + (m.duplicate ? h.pill('Repeats ' + esc(m.duplicate), 'warn') : '');
+    const detail = `<span class="mem-value">${esc(m.text)}</span><span class="mem-meta">${audience(m)} · ${origin(m)} · ${date(m.created)}${m.reviewed ? ' · You confirmed it ' + date(m.reviewed) : ' · Never confirmed'}${m.until ? ' · Until ' + dayOf(m.until) : ''}</span>`;
     return h.lrow(`${esc(m.topic)} ${flags}`, detail, action(m.pinned ? 'Unpin' : 'Pin', 'pin', m, 'ghost') +
+      (m.stale && !m.expired ? action('Still right', 'confirm-fact', m) : '') + action(m.off ? 'Use again' : 'Don’t use', 'use', m, 'ghost') +
       action('Edit', 'edit', m) + action('Forget', 'forget', m, 'ghost'), { cls: 'mem-row' });
   }
   function suggestionRow(s, ticked) {
@@ -33,6 +36,7 @@
     return h.group(suggested ? 'Edit suggestion' : m ? 'Edit memory' : 'New memory', `<form class="mem-editor">
       <label>Topic<input class="input" name="topic" autocomplete="off" spellcheck="false" required maxlength="80" value="${esc(m?.topic || '')}" placeholder="Meeting times"></label>
       <label>What to remember<textarea class="input" name="text" autocomplete="off" spellcheck="false" required maxlength="1000" rows="4" placeholder="I prefer afternoon meetings.">${esc(text)}</textarea></label>
+      <label>Stop using after (optional)<input class="input" type="date" name="until" min="${new Date().toLocaleDateString('en-CA')}" value="${esc(m?.until && !m.expired ? m.until : '')}"></label>
       ${allow ? cloudBox(share ? SHARE : 'Allow cloud models', suggested ? ticked : !!m) : ''}
       <p>${!allow ? 'Local models only. This memory stays on the Studio.' : share ? 'Claude and Codex can receive this memory while its chat stays shareable. Other cloud models never do.' : 'Cloud models can receive this memory when it matches a chat or is pinned. Keep private details local.'}</p>
       <div class="mem-actions">${action('Cancel', 'cancel')}<button type="submit" class="btn btn-primary">Save memory</button></div>
@@ -50,12 +54,12 @@
     function filter() {
       const term = query.trim().toLowerCase();
       const matches = items.filter(m => m.topic.toLowerCase().includes(term) || m.text.toLowerCase().includes(term));
-      const review = matches.filter(m => m.stale || m.conflict);
-      const current = matches.filter(m => !m.stale && !m.conflict);
+      const due = m => m.stale || m.conflict || m.expired || m.duplicate, review = matches.filter(due);
+      const current = matches.filter(m => !due(m));
       root.querySelector('.mem-count').textContent = term ? matches.length + ' of ' + items.length : items.length + ' saved';
       root.querySelector('.mem-results').innerHTML = matches.length
         ? current.map(row).join('') + (review.length ? h.group('Needs review', review.map(row).join(''), {
-          sub: 'Helios skips conflicting answers and memories older than 180 days. Edit and save to confirm, or forget outdated entries.' }) : '')
+          sub: 'Helios skips expired and conflicting memories, and any you haven’t confirmed in 180 days.' }) : '')
         : h.lrow('No matching memories', 'Try another topic or phrase.', action('Clear search', 'clear'), { cls: 'mem-row' });
     }
     function review() {
@@ -148,7 +152,7 @@
     root.addEventListener('submit', e => {
       e.preventDefault();
       const form = e.target, check = form.querySelector('ui-checkbox');
-      save(isSuggestion(editing) ? 'accept' : editing ? 'edit' : 'add', editing, { topic: form.elements.topic.value, text: form.elements.text.value,
+      save(isSuggestion(editing) ? 'accept' : editing ? 'edit' : 'add', editing, { topic: form.elements.topic.value, text: form.elements.text.value, until: form.elements.until.value,
         cloud: check?.checked === true, ...(from ? { chatId: from.id } : {}) });
     });
     root.addEventListener('checkedchange', async e => {
@@ -165,7 +169,8 @@
       const item = [...suggested, ...items].find(m => m.id === button.dataset.item);
       switch (button.dataset.memoryAction) {
         case 'add': case 'edit': edit(item); break;
-        case 'pin': case 'dismiss': save(button.dataset.memoryAction, item); break;
+        case 'confirm-fact': save('confirm', item); break;
+        case 'pin': case 'use': case 'dismiss': save(button.dataset.memoryAction, item); break;
         case 'accept': save('accept', item, { topic: item.topic, text: item.text, cloud: ticked.has(item.id) }); break;
         case 'clear': clearSearch(); break;
         case 'cancel': draw(editing?.id || 'add'); break;

@@ -23,6 +23,13 @@ import { createOvernight } from './jobs/overnight.ts';
 import { fetchPage } from './page-fetch.ts';
 import { createWatchAsk, watchAgents } from './watch-ask.ts';
 import { createWatches } from './watches.ts';
+import { createAttention } from './attention.ts';
+import { HttpError } from './auth.ts';
+import { createMapFixes } from './map-fixes.ts';
+import { createMeetings } from './meetings.ts';
+import { createScenarios } from './scenarios.ts';
+import { createMissions } from './missions.ts';
+import { backupStatus } from './backup-status.ts';
 import { createRunner } from './jobs/runner.ts';
 import { createTeamRuns, type TeamRuns } from './jobs/team-run.ts';
 import { createComms, type Comms } from './comms.ts';
@@ -42,6 +49,7 @@ import { randomBytes } from 'node:crypto';
 import { startServer } from './server.ts';
 import { Knowledge } from './knowledge.ts';
 import { ModelManager } from './models.ts';
+import { LLAMA_REQUIRED } from './omlx.ts';
 import { Caps } from './caps.ts';
 import { createGround } from './ground.ts';
 import { createDeck } from './debate-files.ts';
@@ -151,7 +159,6 @@ const version = build?.version ?? 'unavailable';
 let checkingRelease: ReturnType<typeof releaseStatus> | undefined;
 const releases = () => checkingRelease ??= releaseStatus(build,undefined,appDir).finally(() => { checkingRelease = undefined; });
 const appDir = installed?.appDir ?? fileURLToPath(new URL('../../app/dist', import.meta.url));
-const models = await ModelManager.create(vault, log);
 const knowledge = await Knowledge.create(vault);
 const caps = new Caps(config.dataDir);
 const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl: process.env.HELIOS_TTS_URL, voicebox: process.env.HELIOS_VOICEBOX_PROFILE ? { profile: process.env.HELIOS_VOICEBOX_PROFILE, engine: process.env.HELIOS_VOICEBOX_ENGINE } : undefined }); // loopback only, enforced by createSpeech
@@ -160,6 +167,11 @@ const speech = createSpeech({ vault, sttUrl: process.env.HELIOS_STT_URL, ttsUrl:
 // ponytail: assumes the repo sits under the owner's home; add an explicit path setting if it ever moves out.
 const repoEnv = fileURLToPath(new URL('../../.env', import.meta.url));
 const secrets = createSecrets({ file: relative(homedir(), repoEnv).startsWith('..') ? join(homedir(), '.env') : repoEnv });
+const models = await ModelManager.create(vault, log, { omlxKey: origin => {
+  if (origin === 'http://127.0.0.1:8000') return secrets.get('OMLX_API_KEY');
+  const url = new URL(origin), family = url.hostname === '[::1]' ? 'IPV6' : 'IPV4';
+  return secrets.get(`OMLX_API_KEY_${family}_${url.port || '80'}`);
+} });
 const connectorsEnabled = process.env.HELIOS_CONNECTORS_DISABLED !== '1';
 // Tests run with connectors off, maybe on a Mac with the agent users set up: that brain leaves them and their shared folder alone.
 const jobsDir = process.env.HELIOS_JOBS_DIR ?? (connectorsEnabled ? '/Users/Shared/Helios/Jobs' : join(config.dataDir, 'jobs'));
@@ -222,9 +234,10 @@ const propose = async (task: string, cwd: string) => {
 let writingGitDraft=false;
 const harness = await createHarness({ vault, index, log, dataDir: config.dataDir, runTool, backendFactory, teams, propose, grants, subs: task.subs,
   checkoutsRoot: join(homedir(), 'Documents', 'GitHub'),
-  writeGitDraft:async(kind,patch,signal)=>{
-    const url=models.url('coder') ?? models.url('general');
-    if(!url)throw Error('Start a local model to generate a Git draft');
+  writeGitDraft:async(kind,patch,signal,sensitivity)=>{
+    const llamaOnly=sensitivity!=='cloud';
+    const url=models.endpoint('coder',undefined,{llamaOnly}) ?? models.endpoint('general',undefined,{llamaOnly});
+    if(!url)throw Error(llamaOnly?LLAMA_REQUIRED:'Start a local model to generate a Git draft');
     if(writingGitDraft)throw Error('Another Git draft is being generated');
     writingGitDraft=true;
     const task={
@@ -364,7 +377,8 @@ const testCli = process.env.HELIOS_TEST_AGENT_CLI;
 const agentControl = await createAgentControl(config.dataDir, log);
 const runner = createRunner({ agentControl, log, agents, caps, jobsDir, url: `http://127.0.0.1:${config.port}`,
   claudeToken: () => secrets.get('claude-code-oauth-token'),
-  mcp: { command: process.execPath, args: ['/Users/Shared/Helios/mcp/bin/helios-mcp.ts'] }, localUrl: role => models.url(role),
+  mcp: { command: process.execPath, args: ['/Users/Shared/Helios/mcp/bin/helios-mcp.ts'] },
+  localEndpoint: role => models.endpoint(role, undefined, { llamaOnly: true }) ?? models.endpoint(role),
   guard: ['/Users/Shared/Helios', '/Users/Shared/Helios/hermes-skills', '/Users/Shared/Helios/mcp', '/Users/Shared/Helios/mcp/bin', '/Users/Shared/Helios/mcp/src', '/Users/Shared/Helios/mcp/src/mcp'],
   ...(testCli ? { spawn: (_cmd: string, _args: string[], opts: object) => spawn(process.execPath, [testCli], { ...opts, cwd: undefined }) }
     : connectorsEnabled ? {} : { spawn: () => { throw Error('No agents with connectors off'); } }) });
@@ -402,7 +416,7 @@ index.onChange(type => { if (type === 'agents' || type === 'tools') hermesSkills
 const watchers = () => agentUser ? watchAgents(agents.list()) : [];
 const watches = createWatches({ vault, log, scheduler, page: fetchPage, ask: createWatchAsk({ agents, runner, caps, models, cwd: join(config.dataDir, 'watches') }),
   runsLocal: id => watchers().find(a => a.id === id)?.local,
-  ready: async w => w === 'internet' ? connectorsEnabled && await realProbe().catch(() => false) : w === 'local' ? !!models.url('general') : !caps.capped(w) });
+  ready: async w => w === 'internet' ? connectorsEnabled && await realProbe().catch(() => false) : w === 'local' ? !!(models.endpoint('general', undefined, { llamaOnly: true }) || models.endpoint('coder', undefined, { llamaOnly: true })) : !caps.capped(w) });
 syncWatches = catchUp => watches.sync(catchUp).catch(e => console.error('helios: watches', (e as NodeJS.ErrnoException).code ?? 'unreadable'));
 if (connectorsEnabled) await syncWatches(true);
 const capsTimer = setInterval(() => {
@@ -438,6 +452,39 @@ const overnight = await createOvernight(config.dataDir, runner, agents, teams, t
   console.error('helios: overnight queue unavailable. Check overnight.json before scheduling work.');
   return undefined;
 });
+// What needs Daniel, worked out from records. Each source is read on its own, so one that fails is named and the rest still show.
+const missionPlans = createMissions(vault, overnight);
+const attention = createAttention({ dir: config.dataDir, log, async data() {
+  const unavailable: string[] = [];
+  const read = async <T>(name: string, fallback: T, fn: () => T | Promise<T>) => { try { return await fn(); } catch { unavailable.push(name); return fallback; } };
+  const tasks = await commitments(vault, index.list('notes')).catch(() => ({ items: [], unavailable: ['Commitments'] }));
+  unavailable.push(...tasks.unavailable);
+  return { unavailable, data: {
+    events: await read('Calendar', [], () => index.list('events') as any[]),
+    missions: await read('Missions', [], async () => { const found = await missionPlans.list(); if (found.unreadable) unavailable.push('Some missions'); return found.missions; }),
+    commitments: tasks.items, projects: await read('Projects', [], () => index.list('projects') as any[]),
+    jobs: await read('Jobs', [], () => (index.list('runs') as any[]).map(r => ({ id: r.key, t: r.x, agent: agents.get(r.id)?.n ?? r.id, out: r.out, updatedAt: r.updatedAt,
+      ...(r.go?.[1] === '#/briefing/watches' ? { watch: true as const } : {}), ...(r.go?.[1] === '#/briefing/overnight' ? { overnight: true as const } : {}) }))),
+    connectors: await read('Connectors', [], () => connectors.records() as any[]), backup: await backupStatus(config.dataDir),
+  } };
+} });
+const mapFixes = createMapFixes(vault);
+const missionList = async () => (await missionPlans.list()).missions;
+const meetings = createMeetings({ vault, events: () => index.list('events') as any[], people: () => index.list('people') as any[], missions: missionList, tasks: () => commitments(vault, index.list('notes')),
+  notes: terms => index.matches(terms, 6),
+  // Only ever a model on this Mac: meeting notes are private.
+  ask: async (prompt, notes, signal) => {
+    const url = models.url('general');
+    if (!url) throw new HttpError(503, 'Load the general local model first. Meeting notes never go to a cloud model.');
+    let text = '';
+    for await (const x of streamLocal(url, [{ role: 'system', content: prompt }, { role: 'user', content: notes }], AbortSignal.any([signal, AbortSignal.timeout(180_000)]), { maxTokens: 3000, extra: { chat_template_kwargs: { enable_thinking: false } } })) {
+      if (x.kind === 'text') text += x.text; else if (x.kind === 'error') throw new Error('No answer');
+    }
+    return text;
+  } });
+const scenarios = createScenarios({ vault, missions: missionList, events: () => index.list('events') as any[] });
+const attentionTimer = setInterval(() => { void attention.tick().catch(() => console.error('helios: alerts could not be checked')); }, 300_000);
+attentionTimer.unref();
 const tickOvernight = () => { void overnight?.tick().catch(() => console.error('helios: overnight scheduling failed')); };
 // The first run waits for the agent API to be listening.
 // Product reorder reminders, five days before a product runs out. Like Herald, off with connectors (tests), so a fresh brain logs no catch-up run.
@@ -449,7 +496,7 @@ const finance = createFinance({ vault, index, benchmark: connectorsEnabled,
 // Push-only routes for the phone: Health Auto Export posts each day's health data here with its ingest token.
 const ingest: Record<string, (body: unknown) => Promise<object>> = { health: body => ingestHealth(vault, body) };
 let server: Awaited<ReturnType<typeof startServer>>;
-try { server = await startServer({ agentControl, overnight, watches: { ...watches, agents: watchers }, config, vault, log, index, policy, appDir, version, build, releases, schedule: () => scheduler.list().map(j => j.id.startsWith('watch-') ? { ...j, name: watches.name(j.id) } : j), codeDir: installed?.codeDir ?? fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, memorySuggestions, notes, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
+try { server = await startServer({ agentControl, attention, meetings, scenarios, mapFixes, overnight, watches: { ...watches, agents: watchers }, config, vault, log, index, policy, appDir, version, build, releases, schedule: () => scheduler.list().map(j => j.id.startsWith('watch-') ? { ...j, name: watches.name(j.id) } : j), codeDir: installed?.codeDir ?? fileURLToPath(new URL('.', import.meta.url)), lifecycle, models, caps, capabilities, chat, speech, instructions, memory, memorySuggestions, notes, keys: () => keyStatus(secrets), voice, studio, knowledge, harness, teamRuns, connectors, weather, google, gmail, gcal, plaid, romantic: createRomantic(vault), finance, markets, live, research, marketMood, realEstate, strava, etsy, projects: { create: b => createProject(vault, b), patch: (id, b) => patchProject(vault, id, b), trash: id => trashProject(vault, id) }, wellness: { view: () => wellnessView(vault), check: b => checkRoutine(vault, localDay(), b as never), mood: b => setMood(vault, localDay(), b as never) }, ingestAuth: createIngestAuth({ dataDir: config.dataDir }), ingest, professional: { view: () => professionalView(vault), importLinkedIn: zip => importLinkedIn({ vault, index }, zip) }, peopleQueue, agents, city, runner, comms, windows, approvals, push, hub,
   restart: () => { void restart().catch(() => { console.error('helios: restart failed'); process.exit(1); }); },
   ...(agentUser ? { setupCode: randomBytes(6).toString('base64url').toUpperCase().replace(/[^A-Z0-9]/g, '7').replace(/^(.{4})/, '$1-') } : {}) }); }
 catch (e) { google?.close(); watcher.close(); await connectors.close(); await gmail?.close(); connectorCache.close(); await models.close(); throw e; }
@@ -461,7 +508,7 @@ const { url } = server;
 let stopping = false;
 const stop = async () => {
   if (stopping) return;
-  stopping = true; watcher.close(); clearInterval(capsTimer); clearInterval(overnightTimer); await capabilities.close(); await mcpTools.close();
+  stopping = true; watcher.close(); clearInterval(capsTimer); clearInterval(attentionTimer); clearInterval(overnightTimer); await capabilities.close(); await mcpTools.close();
   await scheduler.close();
   await watches.close();
   await stopWorktreeActions();

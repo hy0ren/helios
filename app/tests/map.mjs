@@ -62,7 +62,7 @@ try {
   const focus = about.getByRole('button', { name: 'Focus' }); assert.equal(await focus.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Focus');
   await status.getByText('Showing 5 notes within two steps of Print shop.').waitFor(); await page.keyboard.press('Enter'); assert.equal(await focus.getAttribute('aria-pressed'), 'false');
-  for (let i = 0; i < 2; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
   await page.keyboard.press('Enter'); await heading('Fabric prices').waitFor(); assert.deepEqual(await names('Cites'), ['Print shop']);
   // Filters leave the details whole.
   await main.getByRole('checkbox', { name: 'People' }).click(); await status.getByText('Showing 500 of 625 connected notes.').waitFor();
@@ -86,6 +86,13 @@ try {
     await choose(text, title); await about.getByRole('button', { name: 'Open' }).click(); await page.waitForFunction(([s, p]) => Helios.current.section === s && Helios.current.page === p, [section, id]);
     await go('map', 'all'); await heading(title).waitFor();   // still chosen
   }
+
+  // Corrections: hide a mention, bring it back, connect two notes by hand, and take that away. Focus stays in the details.
+  await choose('fabric', 'Fabric'); await about.getByRole('button', { name: 'Not related: Marcus Lee' }).click(); await about.getByText('Hidden by you').waitFor();
+  assert.deepEqual([await names('Mentions'), await names('Hidden by you')], [['Print shop'], ['Marcus Lee']]); assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Fabric');
+  await about.getByRole('button', { name: 'Show again: Marcus Lee' }).click(); await about.getByRole('button', { name: 'Not related: Marcus Lee' }).waitFor();
+  await about.getByRole('button', { name: 'Connect', exact: true }).click(); await search.fill('alone'); await main.locator('.map-find .map-note').click(); await about.getByText('Added by you').waitFor(); await heading('Fabric').waitFor();
+  await about.getByRole('button', { name: /^Remove: / }).click(); await about.getByText('Added by you').waitFor({ state: 'detached' });
 
   // Nothing here can be handed to a chat, and the address never names a note.
   assert.equal(await main.locator('[data-ai]').count(), 0); assert.doesNotMatch(await main.innerHTML(), /PRIVATE_MAP_TEXT/); assert.match(page.url(), /#\/map\/all$/);

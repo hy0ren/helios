@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 
 // What the CLI said about a finished call: the prompt's tokens (cached ones too) and the model's context window, when it gives one.
-export interface Usage { input: number; window?: number }
+export interface Usage { input: number; window?: number; output?: number }
 export const count = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 // thinking: the model's reasoning as it streams, shown live and never saved.
 export type Delta = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'done'; sessionId?: string; usage?: Usage; truncated?: boolean }   // truncated: the reply hit its length limit

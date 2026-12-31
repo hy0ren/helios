@@ -7,6 +7,7 @@ import { Vault } from '../src/vault.ts';
 import { Index } from '../src/index-db.ts';
 import { EventLog } from '../src/log.ts';
 import { buildMap, linksIn, type MapView } from '../src/map.ts';
+import { createMapFixes } from '../src/map-fixes.ts';
 import { syncNote } from '../src/watch.ts';
 import { projectRecords } from '../src/projects.ts';
 
@@ -139,3 +140,16 @@ test('a note full of brackets and backticks is read quickly', () => {
   for (const text of ['`'.repeat(50_000), '['.repeat(50_000), '[a]('.repeat(20_000), '` `` '.repeat(10_000), '](a(b'.repeat(10_000), '[[a'.repeat(20_000)]) linksIn({ path: 'a.md', fm: {} as never, body: text });
   assert.ok(performance.now() - start < 1500, `took ${Math.round(performance.now() - start)} ms`);
 });
+
+test('corrections hide a wrong mention, join two notes, undo, and live in the vault', () => setup(async ({ vault, index, save }) => {
+  await save('People/Marcus Lee.md', '', person('Marcus Lee')); await save('Knowledge/A.md', 'Lunch with Marcus Lee.'); await save('Knowledge/B.md', '');
+  const fixes = createMapFixes(vault), map = async () => buildMap(index, await fixes.read());
+  const has = (m: MapView, why: string) => m.links.filter(l => l[2] === why).map(l => [m.nodes[l[0]].path, m.nodes[l[1]].path]);
+  assert.deepEqual(has(await map(), 'mentions'), [['Knowledge/A.md', 'People/Marcus Lee.md']]);
+  await fixes.act({ action: 'hide', from: 'People/Marcus Lee.md', to: 'Knowledge/A.md' }); await fixes.act({ action: 'join', from: 'Knowledge/A.md', to: 'Knowledge/B.md' });
+  const m = await map(); assert.deepEqual(has(m, 'mentions'), []); assert.equal(m.hidden.length, 1); assert.deepEqual(has(m, 'added'), [['Knowledge/A.md', 'Knowledge/B.md']]);
+  assert.equal((await vault.read('System/Intelligence/map-corrections.md')).fm.sensitivity, 'local');
+  await fixes.act({ action: 'show', from: 'Knowledge/A.md', to: 'People/Marcus Lee.md' }); await fixes.act({ action: 'part', from: 'Knowledge/B.md', to: 'Knowledge/A.md' });
+  const back = await map(); assert.equal(has(back, 'mentions').length, 1); assert.equal(has(back, 'added').length, 0);
+  await assert.rejects(fixes.act({ action: 'join', from: 'Knowledge/A.md', to: 'Knowledge/Gone.md' }), /gone/); await assert.rejects(fixes.act({ action: 'join', from: '../x.md', to: 'Knowledge/A.md' }));
+}));

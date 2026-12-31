@@ -334,6 +334,9 @@
     { id: 'comms', label: 'Comms', icon: 'comms', def: 'general', tree: [] },
     { id: 'briefing', label: 'Briefings', icon: 'briefing', def: 'today', tree: [
       { id: 'today', label: 'Today', icon: 'sun' },
+      { id: 'alerts', label: 'Needs attention', icon: 'bell' },
+      { id: 'meetings', label: 'Meetings', icon: 'users' },
+      { id: 'scenarios', label: 'What if', icon: 'chart' },
       { id: 'week', label: 'This week', icon: 'calendar' },
       { id: 'year', label: '2026 so far', icon: 'chart' },
       { id: 'weather', label: 'Weather', icon: 'sun' },

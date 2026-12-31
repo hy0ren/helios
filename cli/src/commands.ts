@@ -25,7 +25,9 @@ export interface CommandContext {
   lastReply(): string; send(text: string): Promise<void>;
   copy?: (text: string) => Promise<void>; shell?: (command: string, cwd: string) => Promise<string>;
 }
-export const HELP = 'Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /context, /compact, /resume [id|queue], /status, /init, /copy, /exit. !<command> runs a shell command yourself.';
+const OMLX_DEFAULT = 'http://127.0.0.1:8000';
+const OMLX_USAGE = '/model omlx list [address], /model omlx add <address|default> <model-id> <general|coder> <context> [name]';
+export const HELP = `Commands: /model [claude [opus|sonnet|haiku]|codex [name]|antigravity [gemini-model]|local <id>|general|free|auto], /model add <repo> <file> <general|coder> [name], ${OMLX_USAGE}, /effort <low|medium|high>, /team [name|off|propose <task>|set <role> <model>], /skill <name>, /mode <default|acceptEdits|plan|review|auto|turbo>, /add-dir <path>, /clear, /context, /compact, /resume [id|queue], /status, /init, /copy, /exit. !<command> runs a shell command yourself.`;
 const INIT = 'Read this project (its layout, package files, scripts and any existing README or AGENTS.md) and write HELIOS.md in the project root: what the project is, how to build and test it, its layout, and conventions to follow. Keep it short and factual.';
 
 // User-run shell command: bounded output, never sent to the model.
@@ -52,7 +54,21 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
         if (!arg) {
           const [s, v] = await Promise.all([c.api.get(c.id), c.api.choices()]), name = (id: string) => v.local.find(m => m.id === id)?.name ?? id;
           return c.say(`Model: ${s.backend}\nClaude: ${v.choices.claude}\nCodex: ${v.choices.codex || 'Codex default'}\nAntigravity: ${v.choices.antigravity || 'Antigravity default'}\nLocal: ${name(v.choices.general)}${v.local.some(m => m.role === 'coder') ? `\nLocal coder: ${name(v.choices.coder)}` : ''}`
-            + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model antigravity [gemini-model], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.`);
+            + `\nSwitch with /model claude [opus|sonnet|haiku], /model codex [name], /model antigravity [gemini-model], /model local <id> (${v.local.map(m => m.id).join(', ')}), /model general or /model auto.\n${OMLX_USAGE}`);
+        }
+        if (rest[0].toLowerCase() === 'omlx') {
+          const [, action, address = 'default', modelId, role, context, ...displayName] = rest;
+          const baseUrl = address === 'default' ? OMLX_DEFAULT : address;
+          if (action === 'list' && !modelId) {
+            const { models } = await c.api.discoverOmlx(baseUrl);
+            return c.say(models.map(m => m.ctx ? `${m.id} (${m.ctx} tokens)` : m.id).join('\n') || 'oMLX reports no models.');
+          }
+          const ctx = Number(context);
+          if (action !== 'add' || !modelId || !['general', 'coder'].includes(role) || !Number.isSafeInteger(ctx) || ctx < 1)
+            return c.say(`Usage: ${OMLX_USAGE}`, 'error');
+          const name = displayName.join(' ') || modelId.split('/').pop() || modelId;
+          const m = await c.api.addModel({ runtime: 'omlx', baseUrl, modelId, role, name, ctx });
+          return c.say(`Added ${m.name}. Select it with /model local ${m.id}.`);
         }
         if (/^add(\s|$)/i.test(arg)) {
           // /model add <repo> <file> <general|coder> [name]: the brain checks it on Hugging Face and downloads it in the background.
@@ -63,7 +79,7 @@ export async function runCommand(input: string, c: CommandContext): Promise<void
         }
         // A name after the provider is saved as that provider's model (shared with the app), then the session switches to it.
         let choice = choiceFor(arg);
-        const [provider, ...rest] = arg.split(/\s+/), named = choice ? '' : rest.join(' '), p = provider.toLowerCase();
+        const [provider, ...modelWords] = rest, named = choice ? '' : modelWords.join(' '), p = provider.toLowerCase();
         if (named && (p === 'claude' || p === 'codex')) { await c.api.choose({ [p]: named }); choice = p === 'claude' ? 'Claude' : 'Codex'; }
         else if (named && (p === 'antigravity' || p === 'agy' || p === 'gemini')) { await c.api.choose({ antigravity: named }); choice = 'Antigravity'; }
         else if (named && p === 'local') {

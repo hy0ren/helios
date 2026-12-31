@@ -2,7 +2,7 @@
    untrusted: they only ever reach fillText. d3-force is at the front of this bundle (assemble.py). */
 (function () {
   'use strict';
-  const H = window.Helios, STRENGTH = { linked: 0, cited: 1, mentions: 2 };
+  const H = window.Helios, STRENGTH = { added: 0, linked: 1, cited: 2, mentions: 3 };
 
   function neighbours(view) {
     const near = new Map(view.nodes.map((_, n) => [n, new Set()]));

@@ -24,6 +24,7 @@ import type { Index } from './index-db.ts';
 import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
 import { createMissions, MissionError } from './missions.ts';
+import { searchRecords } from './search-records.ts';
 import type { AgentControl } from './agent-control.ts';
 import type { Overnight } from './jobs/overnight.ts';
 import { foldJobs, isAgentJob } from './jobs/store.ts';
@@ -72,7 +73,7 @@ export interface Deps {
   restart?: () => void;
   policy: ReturnType<typeof createPolicy>; appDir: string;
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
-  models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'>;
+  models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'> & Partial<Pick<ModelManager, 'discover'>>;
   chat?: ChatService;
   capabilities?: ReturnType<typeof createCapabilities>;
   speech?: Speech;
@@ -112,6 +113,10 @@ export interface Deps {
   city?: City;
   overnight?: Overnight;
   agentControl?: AgentControl;
+  attention?: import('./attention.ts').Attention;
+  meetings?: import('./meetings.ts').Meetings;
+  scenarios?: import('./scenarios.ts').Scenarios;
+  mapFixes?: import('./map-fixes.ts').MapFixStore;
   watches?: import('./watches.ts').Watches & { agents(): { id: string; label: string; local: boolean }[] };
   runner?: Runner;
   comms?: Comms;
@@ -651,6 +656,27 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         throw error;
       }
     }
+    if (path === '/api/meetings' || path === '/api/scenarios') {
+      res.setHeader('cache-control','no-store');
+      const store = path === '/api/meetings' ? deps.meetings : deps.scenarios;
+      if (!store) return json(res,503,{error:'Unavailable on this Mac'});
+      if (req.method==='GET') { const id=new URL(req.url!,'http://x').searchParams.get('id'); return json(res,200,id && deps.meetings && store===deps.meetings ? await deps.meetings.get(id) : await store.list()); }
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      const gone=new AbortController(); res.once('close',()=>gone.abort());
+      return json(res,200,await store.act(await body(req,300*1024),gone.signal));
+    }
+    if (path === '/api/map' && req.method === 'POST' && deps.mapFixes) {
+      await deps.mapFixes.act(await body(req, 8 * 1024));
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/attention') {
+      res.setHeader('cache-control','no-store');
+      if (!deps.attention) return json(res,503,{error:'Alerts unavailable'});
+      if (req.method==='GET') return json(res,200,await deps.attention.view());
+      if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+      const result=await deps.attention.act(await body(req,4096));
+      return json(res,'error' in result?400:200,result);
+    }
     if (path === '/api/agent-control') {
       res.setHeader('cache-control','no-store');
       if (!deps.agentControl) return json(res,503,{error:'Agent control unavailable'});
@@ -685,7 +711,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const result=await deps.agentControl.act({action:'review',jobId:input?.jobId,review:input?.review,detail:input?.detail});
         return json(res,'error' in result ? 400 : 200,result);
       }
-      const report=activityReport(await deps.log.activity(),index.list('chats'),index.list('projects'),deps.harness?.activity()??[]);
+      const report=activityReport(await deps.log.activity(),index.list('chats'),index.list('projects'),deps.harness?.activity()??[],reviewing?[]:(await missions.list()).missions);
       if (reviewing) {
         if (!input || typeof input.jobId!=='string' || (input.review!=='accepted' && input.review!=='reverted') ||
             typeof input.detail!=='string' || input.detail.length>500 ||
@@ -697,12 +723,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const q=typeof input?.q==='string'?input.q.trim().slice(0,240):'';
       const after=typeof input?.after==='string'?Date.parse(input.after):NaN;
       const offset=typeof input?.offset==='number'&&Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
-      const matches=searchActivity(report.rows,q).filter(row=>!Number.isFinite(after)||Date.parse(row.at)>=after);
-      const counts:Record<string,number>=Object.create(null);
-      for(const row of matches) counts[row.kind]=(counts[row.kind]||0)+1;
+      const before=typeof input?.before==='string'?Date.parse(input.before):NaN, end=Number.isFinite(before)?before:Date.now();
+      const found=searchActivity(report.rows,q).filter(row=>!input?.mission||row.mission===input.mission);
+      const matches=found.filter(row=>(!Number.isFinite(after)||Date.parse(row.at)>=after)&&(!Number.isFinite(before)||Date.parse(row.at)<before));
+      const tally=(rows:typeof found)=>{ const counts:Record<string,number>=Object.create(null); for(const row of rows) counts[row.kind]=(counts[row.kind]||0)+1; return counts; };
+      const counts=tally(matches);
+      // The same length of time just before, so a period can be compared with the one it follows.
+      const previous=after<end?tally(found.filter(row=>Date.parse(row.at)>=after-(end-after)&&Date.parse(row.at)<after)):undefined;
       const rows=input?.kind ? matches.filter(r=>r.kind===input.kind) : matches;
       const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
-      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,counts,agents:report.agents,suggestions});
+      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,agents:report.agents,suggestions});
     }
     const night = /^\/api\/overnight(?:\/([0-9a-f-]{36})\/(cancel|review|remove|patch))?$/.exec(path);
     if (night) {
@@ -1334,7 +1364,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       try { return json(res, 201, await deps.teamRuns.start(input)); }
       catch (e) { return json(res, 400, { error: (e as Error).message }); }
     }
-    // Daniel adds a local model from chat (app or CLI): Helios pins it and downloads it in the background.
+    if (path === '/api/models/discover') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (!deps.models?.discover) return json(res, 503, { error: 'Models unavailable' });
+      const input = await body(req, 8 * 1024) as { baseUrl?: unknown } | null;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 || typeof input.baseUrl !== 'string')
+        return json(res, 400, { error: 'Give the oMLX server address' });
+      try { return json(res, 200, { models: await deps.models.discover(input.baseUrl) }); }
+      catch (e) { return json(res, 400, { error: (e as Error).message }); }
+    }
     if (path === '/api/models' && req.method === 'POST') {
       if (!deps.models) return json(res, 503, { error: 'Models unavailable' });
       const r = await deps.models.add(await body(req, 8 * 1024) as never);
@@ -1355,8 +1393,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       const c = await deps.models.choices?.() ?? DEFAULT_CHOICES;
       const [claude, codex, dflt] = [await (cap?.claude(c.claude) ?? CLAUDE_FALLBACK), await (cap?.codex(c.codex) ?? CODEX_FALLBACK), (await cap?.all())?.codexDefault ?? ''];
-      const local = deps.models.status?.().filter(m => m.role === 'general') ?? [];
-      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, antigravity: { model: c.antigravity, levels: [...CLAUDE_FALLBACK.levels], fast: null }, free: { levels: FREE_CAPS.levels }, local: { name: (local.find(m => m.id === c.general) ?? local[0])?.name, levels: [], thinking: true } });
+      const local = deps.models.status?.() ?? [];
+      const nameFor = (role: 'general' | 'coder') => (local.find(m => m.role === role && m.id === c[role]) ?? local.find(m => m.role === role))?.name;
+      return json(res, 200, { claude: { model: c.claude, levels: claude.levels, fast: claude.fast }, codex: { model: c.codex || dflt, levels: codex.levels, ultra: codex.ultra, fast: codex.fast }, antigravity: { model: c.antigravity, levels: [...CLAUDE_FALLBACK.levels], fast: null }, free: { levels: FREE_CAPS.levels }, local: { name: nameFor('general'), coderName: nameFor('coder'), levels: [], thinking: true } });
     }
     // Daniel's model per provider and per local role, shared by the app's chat and the CLI.
     if (path === '/api/model-choices') {
@@ -1410,7 +1449,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return res.writeHead(200, headers).end(payload);
     };
     // Private titles, for Daniel's own screen: never add this to an agent route or a tool.
-    if (path === '/api/map') return await stored(buildMap(index));
+    if (path === '/api/map') return await stored(buildMap(index, await deps.mapFixes?.read()));
     if (path === '/api/search') {
       const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
@@ -1420,6 +1459,14 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       try { knowledge = (await deps.knowledge?.search(q, { limit: 8 }))?.results.slice(0, 8) ?? []; }
       catch { /* available vault results survive an unavailable public library */ }
       return json(res, 200, { notes, knowledge });
+    }
+    if (path === '/api/search/records') {   // missions, decisions, memories and agent work, apart from the notes so typing stays fast
+      const q = new URL(req.url!, 'http://x').searchParams.get('q') ?? '';
+      res.setHeader('cache-control', 'no-store');
+      if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
+      if (q.trim().length < 2) return json(res, 200, { records: [] });
+      const [plans, memories, events, meetings] = await Promise.all([missions.list(), deps.memory?.list() ?? [], deps.log.activity(), deps.meetings?.all()]);
+      return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, activity: activityReport(events, [], [], []).rows }) });
     }
     if (path === '/api/knowledge') {
       if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });

@@ -250,3 +250,12 @@ async function eventually(check: () => boolean) {
   }
   assert.ok(check(), 'expected the agent to launch');
 }
+
+test('two agents reporting the same file in one project are flagged, others are not', async t => {
+  const { log, control } = await fixture(t), [a, b, c] = [id(), id(), id()];
+  for (const [jobId, proj, file] of [[a, 'Site', 'index.html'], [b, 'Site', 'index.html'], [c, 'Site', 'about.html']]) {
+    await log.append({ type: 'run', title: 'Edit ' + file, agent: 'agent-' + jobId.slice(4, 8), by: 'Builder', jobId, outcome: 'run', proj, cwd: '/fixture/site', touched: [file], steps: [['10:00', 'Edited ' + file]] } as never);
+  }
+  const { conflicts } = await control.report();
+  assert.deepEqual(conflicts.map(x => [new Set([x.id, x.other]), x.path]), [[new Set([a, b]), 'index.html']]);
+});

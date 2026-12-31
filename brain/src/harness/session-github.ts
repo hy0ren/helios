@@ -1,6 +1,7 @@
 /* GitHub for project windows: the pull request watch loop, inbox, issue and pull sessions, review, publish and push. */
 import { basename, dirname } from 'node:path';
 import type { Action } from '../log.ts';
+import { strictest } from '../router.ts';
 import { createGitWorktree, githubPullCheckout, githubPullDraftPatch, githubPullSource, githubRepositories, prepareGithubBranchPush, prepareGithubPublishSource } from './git-review.ts';
 import { GithubRateLimit, GithubReviewRejected, githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type GithubInboxQuery, type PullPart } from './pull-review.ts';
 import { pullWatchUpdate, terminalPull, type PullWatch } from './pull-monitor.ts';
@@ -461,7 +462,8 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
       }
       if(!files.length)throw Error('No reviewable patches fit in the guide');
       signal.throwIfAborted();
-      const raw=await deps.writeGitDraft('guide',excerpts.join('\n'),signal);
+      const sensitivity=strictest(source.config.sensitivity,await deps.vault.sensitivityFor(source.path));
+      const raw=await deps.writeGitDraft('guide',excerpts.join('\n'),signal,sensitivity);
       signal.throwIfAborted();
       const invalid='The local model did not return a usable review guide';
       if(raw.length>4257)throw Error(invalid);
@@ -500,7 +502,9 @@ export function githubMethods(deps: Dependencies, h: GithubHost) {
       const {preview,cwd}=await preparePullCreation(id,request);
       const patch=await githubPullDraftPatch(projectScope(cwd),preview.baseCommit,preview.headCommit);
       signal.throwIfAborted();
-      const generated=(await deps.writeGitDraft('pull',patch,signal)).trim();
+      const source=getSession(await requireSavedSession(id));
+      const sensitivity=strictest(source.config.sensitivity,await deps.vault.sensitivityFor(source.path));
+      const generated=(await deps.writeGitDraft('pull',patch,signal,sensitivity)).trim();
       signal.throwIfAborted();
       const split=generated.indexOf('\n');
       if(split<0)throw Error('The local model did not return a title and description');

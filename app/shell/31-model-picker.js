@@ -6,8 +6,8 @@
     claude:['opus','sonnet','haiku'],codex:[],antigravity:[],
     local:[{id:'local-general',name:'Qwen3.8 Flash Next',role:'general',loaded:true}]
   };
-  const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general'};
-  const shownAs = provider=>/^Local /.test(provider) ? 'Local' : provider;
+  const keys = {Claude:'claude',Codex:'codex',Antigravity:'antigravity','Local general':'general','Local coder':'coder'};
+  const shownAs = provider=>provider==='Local general' ? 'Local' : provider;
   const cloud = new Set(['claude','codex','antigravity']);
   const customProviders = ['Claude','Codex','Antigravity'];
   const customRow = (provider,model)=>({provider,model,name:model,note:'Custom with '+provider});
@@ -98,11 +98,15 @@
           for (const id of catalog[key] || []) push({provider:name,model:id,name:key==='claude' ? 'Claude '+named(id) : id});
           const saved = selectedModel(name,key); if (saved) push({provider:name,model:saved,name:saved});
         } else if (key==='general') {
-          const items = (catalog.local || []).filter(item=>item.role===key);
-          for (const item of items) push({provider:name,model:item.id,name:item.name,note:item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? 'On this Mac' : 'Not loaded',
-            disabled:item.state==='downloading' || item.state==='failed'});
-          if (!items.length) push({provider:name,model:'',name:shownAs(name),note:'No model yet'});
-        } else push({provider:name,model:'',name,about});
+          const items = catalog.local || [];
+          for (const item of items) {
+            const provider = item.role==='coder' ? 'Local coder' : name;
+            const note = item.runtime==='omlx' ? item.error || (item.loaded ? 'oMLX ready' : item.state==='checking' ? 'Checking oMLX…' : 'oMLX disconnected') :
+              item.state==='downloading' ? 'Downloading' : item.state==='failed' ? 'Failed' : item.loaded ? 'On this Mac' : 'Not loaded';
+            push({provider,model:item.id,name:item.name,note,disabled:item.runtime!=='omlx' && (item.state==='downloading' || item.state==='failed')});
+          }
+          if (!items.some(item=>item.role==='general')) push({provider:name,model:'',name:shownAs(name),note:'No model yet'});
+        } else if (key!=='coder') push({provider:name,model:'',name,about});
       }
       for (const name of extra || []) if (!H.MODELS.some(m=>m[0]===name)) push({provider:name,model:'',name,note:'Coding tool'});
       for (const key of favorites) {
@@ -122,7 +126,7 @@
         const pick = group.items.find(row=>row.active) || group.items[0];
         Object.assign(group,{drill:!!keys[group.provider],model:pick.model,current:group.provider===current,disabled:!/^Local /.test(group.provider) && group.items.every(row=>row.disabled),
           note:group.items.length>1 ? (pick.name===group.provider ? pick.note : pick.name.replace(group.provider+' ','')) : pick.name===group.provider ? pick.note : pick.name});
-        if (keys[group.provider]==='general') Object.assign(group,{name:pick.name,note:pick.note});   /* the local model goes by its own name */
+        if (/^Local /.test(group.provider)) Object.assign(group,{name:pick.name,note:pick.note});
       }
       return out;
     }
@@ -261,7 +265,7 @@
       const row = selected;
       if (!row || apply.disabled) return;
       busy = apply.disabled = true; status.textContent = '';
-      const name = row.provider, key = keys[name], local = key==='general';
+      const name = row.provider, key = keys[name], local = key==='general' || key==='coder';
       try {
         const draft = draftFor(row);
         const effort = view.levels.length ? (row.model && cloud.has(key) ? view.shown || view.levels[0] : draft.effort || wanted) : undefined;

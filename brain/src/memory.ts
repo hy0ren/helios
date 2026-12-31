@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from './auth.ts';
+import { localDay } from './dates.ts';
 import { createQueue } from './queue.ts';
 import type { Note, Vault } from './vault.ts';
 
@@ -12,6 +13,13 @@ const digest = (s: string) => createHash('sha256').update(normalize(s)).digest('
 /* One line, with nothing Daniel can't see: hidden characters could carry orders to a model. */
 const plain = (s: unknown) => typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '';
 const hidden = /[\p{Cc}\p{Cf}]/u;
+const day = /^\d{4}-\d\d-\d\d$/;
+/* The same thing saved twice: the same words, or nearly all of them in memories long enough to compare. */
+function same(a: string, b: string) {
+  if (normalize(a) === normalize(b)) return true;
+  const x = words(a), y = words(b), both = [...x].filter(w => y.has(w)).length;
+  return Math.min(x.size, y.size) >= 5 && both / (x.size + y.size - both) >= 0.8;
+}
 const revision = (n: Note) => createHash('sha256').update(JSON.stringify(n)).digest('hex');
 
 /** The chat as just read, only if it is certainly cloud. Null for anything private, missing, moved or unreadable: `sensitivityFor` alone
@@ -40,13 +48,19 @@ export function createMemory(vault: Vault, now = Date.now) {
     const items = await Promise.all(notes.map(async n => {
       const { id, created, updated, reviewed, pinned, source } = n.fm;
       const open = await audience(n);
-      const checked = typeof reviewed === 'string' ? Date.parse(reviewed) : NaN;
+      const checked = typeof reviewed === 'string' ? Date.parse(reviewed) : NaN, until = typeof n.fm.until === 'string' && day.test(n.fm.until) ? n.fm.until : '';
       return { id, topic: String(n.fm.topic), text: n.body.trim(), created, updated, revision: revision(n),
         source: source?.kind === 'user' && chatId.test(source.ref) ? source.ref : 'settings',
         pinned: pinned === true, sensitivity: open === 'local' ? 'local' : 'cloud', claudeCodex: open === 'claude-codex',
-        stale: !Number.isFinite(checked) || checked < now() - 180 * 86400000, conflict: false };
+        stale: !Number.isFinite(checked) || checked < now() - 180 * 86400000, conflict: false,
+        reviewed: Number.isFinite(checked) ? String(reviewed) : '', until, expired: !!until && until < localDay(new Date(now())), off: n.fm.off === true, duplicate: '' };
     }));
-    for (const m of items) m.conflict = items.some(x => normalize(x.topic) === normalize(m.topic) && normalize(x.text) !== normalize(m.text));
+    // One that has expired or is turned off is never used, so it can't contradict or repeat one that is.
+    const live = items.filter(m => !m.expired && !m.off);
+    for (const m of live) {
+      m.conflict = live.some(x => normalize(x.topic) === normalize(m.topic) && normalize(x.text) !== normalize(m.text));
+      m.duplicate = m.conflict ? '' : live.find(x => x !== m && same(x.text, m.text))?.topic ?? '';
+    }
     return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || String(b.updated).localeCompare(String(a.updated)));
   }
 
@@ -79,18 +93,19 @@ export function createMemory(vault: Vault, now = Date.now) {
 
   async function mutate(input: unknown) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'Invalid memory');
-    const { action, id, revision: expected, topic, text, cloud, chatId: chat } = input as Record<string, unknown>;
-    const fields = action === 'add' ? ['topic', 'text', 'cloud', 'chatId'] : action === 'edit' || action === 'accept' ? ['id', 'revision', 'topic', 'text', 'cloud'] : ['id', 'revision'];
+    const { action, id, revision: expected, topic, text, cloud, chatId: chat, until } = input as Record<string, unknown>;
+    const fields = action === 'add' ? ['topic', 'text', 'cloud', 'chatId', 'until'] : action === 'edit' || action === 'accept' ? ['id', 'revision', 'topic', 'text', 'cloud', 'until'] : ['id', 'revision'];
     if (Object.keys(input).some(k => k !== 'action' && !fields.includes(k)) || (cloud !== undefined && typeof cloud !== 'boolean') ||
         (chat !== undefined && (typeof chat !== 'string' || !chatId.test(chat) || cloud))) throw new HttpError(400, 'Invalid memory');
-    const reviewed = new Date(now()).toISOString();
+    if (until !== undefined && until !== '' && !(typeof until === 'string' && day.test(until) && Number.isFinite(Date.parse(until)) && until >= localDay(new Date(now())))) throw new HttpError(400, 'Choose today or a later date.');
+    const reviewed = new Date(now()).toISOString(), ends = until ? { until } : {};
     if (action === 'add' || action === 'edit' || action === 'accept') {
       if (!valid(topic, 80) || /[\r\n]/.test(topic) || !valid(text, 1000)) throw new HttpError(400, 'Enter a topic and a memory of up to 1,000 characters.');
       if (action !== 'edit' && (await list()).length >= 128) throw new HttpError(409, 'Review your 128 memories before adding another.');
       if (action === 'add') {
         if (chat && !(await vault.list('Chats', () => {})).some(n => n.fm.id === chat && n.fm.type === 'chat')) throw new HttpError(404, 'Chat unavailable');
         const key = 'memory-' + randomUUID();
-        await vault.write(folder + '/' + key + '.md', { id: key, type: 'memory', topic: topic.trim(), reviewed,
+        await vault.write(folder + '/' + key + '.md', { id: key, type: 'memory', topic: topic.trim(), reviewed, ...ends,
           sensitivity: cloud ? 'cloud' : 'local', source: { kind: 'user', ref: typeof chat === 'string' ? chat : 'settings' } }, text.trim() + '\n');
         return list();
       }
@@ -106,7 +121,7 @@ export function createMemory(vault: Vault, now = Date.now) {
       }
       if (cloud && (await vault.sensitivityFor(folder + '/.level.md') !== 'cloud' || !await cloudChat(vault, from, source.ref))) throw new HttpError(400, 'This memory stays local.');
       const key = 'memory-' + randomUUID();
-      await vault.write(folder + '/' + key + '.md', { id: key, type: 'memory', topic: String(topic).trim(), reviewed, sensitivity: 'local', source, chat: from, ...(cloud ? { cloudOk: true } : {}) }, String(text).trim() + '\n');
+      await vault.write(folder + '/' + key + '.md', { id: key, type: 'memory', topic: String(topic).trim(), reviewed, ...ends, sensitivity: 'local', source, chat: from, ...(cloud ? { cloudOk: true } : {}) }, String(text).trim() + '\n');
       await vault.remove(n.path);
       return list();
     }
@@ -116,10 +131,13 @@ export function createMemory(vault: Vault, now = Date.now) {
     if (!n || n.fm.type !== 'memory' || n.fm.id !== id || revision(n) !== expected) throw new HttpError(409, 'Memory changed. Refresh before editing.');
     if (action === 'forget') await vault.remove(path);
     else if (action === 'pin') await vault.write(path, { ...n.fm, pinned: n.fm.pinned !== true }, n.body);
+    else if (action === 'use') await vault.write(path, { ...n.fm, off: n.fm.off !== true }, n.body);
+    else if (action === 'confirm') await vault.write(path, { ...n.fm, reviewed }, n.body);   // still right: the date starts again, the words stay
     else if (action === 'edit' && valid(topic, 80) && valid(text, 1000)) {
       if (cloud && await audience(n) === 'local') throw new HttpError(400, 'This memory stays local.');
       if (cloud === false) delete n.fm.cloudOk;
-      await vault.write(path, { ...n.fm, topic: topic.trim(), reviewed, sensitivity: cloud === false ? 'local' : n.fm.sensitivity }, text.trim() + '\n');
+      if (until !== undefined) delete n.fm.until;
+      await vault.write(path, { ...n.fm, ...ends, topic: topic.trim(), reviewed, sensitivity: cloud === false ? 'local' : n.fm.sensitivity }, text.trim() + '\n');
     } else throw new HttpError(400, 'Invalid memory action');
     return list();
   }
@@ -134,7 +152,7 @@ export function createMemory(vault: Vault, now = Date.now) {
       const terms = words(query);
       const selected = new Set<string>();
       return (await list()).filter(m => {
-        if (m.stale || m.conflict || (!local && (m.sensitivity !== 'cloud' || (m.claudeCodex && !claudeOrCodex)))) return false;
+        if (m.stale || m.conflict || m.expired || m.off || (!local && (m.sensitivity !== 'cloud' || (m.claudeCodex && !claudeOrCodex)))) return false;
         const key = normalize(m.topic);
         if (selected.has(key) || (!m.pinned && ![...words(key)].some(word => terms.has(word)))) return false;
         selected.add(key);

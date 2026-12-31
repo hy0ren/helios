@@ -69,7 +69,7 @@ try {
   await stopPrompt.getByRole('button', { name: 'Confirm stop' }).click();
   await main.getByRole('status').filter({ hasText: 'Job stopped.' }).waitFor();
 
-  const crew = main.getByRole('spinbutton', { name: 'Active crew jobs' });
+  const crew = main.getByRole('textbox', { name: 'Active crew jobs' });
   await crew.fill('2');
   await crew.press('Tab');
   await main.getByRole('button', { name: 'Save execution limits' }).click();

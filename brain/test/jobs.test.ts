@@ -9,7 +9,7 @@ import { Vault } from '../src/vault.ts';
 import { EventLog, type HeliosEvent } from '../src/log.ts';
 import { Index } from '../src/index-db.ts';
 import { createAgents } from '../src/agents.ts';
-import { createRunner } from '../src/jobs/runner.ts';
+import { createRunner, type RunnerDeps } from '../src/jobs/runner.ts';
 import { foldJobs } from '../src/jobs/store.ts';
 import { launchSpec } from '../src/jobs/launch.ts';
 import { localDay } from '../src/dates.ts';
@@ -17,7 +17,7 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 
 const FAKE = fileURLToPath(new URL('./fixtures/jobs/fake-cli.mjs', import.meta.url));
 
-async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard?: string[]; claudeToken?: string } = {}) {
+async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard?: string[]; claudeToken?: string; localEndpoint?: RunnerDeps['localEndpoint'] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'jobs-'));
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const log = new EventLog(vault), agents = createAgents({ vault, log });
@@ -28,7 +28,7 @@ async function setup(o: { scenario?: string; capped?: { claude: boolean }; guard
   const events: HeliosEvent[] = [];
   log.on(e => events.push(e));
   const runner = createRunner({
-    log, agents, caps, jobsDir: join(dir, 'jobs'), url: 'http://127.0.0.1:4100', mcp: { command: '/node', args: ['/mcp.ts'] },
+    log, agents, caps, jobsDir: join(dir, 'jobs'), url: 'http://127.0.0.1:4100', mcp: { command: '/node', args: ['/mcp.ts'] }, localEndpoint: o.localEndpoint,
     spawn: (cmd, args, opts) => {
       const call = { cmd, args, env: opts.env ?? {}, input: '' }; calls.push(call);
       if (o.scenario === 'spawn-fails') throw Error('test spawn failure');
@@ -267,6 +267,21 @@ test('local-model agents run as helios-agent-local, so cloud agents can\'t read 
   const cloud = await f.runner.createJob({ agent: 'scout', task: 'Scan brands' });
   await f.until(() => f.job(cloud.id)?.st === 'done');
   assert.deepEqual(f.calls.map(c => c.args.slice(0, 3)), [['-n', '-u', 'helios-agent-local'], ['-n', '-u', 'helios-agent']]);
+});
+
+test('background jobs with potentially private inputs only launch on llama.cpp', async () => {
+  const unavailable = { runtime: 'omlx' as const, baseUrl: 'http://127.0.0.1:8000', modelId: 'test-mlx', key: async () => null };
+  let endpoint: typeof unavailable | string = unavailable;
+  const f = await setup({ localEndpoint: () => endpoint });
+  const blocked = await f.runner.createJob({ agent: 'ledger', task: 'Check my figures' });
+  assert.equal(blocked.st, 'fail');
+  assert.match(foldJobs(f.events).runs.get(blocked.id)!.x!, /Background jobs need a loaded llama\.cpp model/);
+  assert.equal(f.calls.length, 0);
+
+  endpoint = 'http://127.0.0.1:4111';
+  const allowed = await f.runner.createJob({ agent: 'ledger', task: 'Check my figures' });
+  await f.until(() => f.job(allowed.id)?.st === 'done');
+  assert.equal(JSON.parse(f.calls[0].env.OPENCODE_CONFIG_CONTENT!).provider.helios.options.baseURL, `${endpoint}/v1`);
 });
 
 test('Claude ignores project settings, and tool calls may wait as long as an approval', async () => {

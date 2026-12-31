@@ -44,6 +44,8 @@ BUNDLES = {
     "priorities": (["briefing/today"], ["briefing-priorities"]),
     "overnight": (["briefing/overnight"], ["overnight"]),
     "watches": (["briefing/watches"], ["watches"]),
+    "alerts": (["briefing/alerts"], ["alerts"]),
+    "planning": (["briefing/meetings", "briefing/scenarios"], ["meetings", "scenarios"]),
     "weather": (["briefing/weather"], ["weather-map"]),
     "markets": (["briefing/" + page for page in (
         "markets", "heatmap", "real-estate", "domestic", "international", "oil", "materials", "metals", "crypto", "quote")],

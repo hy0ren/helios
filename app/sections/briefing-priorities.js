@@ -10,11 +10,13 @@
   function refresh() {
     const mine = ++version;
     const get = path => H.call('GET', path).catch(() => null);
-    pending = Promise.all([get('/api/briefing/commitments'), get('/api/approvals'), get('/api/overnight')])
-      .then(([tasks, asks, night]) => {
+    pending = Promise.all([get('/api/briefing/commitments'), get('/api/approvals'), get('/api/overnight'), get('/api/attention')])
+      .then(async ([tasks, asks, night, alerts]) => {
+        const since = alerts?.checkedAt || new Date(Date.now() - DAY).toISOString();
+        const changes = alerts && await H.call('POST', '/api/activity', { after: since }).catch(() => null);
         if (mine !== version) return;
         pending = null;
-        snapshot = { tasks, asks, night };
+        snapshot = { tasks, asks, night, alerts, changes, since };
         if (here()) H.rerender();
       });
   }
@@ -26,10 +28,10 @@
   function render() {
     if (!snapshot && !pending) refresh();
     if (!snapshot) return h.panel('Priorities', '', h.skeletonRows(2), { status: 'run' });
-    const { tasks, asks, night } = snapshot;
+    const { tasks, asks, night, alerts } = snapshot;
     const now = new Date(), today = localDate(now), tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const rows = [];
+    const rows = [], evening = now.getHours() >= 17, horizon = evening ? localDate(tomorrow) : today;
     const row = (icon, title, detail, target, tone = '') => {
       const link = target.startsWith('#/');
       const opts = link ? { href: target } : { button: true, attrs: 'data-priority="' + esc(target) + '"' };
@@ -38,12 +40,12 @@
     };
     // A date-only task is due at the end of its day, after any timed commitments.
     const deadline = task => !task.due ? '9999' : task.due.length === 10 ? task.due + ' 24:00' : task.due;
-    const open = (tasks?.items || []).filter(task => !task.due || task.due.slice(0, 10) <= today)
+    const open = (tasks?.items || []).filter(task => !task.due || task.due.slice(0, 10) <= horizon)
       .sort((a, b) => deadline(a).localeCompare(deadline(b)));
     for (const task of open) {
       const overdue = task.due && (task.due.slice(0, 10) < today || (task.due.length > 10 && Date.parse(task.due.replace(' ', 'T')) < +now));
       const day = task.due && new Date(task.due.slice(0, 10) + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
-      const when = task.due?.slice(0, 10) === today ? 'today' : day;
+      const when = task.due?.slice(0, 10) === today ? 'today' : task.due?.slice(0, 10) === localDate(tomorrow) ? 'tomorrow' : day;
       const time = task.due?.slice(11);
       const label = !task.due ? 'Open task' : (overdue ? 'Overdue since ' : 'Due ') + when + (time ? ' at ' + time : '');
       row('note', task.title, label + '. View in ' + task.source, 'task-' + tasks.items.indexOf(task), overdue ? 'br-late' : '');
@@ -57,6 +59,9 @@
         <ui-collapsible-panel${expanded ? '' : ' hidden'}><div class="br-more-tasks">${extra.join('')}</div></ui-collapsible-panel>
       </ui-collapsible>`);
     }
+    // Overdue tasks and connector sign-ins are listed below from their own sources.
+    for (const a of (alerts?.items || []).filter(a => a.kind !== 'job' && a.href !== '#/briefing/today').slice(0, 3))
+      row(a.kind === 'conflict' ? 'calendar' : 'clock', a.title, a.why + ' ' + a.next, a.href, a.urgent ? 'br-late' : '');
     if (asks?.length) {
       const first = asks[0];
       row('activity', 'Review ' + first.by + '’s request', first.detail + (asks.length > 1 ? ' and ' + (asks.length - 1) + ' more in Jobs' : ' in Jobs'), 'jobs', 'br-action');
@@ -99,9 +104,23 @@
     if (!tasks) missing.push('Commitments');
     if (!asks) missing.push('Approvals');
     if (!night) missing.push('Overnight');
+    if (!alerts) missing.push('Alerts');
     if (missing.length) row('refresh', 'Check again', 'Unavailable now — ' + missing.join(', '), 'refresh');
-    if (!rows.length) return '';
-    return h.group('Priorities', rows.join(''), { id: 'briefing-priorities' });
+    const title = evening ? 'Tonight and tomorrow' : now.getHours() >= 12 ? 'This afternoon' : 'Priorities';
+    return rows.length ? h.group(title, rows.join(''), { id: 'briefing-priorities', actions: '<a class="btn sm" href="#/briefing/alerts">See everything</a>' }) : '';
+  }
+
+  /* What happened since Daniel last pressed "Mark as seen", kept in the brain so the phone and the Mac agree. */
+  function changed() {
+    const report = snapshot?.changes;
+    if (!report) return '';
+    const noun = { Mission: 'mission update', System: 'system event' }, seen = snapshot.alerts.checkedAt;
+    const counts = Object.entries(report.counts).filter(([kind]) => kind !== 'Notification').map(([kind, n]) => { const name = noun[kind] || kind.toLowerCase(); return n + ' ' + name + (n === 1 ? '' : 's'); });
+    const rows = report.rows.filter(r => r.kind !== 'Notification' && r.kind !== 'System').slice(0, 5);
+    const since = new Date(snapshot.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return h.group('What changed since you last checked', (rows.length ? rows.map(r => h.lrow(esc(r.title), esc([r.kind, r.source === r.kind ? '' : r.source, r.outcome].filter(Boolean).join(', ')), '', { href: r.href })).join('') : '<p class="set-empty">Nothing new.</p>'),
+      { id: 'briefing-changes', sub: esc((counts.length ? counts.join(', ') + ' ' : 'Quiet ') + (seen ? 'since ' + since : 'in the past day') + '.'),
+        actions: '<a class="btn sm" href="#/command/timeline">Timeline</a>' + h.button('Mark as seen', { size: 'sm', attrs: 'data-priority="seen"' }) });
   }
 
   function mount(el) {
@@ -121,9 +140,11 @@
       } else if (action === 'draft') {
         H.state.overnightDraft = starter;
         H.navigate('briefing', 'overnight');
+      } else if (action === 'seen') {
+        H.call('POST', '/api/attention', { action: 'checked' }).then(refresh, error => H.toast(error.message));
       } else if (action === 'refresh') refresh();
     });
     return () => clearInterval(tick);
   }
-  H.briefingPriorities = { render, mount };
+  H.briefingPriorities = { render, changed, mount };
 })();

@@ -94,6 +94,9 @@ test('history readers preserve replay predicates across escaped, duplicate and m
 });
 
 test('timeline joins project, file, chat, approval and job evidence without returning diffs or prompts',()=>{
+  const plan={id:'m1',title:'Store',history:[{id:'h',text:'Created mission.',at},{id:'i',text:'Recorded a decision.',at}],decisions:[{id:'d',text:'Use A',reason:'Cheap',at},{id:'e',text:'Use B',reason:'Fast',at,supersedes:'d'}]};
+  const planned=activityReport([],[],[],[],[plan]).rows;
+  assert.deepEqual(planned.map(r=>[r.kind,r.title,r.outcome,r.mission]),[['Mission','Created mission.',undefined,'m1'],['Decision','Use A — Cheap','replaced later','m1'],['Decision','Use B — Fast',undefined,'m1']]);
   const report=activityReport(events as never, [{id:'chat-1',title:'Mobile launch',updatedAt:at,messages:[{text:'PRIVATE_PROMPT'}]}],
     [{id:'p-one',name:'Atlas',updatedAt:at}], [{id:'chat-2',title:'Review Atlas',cwd:'/tmp/Atlas',updatedAt:at,changes:[{path:'entry.js',at,diff:'PRIVATE_DIFF'}]}]);
   assert.equal(report.agents[0].retries,1);

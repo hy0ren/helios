@@ -13,4 +13,4 @@
 .releases ul { padding-left:20px }
 .releases .lrow-trail { font-variant-numeric:tabular-nums }
 @media(max-width:640px) { .releases .btn { min-height:44px } }
-[data-release-check]:disabled { opacity:1; color:var(--ink-2); cursor:progress }
+[data-release-check]:disabled { opacity:1; color:var(--ink); cursor:progress }

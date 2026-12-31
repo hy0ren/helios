@@ -2,26 +2,29 @@ import type { Tool } from '../tools/index.ts';
 import type { Extra } from '../../local-llm.ts';
 import type { Level } from '../../capabilities.ts';
 import { routedVia, type FreeAuth } from '../../free.ts';
-import { count } from '../../cli/stream.ts';
+import { count, type Usage } from '../../cli/stream.ts';
+import { omlxCompletion, omlxUsage, type LocalEndpoint } from '../../omlx.ts';
 import { tokensOf } from '../context-usage.ts';
 import type { HarnessContext, HarnessEvent } from '../session.ts';
 import { HISTORY_BYTES, historyNotice, historyLine, portableHistory } from './history.ts';
 
 export const MAX_STEPS = 40;
 type Call = { id: string; name: string; arguments: string };
+type ToolSchema = Pick<Tool, 'name' | 'description' | 'schema'>;
 export type LocalMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
+  | { role: 'assistant'; content: string; reasoning_content?: string; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 // One streamed completion: text deltas as they arrive, tool calls assembled from fragments.
-export async function* completion(url: string, messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra, counted?: (promptTokens: number) => void, maxTokens = 4096):
+export async function* completion(url: LocalEndpoint, messages: LocalMessage[], tools: ToolSchema[], signal: AbortSignal, auth?: FreeAuth, extra?: Extra, counted?: (promptTokens: number) => void, maxTokens = 4096, onDone?: (usage: Usage | undefined, truncated: boolean) => void):
   AsyncGenerator<{ text: string } | { thinking: string }, Call[]> {
-  const response = await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) }, ...(auth && { redirect: 'error' as const }),
-    body: JSON.stringify({ ...(auth && { model: auth.model }), messages, stream: true, ...(!auth && { stream_options: { include_usage: true } }), max_tokens: maxTokens, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }) });
+  const body = { messages, stream: true, ...(!auth && { stream_options: { include_usage: true } }), max_tokens: maxTokens, ...extra, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) };
+  const response = typeof url === 'string' ? await fetch(auth ? `${url.replace(/\/$/, '')}/chat/completions` : new URL('/v1/chat/completions', url), { method: 'POST', signal, redirect: 'error', headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth.key}` }) },
+    body: JSON.stringify({ ...(auth && { model: auth.model }), ...body }) }) : await omlxCompletion(url, body, signal);
   if (!response.ok || !response.body) throw Object.assign(new Error('Local model unavailable'), { status: response.status, retryAfter: response.headers.get('retry-after') });
   auth?.via?.(routedVia(response.headers));
-  const decoder = new TextDecoder(), calls: Call[] = []; let buffer = '', size = 0;
+  const decoder = new TextDecoder(), calls: Call[] = []; let buffer = '', size = 0, usage: Usage | undefined, truncated = false;
   for await (const chunk of response.body) {
     size += chunk.length; if (size > 8 * 1024 * 1024) throw new Error('Local model output too large');
     buffer += decoder.decode(chunk, { stream: true });
@@ -30,11 +33,13 @@ export async function* completion(url: string, messages: LocalMessage[], tools: 
       const line = buffer.slice(0, newline).trim(); buffer = buffer.slice(newline + 1);
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
-      if (data === '[DONE]') return calls;
+      if (data === '[DONE]') { onDone?.(usage, truncated); return calls.filter(Boolean); }
       let event; try { event = JSON.parse(data); } catch { throw new Error('Invalid local model event'); }
       if (event.error) throw new Error('Local model request failed');
       const prompt = count(event.usage?.prompt_tokens);   // llama.cpp is asked for it above; a Free provider's is read when it offers one
       if (prompt) counted?.(prompt);
+      if (typeof url !== 'string' && event.usage) usage = omlxUsage(event.usage);
+      if (event.choices?.[0]?.finish_reason === 'length') truncated = true;
       const delta = event.choices?.[0]?.delta ?? {};
       const thought = delta.reasoning_content ?? delta.reasoning;   // llama.cpp, vLLM, Groq and OpenRouter name it either way
       if (typeof thought === 'string' && thought) yield { thinking: thought };
@@ -89,17 +94,21 @@ export function fitTools(messages: LocalMessage[], room: number): LocalMessage[]
 }
 
 // Helios's own loop: the model proposes, the dispatcher (ctx.runTool) decides and runs.
-export type Complete = (messages: LocalMessage[], tools: Pick<Tool, 'name' | 'description' | 'schema'>[], signal: AbortSignal) => AsyncGenerator<{ text: string } | { thinking: string }, Call[]>;
-export async function* localTurn(complete: Complete, tools: Tool[], messages: LocalMessage[], ctx: HarnessContext, steps = { used: 0 }, guard?: () => void): AsyncIterable<HarnessEvent> {
+export type Complete = (messages: LocalMessage[], tools: ToolSchema[], signal: AbortSignal) => AsyncGenerator<{ text: string } | { thinking: string }, Call[]>;
+export async function* localTurn(complete: Complete, tools: ToolSchema[], messages: LocalMessage[], ctx: Pick<HarnessContext, 'signal' | 'runTool' | 'takeSteering'>, steps = { used: 0 }, guard?: () => void, preserveReasoning = false): AsyncIterable<HarnessEvent> {
   while (true) {
     guard?.();
     const before = await ctx.takeSteering?.();
     if (before) messages.push({role:'user',content:before});
-    const stream = complete(messages, tools, ctx.signal); let text = '', next;
-    while (!(next = await stream.next()).done) {
-      if ('thinking' in next.value) yield { t: 'thinking', v: next.value.thinking };
-      else { text += next.value.text; yield { t: 'text', v: next.value.text }; }
-    }
+    const stream = complete(messages, tools, ctx.signal); let text = '', reasoning = '', next;
+    try {
+      while (!(next = await stream.next()).done) {
+        if ('thinking' in next.value) {
+          if (preserveReasoning) reasoning += next.value.thinking;
+          yield { t: 'thinking', v: next.value.thinking };
+        } else { text += next.value.text; yield { t: 'text', v: next.value.text }; }
+      }
+    } finally { if (!next?.done) await stream.return([]); }
     const calls = next.value;
     const steering = await ctx.takeSteering?.(!calls.length);
     if (steering) {
@@ -108,11 +117,11 @@ export async function* localTurn(complete: Complete, tools: Tool[], messages: Lo
       continue;
     }
     if (!calls.length) return;
-    messages.push({ role: 'assistant', content: text, tool_calls: calls.map((c, i) => ({ id: c.id || `local-${i}`, type: 'function', function: { name: c.name, arguments: c.arguments } })) });
+    messages.push({ role: 'assistant', content: text, ...(reasoning && { reasoning_content: reasoning }), tool_calls: calls.map((c, i) => ({ id: c.id || `local-${i}`, type: 'function', function: { name: c.name, arguments: c.arguments } })) });
     for (const [i, call] of calls.entries()) {
-      if (steps.used >= MAX_STEPS) throw new Error('Step limit reached');
+      if (steps.used++ >= MAX_STEPS) throw new Error('Step limit reached');
       let input: unknown; try { input = JSON.parse(call.arguments || '{}'); } catch { input = undefined; }
-      const result = input === undefined ? { ok: false, output: 'Invalid tool arguments' } : (steps.used++, await ctx.runTool(call.name, input) as { ok: boolean; output: string });
+      const result = input === undefined ? { ok: false, output: 'Invalid tool arguments' } : await ctx.runTool(call.name, input) as { ok: boolean; output: string };
       messages.push({ role: 'tool', tool_call_id: call.id || `local-${i}`, content: result.output });
     }
   }

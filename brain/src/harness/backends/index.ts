@@ -14,13 +14,14 @@ import { ask, cloudTurn, protocol, CapHit, SensitivityRaised, type Provider } fr
 import { historyLine, historyNotice, portableHistory } from './history.ts';
 import { baseTokens, checkedSummary, CompactError, contextLimit, contextModel, historyBudget, summaryPrompt, tokensOf, type ContextBase, type ContextItem, type ContextModel } from '../context-usage.ts';
 import { streamLocal } from '../../local-llm.ts';
+import { localEndpoint, LLAMA_REQUIRED, type LocalModels } from '../../omlx.ts';
 import { randomUUID } from 'node:crypto';
 import { FREE_NONE, type Free } from '../../free.ts';
 import { isExternal } from './external.ts';
 import { clamp, CLAUDE_FALLBACK, CODEX_FALLBACK, FREE_CAPS, type createCapabilities } from '../../capabilities.ts';
 
 export interface BackendOptions {
-  models: { url(role: 'general' | 'coder'): string | null; ctx?(role: 'general' | 'coder'): number | null; choices?(): Promise<ModelChoices> };
+  models: LocalModels & { ctx?(role: 'general' | 'coder', id?: string, options?: { llamaOnly?: boolean }): number | null; choices?(): Promise<ModelChoices> };
   caps: Pick<Caps, 'capped' | 'hit'>;
   tools: Tool[];
   internet: () => Promise<boolean>;
@@ -81,7 +82,7 @@ export function createBackendFactory(o: BackendOptions) {
     const fast = (config.backend === 'Claude' || config.backend === 'Codex') && !!config.fast, ultra = config.backend === 'Codex' && !!config.ultra;
     const thinking = !(config.backend === 'Local general' || config.backend === 'Local coder') || config.thinking !== false;
     const pace = localEffort(config.effort);   // a local reply's prompt and token budget follow the saved effort
-    const localReady = () => !!(o.models.url('coder') || o.models.url('general'));
+    const localReady = () => !!(localEndpoint(o.models, 'coder') || localEndpoint(o.models, 'general'));
     const cloudName = async (target: 'claude' | 'codex') => (config.backend.toLowerCase() === target ? config.model : undefined) ?? (await o.models.choices?.() ?? DEFAULT_CHOICES)[target];
     // The chosen model's provider, with the levels it lacks clamped or dropped, same as chat (never ultra on Claude).
     async function cloudProvider(target: 'claude' | 'codex', credits = true) {
@@ -90,12 +91,13 @@ export function createBackendFactory(o: BackendOptions) {
       const extra = { ...(effort ? { effort } : {}), ...(credits && caps.fast && fast ? { fast: true } : {}), ...(credits && target === 'codex' && caps.ultra && ultra ? { ultra: true } : {}) };
       return { model, provider: (opts => cloud({ ...opts, ...(model ? { model } : {}), ...extra })) as Provider };
     }
-    async function modelOf(target: Target): Promise<ContextModel> {
+    async function modelOf(target: Target, llamaOnly = false): Promise<ContextModel> {
       if (target === 'free') return contextModel('free');
       if (target === 'claude') return contextModel('claude', claudeWindows.get(await cloudName('claude')));
       if (target === 'codex') return contextModel('codex', await o.capabilities?.codexWindow?.(await cloudName('codex')));
       const role = target === 'local-general' ? 'general' : 'coder';
-      return contextModel('local', o.models.url(role) ? o.models.ctx?.(role) : o.models.ctx?.('general'));
+      const active = localEndpoint(o.models, role, llamaOnly) ? role : role === 'coder' ? 'general' : 'coder';
+      return contextModel('local', o.models.ctx?.(active, undefined, { llamaOnly }));
     }
     // Everything a prompt holds besides the conversation and the tools. With no text there are no mentions, so nothing here can raise sensitivity.
     async function assemble(ctx: Pick<HarnessContext, 'updateSensitivity'>, text: string) {
@@ -128,17 +130,19 @@ export function createBackendFactory(o: BackendOptions) {
         const target: Target = 'wait' in r ? config.backend.toLowerCase() as Target : r.target, cloud = target === 'claude' || target === 'codex';
         const { base } = await assemble({ updateSensitivity: async () => { throw new Error('Measuring cannot change sensitivity'); } }, '');
         const tools = o.tools.filter(t => t.name !== LINKED_PROJECT_HISTORY_TOOL && (t.name !== PROJECT_HISTORY_TOOL || !config.noninteractive) && (target !== 'free' || !FREE_BAN.includes(t.name)));
-        return { model: await modelOf(target), base: base(tools, cloud), skillBodies: await o.skills?.bodyTokens?.().catch(() => 0) ?? 0 };
+        return { model: await modelOf(target, level !== 'cloud'), base: base(tools, cloud), skillBodies: await o.skills?.bodyTokens?.().catch(() => 0) ?? 0 };
       },
       // Routed like a turn at the window's level when it runs, and checked again right before anything leaves the Mac.
       async summarize(history, { signal: stop, getSensitivity }) {
-        const signal = AbortSignal.any([stop, controller.signal]), raised = () => { if (getSensitivity() !== 'cloud') throw new SensitivityRaised(); };
-        const r = route({ kind: 'code', choice, sensitivity: getSensitivity() === 'cloud' ? 'cloud' : 'local', internet: await o.internet().catch(() => false), caps: o.caps, localReady: localReady() });
+        let llamaOnly = getSensitivity() !== 'cloud';
+        const sensitivity = () => { const level = getSensitivity(); llamaOnly ||= level !== 'cloud'; return level; };
+        const signal = AbortSignal.any([stop, controller.signal]), raised = () => { if (sensitivity() !== 'cloud') throw new SensitivityRaised(); };
+        const r = route({ kind: 'code', choice, sensitivity: llamaOnly ? 'local' : 'cloud', internet: await o.internet().catch(() => false), caps: o.caps, localReady: localReady() });
         if ('wait' in r) throw new CompactError(`${config.backend} is at its limit, so it can't write the summary yet.`);
         let target: Target = r.target;
         // Three bytes a token, not four: this prompt has no later call to correct the estimate.
         const prompt = async () => {
-          const kept = portableHistory(history, Math.max(4_000, (contextLimit(await modelOf(target), config.autoCompact).limit - 1_000) * 3));
+          const kept = portableHistory(history, Math.max(4_000, (contextLimit(await modelOf(target, llamaOnly), config.autoCompact).limit - 1_000) * 3));
           return summaryPrompt([...(kept.shortened ? [historyNotice(false)] : []), ...kept.lines.map(historyLine)].join('\n\n'), `transcript-${randomUUID()}`);
         };
         const collect = async (run: AsyncIterable<Delta>) => {
@@ -154,7 +158,7 @@ export function createBackendFactory(o: BackendOptions) {
         if (target === 'claude' || target === 'codex') {
           try {
             const { system, user } = await prompt(), { provider } = await cloudProvider(target, false);
-            const run = ask(provider, `${system}\n\n${user}`, { signal, getSensitivity });
+            const run = ask(provider, `${system}\n\n${user}`, { signal, getSensitivity: sensitivity });
             let next; while (!(next = await run.next()).done);
             return checkedSummary(next.value.text);
           } catch (e) {
@@ -179,9 +183,11 @@ export function createBackendFactory(o: BackendOptions) {
             target = 'local-coder';
           }
         }
-        const url = o.models.url(target === 'local-general' ? 'general' : 'coder') ?? o.models.url('general') ?? o.models.url('coder');
-        if (!url) throw new CompactError('No local model is running, so the summary can’t be written yet.');
-        return checkedSummary(await collect(streamLocal(url, await messages(), signal, { maxTokens: 4096, extra: { chat_template_kwargs: { enable_thinking: false } } })));
+        const input = await messages();
+        if (o.models.endpoint) sensitivity();
+        const url = localEndpoint(o.models, target === 'local-general' ? 'general' : 'coder', llamaOnly) ?? localEndpoint(o.models, 'general', llamaOnly) ?? localEndpoint(o.models, 'coder', llamaOnly);
+        if (!url) throw new CompactError(llamaOnly && o.models.endpoint ? LLAMA_REQUIRED : 'No local model is running, so the summary can’t be written yet.');
+        return checkedSummary(await collect(streamLocal(url, input, signal, { maxTokens: 4096, extra: { chat_template_kwargs: { enable_thinking: false } } })));
       },
       async *turn(_history, text, ctx): AsyncIterable<HarnessEvent> {
         const hasImages = !!(ctx.images?.length);
@@ -194,35 +200,51 @@ export function createBackendFactory(o: BackendOptions) {
           readLinkedProjectHistory: tools.some(t=>t.name===LINKED_PROJECT_HISTORY_TOOL) ? ctx.readLinkedProjectHistory : undefined };
         const { system, base: baseOf, mentioned } = await assemble(scoped, text);
         // Subagents use their own model’s budget without reporting usage to the parent window.
-        async function limits(target: Target, offered = tools) {
-          const model = await modelOf(target), base = baseOf(offered, target === 'claude' || target === 'codex'), taken = baseTokens(base) + mentioned, { limit } = contextLimit(model, config.autoCompact);
+        async function limits(target: Target, offered = tools, llamaOnly = false) {
+          const model = await modelOf(target, llamaOnly), base = baseOf(offered, target === 'claude' || target === 'codex'), taken = baseTokens(base) + mentioned, { limit } = contextLimit(model, config.autoCompact);
           return { model, base, historyBytes: historyBudget(limit, taken + tokensOf(text)), room: Math.floor(model.cap * 0.9) - taken };   // room: what the model itself can still hold
         }
         // A local or Free call, with older tool output fitted to the model and the prompt counted.
-        function counted(l: Awaited<ReturnType<typeof limits>>, run: (m: LocalMessage[], t: Parameters<Complete>[1], s: AbortSignal, tokens: (n: number) => void) => ReturnType<Complete>): Complete {
+        function counted(l: Awaited<ReturnType<typeof limits>>, run: (m: LocalMessage[], t: Parameters<Complete>[1], s: AbortSignal, tokens: (n: number) => void, output: (n: number) => void) => ReturnType<Complete>): Complete {
           return async function* (m, t, s) {
             const sent = fitTools(m, l.room);
-            let tokens: number | undefined, reply = '', next;
-            const it = run(sent, t, s, n => { tokens = n; });
-            while (!(next = await it.next()).done) { if ('text' in next.value) reply += next.value.text; yield next.value; }
-            await ctx.onModelCall?.({ model: l.model, base: l.base, messages: messageTokens(sent) + mentioned, reply: tokensOf(reply + (next.value.length ? JSON.stringify(next.value) : '')), tokens });
+            let tokens: number | undefined, output: number | undefined, reply = '', next;
+            const it = run(sent, t, s, n => { tokens = n; }, n => { output = n; });
+            try {
+              while (!(next = await it.next()).done) { if ('text' in next.value) reply += next.value.text; yield next.value; }
+            } finally { if (!next?.done) await it.return([]); }
+            await ctx.onModelCall?.({ model: l.model, base: l.base, messages: messageTokens(sent) + mentioned, reply: output ?? tokensOf(reply + (next.value.length ? JSON.stringify(next.value) : '')), tokens });
             return next.value;
           };
         }
         // done: this turn's cloud tool calls and results, so a local fallback continues from them instead of redoing them.
         const steps = { used: 0 }, done: LocalMessage[] = [];
         async function* local(role: 'general' | 'coder', extra: string[] = [], messages?: LocalMessage[]): AsyncIterable<HarnessEvent> {
-          // A role that isn't loaded uses the other one; say so rather than switch silently.
+          const restricted = () => ctx.getSensitivity() !== 'cloud';
           const other = role === 'coder' ? 'general' : 'coder';
-          if (!o.models.url(role) && o.models.url(other)) {
+          if (!localEndpoint(o.models, role, restricted()) && localEndpoint(o.models, other, restricted())) {
             yield { t: 'backend', target: other === 'coder' ? 'local-coder' : 'local-general', reason: `Local ${role} isn't loaded; using Local ${other}` };
             role = other;
           }
-          const l = await limits(role === 'general' ? 'local-general' : 'local-coder');
-          yield* localTurn(counted(l, (m, t, s, tokens) => { const u = o.models.url(role) ?? o.models.url(other); if (!u) throw new Error('Local model unavailable'); return completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }, tokens, pace.maxTokens); }), tools, messages ?? [...localHistory(scoped, system + pace.step, text, l.historyBytes), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps);
+          const selected = (llamaOnly: boolean) => localEndpoint(o.models, role, llamaOnly) ?? localEndpoint(o.models, role === 'coder' ? 'general' : 'coder', llamaOnly);
+          const initial = selected(restricted()), preserveReasoning = !!initial && typeof initial !== 'string';
+          const target = role === 'general' ? 'local-general' : 'local-coder';
+          const l = await limits(target, tools, restricted());
+          const complete: Complete = async function* (m, t, s) {
+            const llamaOnly = restricted();
+            const u = selected(llamaOnly);
+            if (!u) throw new Error(llamaOnly && o.models.endpoint ? LLAMA_REQUIRED : 'Local model unavailable');
+            const callLimits = llamaOnly && preserveReasoning ? await limits(target, tools, true) : l;
+            const input = typeof u === 'string' && preserveReasoning ? m.map(message => {
+              if (message.role !== 'assistant' || !message.reasoning_content) return message;
+              const { reasoning_content: _reasoning, ...plain } = message; return plain;
+            }) : m;
+            return yield* counted(callLimits, (m, t, s, tokens, output) => completion(u, m, t, s, undefined, { chat_template_kwargs: { enable_thinking: thinking } }, tokens, pace.maxTokens, usage => { if (usage?.output !== undefined) output(usage.output); }))(input, t, s);
+          };
+          yield* localTurn(complete, tools, messages ?? [...localHistory(scoped, system + pace.step, text, l.historyBytes), ...done, ...(done.length ? extra : []).map(content => ({ role: 'user' as const, content }))], scoped, steps, undefined, preserveReasoning);
         }
         async function* handoff(messages?: LocalMessage[]) {
-          const role = !o.models.url('general') && o.models.url('coder') ? 'coder' : 'general';
+          const role = !localEndpoint(o.models, 'general', true) && localEndpoint(o.models, 'coder', true) ? 'coder' : 'general';
           yield { t: 'backend', target: role === 'coder' ? 'local-coder' : 'local-general', ...LOCAL } as const;
           yield* local(role, [CONTINUE], messages);
         }
@@ -248,7 +270,7 @@ export function createBackendFactory(o: BackendOptions) {
             if (e instanceof CapHit) {
               o.caps.hit(target, e.resetsAt);
               if (config.backend !== 'Auto') throw new Error('Waiting on limit');
-              target = o.models.url('coder') || o.models.url('general') ? 'local-coder' : 'free';
+              target = ctx.getSensitivity() !== 'cloud' || localReady() ? 'local-coder' : 'free';
               yield { t: 'backend', target, reason: `${r.target === 'claude' ? 'Claude' : 'Codex'} is at its limit` };
             } else throw e;
           }

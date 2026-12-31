@@ -112,7 +112,7 @@ export interface Dependencies {
   vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
-  writeGitDraft?: (kind:'commit'|'pull'|'guide',patch:string,signal:AbortSignal)=>Promise<string>;
+  writeGitDraft?: (kind:'commit'|'pull'|'guide',patch:string,signal:AbortSignal,sensitivity:Sensitivity)=>Promise<string>;
   rememberPermission?: (call: PermissionCall,config: Readonly<HarnessConfig>) => Promise<void>;
   approvalPending?: (id: string) => boolean;
   canonicalizeDirs?: (cwd: string,dirs: string[]) => Promise<string[]>;

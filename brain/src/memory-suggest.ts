@@ -6,7 +6,7 @@ import { chatRecord } from './collections.ts';
 import { streamLocal } from './local-llm.ts';
 import type { EventLog } from './log.ts';
 import { cloudChat, type Memory } from './memory.ts';
-import type { ModelManager } from './models.ts';
+import { localEndpoint, type LocalEndpoint, type LocalModels } from './omlx.ts';
 import { block } from './note-research.ts';
 import { createQueue } from './queue.ts';
 import type { Note, Vault } from './vault.ts';
@@ -36,7 +36,7 @@ function answer(reply: string): unknown {
 }
 
 export function createMemorySuggestions(d: { vault: Vault; memory: Pick<Memory, 'suggest' | 'suggestions'>; log: Pick<EventLog, 'append'>;
-  caps: Pick<Caps, 'capped' | 'hit'>; models: Pick<ModelManager, 'url'>; dataDir: string;
+  caps: Pick<Caps, 'capped' | 'hit'>; models: LocalModels; dataDir: string;
   claude?: typeof runClaude; local?: typeof streamLocal; now?: () => number }) {
   const now = d.now ?? Date.now, serial = createQueue();
   // A missing file means the defaults. One that can't be read fails the run and is never written over: its marks say what was read.
@@ -54,7 +54,7 @@ export function createMemorySuggestions(d: { vault: Vault; memory: Pick<Memory, 
     return s;
   });
 
-  async function ask(messages: Message[], url: string | null, signal: AbortSignal): Promise<string> {
+  async function ask(messages: Message[], url: LocalEndpoint | null, signal: AbortSignal): Promise<string> {
     const prompt = `${PROMPT}\n\n${block('messages', messages.map(m => m.text))}`, limit = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]);
     const output = url === null ? (d.claude ?? runClaude)({ prompt, model: 'haiku', cwd: join(d.dataDir, 'suggest-cwd'), signal: limit, ephemeral: true })
       : (d.local ?? streamLocal)(url, [{ role: 'user', content: prompt }], limit, { maxTokens: 4096, extra: { chat_template_kwargs: { enable_thinking: false } } });
@@ -88,7 +88,7 @@ export function createMemorySuggestions(d: { vault: Vault; memory: Pick<Memory, 
     for (const { id, path, after } of queue) {
       if (signal.aborted || result.read >= CHATS || waiting >= WAITING) break;
       // Read again now: what goes to Claude is the text whose level was just checked, not the listing's.
-      const cloud = await cloudChat(d.vault, path, id), url = cloud ? null : d.models.url('general');
+      const cloud = await cloudChat(d.vault, path, id), url = cloud ? null : localEndpoint(d.models, 'general', true);
       if (cloud ? !claude || d.caps.capped('claude') : !url) continue;
       const note = cloud ?? await d.vault.read(path).catch(() => null);
       const unread = note?.fm.type === 'chat' && note.fm.id === id ? danielsMessages(note, after) : [];

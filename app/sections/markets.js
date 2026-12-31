@@ -217,7 +217,9 @@
       const pick = id => v.rows.find(r => r.id === id), shown = ['SP500', 'NASDAQCOM', 'NASDAQQGLDI'].map(pick).filter(Boolean), held = brokerage();
       const tiles = shown.map(r => tile(r.name, value(r), delta(r), spark(r.points, rise(r), 56, 22), `${r.source}, ${day(r.date)} close.`, QUOTE[r.id])).join('') +
         (held === null ? '' : tile('Brokerage', '$' + number(held), '<span></span>', '<span></span>', 'Your brokerage account balance, from Plaid.'));
-      node.outerHTML = h.panel('Markets', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill', foot: `<a href="#/briefing/markets">${shown.length || !v.need.length ? 'Open Markets' : 'Add your market keys'}</a>` });
+      // Keep the panel itself: the dashboard hides, moves and sizes it.
+      const next = document.createElement('template'); next.innerHTML = h.panel('Markets', shown.length ? day(shown[0].date) + ' close' : '', shown.length ? tiles : h.empty(v.need.length ? 'Add your market keys to see real prices here.' : 'Market data isn’t available right now.'), { id: 'ov-markets', cls: 'ov-fill', foot: `<a href="#/briefing/markets">${shown.length || !v.need.length ? 'Open Markets' : 'Add your market keys'}</a>` });
+      node.replaceChildren(...next.content.firstElementChild.childNodes);
     },
   };
 })();

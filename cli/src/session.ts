@@ -8,6 +8,8 @@ export interface TeamDetail { name: string; when: string; orchestrator: { model:
 export type TeamSummary = { name: string; when: string; orchestrator: { model: string }; members: { role: string }[] } | { name: string; error: string };
 export interface SessionSummary { id: string; cwd: string; dirs: string[]; backend: string; mode: string; effort?: string; team?: string; sensitivity: string; title: string; state: string; pendingPermissionId?: string; queuePaused?: boolean; updatedAt?: string }
 export interface ModelChoices { choices: { claude: string; codex: string; antigravity?: string; general: string; coder: string }; claude: string[]; codex: string[]; antigravity?: string[]; local: { id: string; name: string; role: 'general' | 'coder'; loaded: boolean }[] }
+type AddModel = { repo: string; file: string; role: string; name: string }
+  | { runtime: 'omlx'; baseUrl: string; modelId: string; role: string; name: string; ctx: number };
 const base = '/api/harness/sessions';
 
 function sessionId(id: string): string {
@@ -31,7 +33,8 @@ export function sessions(brain: Brain = defaultBrain) {
     // Daniel's saved model per provider, shared with the app's chat.
     choices: (): Promise<ModelChoices> => brain.get('/api/model-choices'),
     choose: (patch: Partial<ModelChoices['choices']>): Promise<ModelChoices> => brain.patch('/api/model-choices', patch),
-    addModel: (body: { repo: string; file: string; role: string; name: string }): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
+    addModel: (body: AddModel): Promise<{ id: string; name: string; state: string }> => brain.post('/api/models', body),
+    discoverOmlx: (baseUrl: string): Promise<{ models: { id: string; ctx?: number }[] }> => brain.post('/api/models/discover', { baseUrl }),
     resumeQueue: (id: string): Promise<SessionSummary> => brain.post(`${base}/${sessionId(id)}/resume-queue`, {}),
     context: (id: string): Promise<ContextReport> => brain.get(`${base}/${sessionId(id)}/context`),
     // No time limit: a local model can take minutes to write the summary, and Esc stops it.

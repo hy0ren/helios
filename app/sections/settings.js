@@ -27,10 +27,10 @@
   const toggle = (key, on, label) => `<ui-switch class="set-pref-switch" data-set="${key}" aria-label="${label}"${on ? ' default-checked' : ''}${saving.has(key) ? ' disabled' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`;
   const preferenceSwitch = (key,label) => `<ui-switch class="set-pref-switch" data-pref="${key}" aria-label="${esc(label)}"${H.prefs.flag(key) ? ' default-checked' : ''}><ui-switch-thumb></ui-switch-thumb></ui-switch>`;
   const select = (key, list, on, label) => `<select class="input" data-set="${key}" aria-label="${label}"${saving.has(key) ? ' disabled' : ''}>${opts(list, on)}</select>`;
-  async function loadAll() {
+  async function loadAll(refreshModels = false) {
     if (!H.live || loading) return;
     loading = true;
-    await Promise.all(Object.entries(SOURCES).filter(([key]) => !S[key]).map(async ([key, path]) => {
+    await Promise.all(Object.entries(SOURCES).filter(([key]) => !S[key] || (refreshModels && key === 'models')).map(async ([key, path]) => {
       try { S[key] = await H.call('GET', path); } catch (_) { /* leave the failed section available for retry */ }
     }));
     attempted = true; loading = false;
@@ -39,14 +39,16 @@
   async function save(control, kind, key, value) {
     const id = control.dataset.set;
     if (saving.has(id)) return;
-    const target = kind === 'm' ? S.models.choices : S.voice, previous = target[key];
-    saving.add(id); control.disabled = true; target[key] = value;
+    const target = () => kind === 'm' ? S.models.choices : S.voice;
+    const previous = target()[key];
+    saving.add(id); control.disabled = true; target()[key] = value;
     try {
       const saved = await H.call(kind === 'm' ? 'PATCH' : 'POST', kind === 'm' ? SOURCES.models : SOURCES.voice, { [key]: value });
-      target[key] = (kind === 'm' ? saved.choices : saved)[key];
+      target()[key] = (kind === 'm' ? saved.choices : saved)[key];
+      if (kind === 'm') await H.refreshModelCaps?.();
       H.toast('Saved');
     } catch (error) {
-      target[key] = previous;
+      target()[key] = previous;
       H.toast(error.message);
     } finally {
       saving.delete(id);
@@ -63,7 +65,8 @@
     const local = (role) => m.local.filter(x => x.role === role).map(x => [x.id, x.name]);
     return h.lrow('Claude model', 'Used when a chat runs on Claude.', select('m:claude', claude, m.choices.claude, 'Claude model')) +
       h.lrow('Codex model', 'Used when a chat runs on Codex.', select('m:codex', codex, m.choices.codex, 'Codex model')) +
-      (local('general').length ? h.lrow('Local model', 'Answers private questions on this Mac.', select('m:general', local('general'), m.choices.general, 'Local model')) : '');
+      (local('general').length ? h.lrow('Local model', 'Used for general tasks on this Mac.', select('m:general', local('general'), m.choices.general, 'Local model')) : '') +
+      (local('coder').length ? h.lrow('Local coder model', 'Used for local coding tasks.', select('m:coder', local('coder'), m.choices.coder, 'Local coder model')) : '');
   }
   function voiceRows() {
     const v = S.voice;
@@ -514,4 +517,7 @@
   const views = {};
   Object.keys(pages).forEach(key => { views[key] = view(key); });
   H.addViews('settings', views);
+  H.on('navigate', ({ section, page }) => {
+    if (section === 'settings' && page === 'models') void loadAll(true);
+  });
 })();

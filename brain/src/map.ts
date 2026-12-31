@@ -1,11 +1,12 @@
 import { dirname, posix } from 'node:path';
 import type { Note } from './vault.ts';
 import type { Index } from './index-db.ts';
+import type { MapFixes } from './map-fixes.ts';
 
-export type Reason = 'linked' | 'cited' | 'mentions';
+export type Reason = 'linked' | 'cited' | 'added' | 'mentions';
 export interface NoteLink { kind: 'linked' | 'cited'; target: string; wiki: boolean }   // as written; resolved in buildMap
 export interface MapNode { path: string; title: string; kind: 'project' | 'person' | 'chat' | 'note'; id?: string }
-export interface MapView { nodes: MapNode[]; links: [from: number, to: number, why: Reason][] }   // numbers index into nodes
+export interface MapView { nodes: MapNode[]; links: [from: number, to: number, why: Reason][]; hidden: [number, number][] }   // numbers index into nodes
 
 const KIND = { projects: 'project', people: 'person', chats: 'chat' } as const;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -47,7 +48,7 @@ const key = (path: string) => path.normalize('NFC').toLowerCase();
 const byPath = (a: string, b: string) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 
 /** Every note, and what joins them. Titles and connections only: this goes to Daniel's own screen, never to a model. */
-export function buildMap(index: Pick<Index, 'mapRows' | 'mentioning'>): MapView {
+export function buildMap(index: Pick<Index, 'mapRows' | 'mentioning'>, fixes: MapFixes = { hidden: [], added: [] }): MapView {
   const rows = index.mapRows(), records = new Map(rows.records.map(r => [r.ref, r]));
   const nodes: MapNode[] = rows.notes.map(({ path, title }) => {
     const r = records.get(path);
@@ -78,9 +79,14 @@ export function buildMap(index: Pick<Index, 'mapRows' | 'mentioning'>): MapView 
     if (a !== undefined && b !== undefined && a !== b) links.set(`${a} ${b} ${why}`, [a, b, why]);
   };
   for (const l of rows.links) join(l.source, l.kind === 'cited' ? file(l.target) : l.wiki ? wiki(l.target, l.source) : markdown(l.target, l.source), l.kind);
+  for (const [a, b] of fixes.added) join(a, b, 'added');
+  const pair = (a: string, b: string) => a < b ? `${a}\n${b}` : `${b}\n${a}`, wrong = new Set(fixes.hidden.map(([a, b]) => pair(a, b))), hidden = new Map<string, [number, number]>();
   for (const r of rows.records) {
     if (r.type === 'chats' || !at.has(r.ref)) continue;
-    for (const path of index.mentioning(r.name)) join(path, r.ref, 'mentions');
+    for (const path of index.mentioning(r.name)) {
+      if (!wrong.has(pair(path, r.ref))) join(path, r.ref, 'mentions');
+      else if (at.has(path)) hidden.set(pair(path, r.ref), [at.get(path)!, at.get(r.ref)!]);
+    }
   }
-  return { nodes, links: [...links.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : 1)) };
+  return { nodes, links: [...links.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : 1)), hidden: [...hidden.values()] };
 }

@@ -3,6 +3,12 @@
   'use strict';
   const H = window.Helios, esc = H.h.esc;
   const text = value => String(value || '').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+  // The words that matched, marked in text that is escaped piece by piece.
+  function marked(value, q) {
+    const words=q.replace(/^>\s*/,'').match(/[\p{L}\p{N}]{2,}/gu);
+    if(!words)return esc(value);
+    return String(value).split(new RegExp('('+words.sort((a,b)=>b.length-a.length).join('|')+')','giu')).map((part,i)=>i%2?'<mark>'+esc(part)+'</mark>':esc(part)).join('');
+  }
   function pages() {
     const out=[];
     H.sections.forEach(section=>{
@@ -42,7 +48,7 @@
     return rows.sort((a,b)=>b.updated.localeCompare(a.updated));
   }
   function index() {
-    const out=[], add=(id,type,title,detail,run)=>out.push({id:type+':'+id,type,title:String(title||''),detail:String(detail||''),run});
+    const out=[], add=(id,type,title,detail,run,updated)=>out.push({id:type+':'+id,type,title:String(title||''),detail:String(detail||''),run,updated});
     H.data.list('agents').forEach(a=>add(a.id,'Agent',a.n,a.role+' · '+(a.paused?'Paused':a.s==='run'?'Working':a.s==='need'?'Needs you':'Scheduled'),()=>H.agents.open(a.id)));
     H.data.list('people').forEach(p=>add(p.id,'Person',p.name,p.circle+' · '+p.line,()=>H.people.open(p.id)));
     add('alex','Person','Alex','Romantic · Your partner',()=>H.navigate('pillars','romantic:Alex'));
@@ -52,7 +58,7 @@
     out.push(...chats);
     H.data.list('notes').forEach(n=>add(n.id,'Vault note',n.title,text(n.body || n.when),()=>{if(n.provenance && /\.md$/i.test(n.provenance.ref)){readNote({path:n.provenance.ref,title:n.title,snippet:n.body || n.when || ''});return;}if(!n.folder)return;const i=n.folder.indexOf('/');H.navigate(n.folder.slice(0,i),n.folder.slice(i+1));}));
     H.data.list('jobs').forEach(j=>add(j.id,'Job',j.t,j.agent+' · '+j.ctx,()=>H.navigate('briefing','jobs')));
-    H.data.list('events').forEach(e=>add(e.id,'Event',e.title,e.date+' · '+e.loc,()=>{H.state.calendar.anchor=e.date;H.navigate('briefing','calendar');H.rerender();}));
+    H.data.list('events').forEach(e=>add(e.id,'Event',e.title,e.date+' · '+e.loc,()=>{H.state.calendar.anchor=e.date;H.navigate('briefing','calendar');H.rerender();},e.date));
     H.data.list('notifications').forEach(n=>add(n.id,'Notification',n.title,n.detail,()=>H.navigate(...(n.link||['command','inbox']))));
     H.data.list('transactions').forEach(t=>add(t.id,'Transaction',t.merchant,t.date+' · '+t.category+' · '+t.amount+' '+t.currency,()=>H.navigate('pillars','financial:Checking')));
     H.data.list('runs').forEach(r=>add(r.key,'Agent run',r.x,r.id+' · '+r.t,()=>H.navigate('command','log')));
@@ -61,7 +67,11 @@
     add('permissions','Command','Agent permissions','Review every agent’s limits',()=>H.openSettings());
     return out;
   }
-  function query(q, onlyConversations = false) {
+  // What the "Show" filter covers; anything unlisted is only in Everything.
+  const GROUPS={Notes:['Vault note','Vault notes'],Chats:['Chat','Session'],Missions:['Mission','Task'],Decisions:['Decision'],Memories:['Memory'],'Agent work':['Agent work','Agent run','Job','File','Approval'],People:['Person'],Events:['Event','Meeting'],Pages:['Page','Command']};
+  const SPANS={'Past week':7,'Past month':30,'Past year':365};
+  const allowed=(row,show,since)=>(!GROUPS[show] || GROUPS[show].includes(row.type)) && (!SPANS[since] || Date.parse(row.updated)>=Date.now()-SPANS[since]*86400000);
+  function query(q, onlyConversations = false, show, since) {
     const onlyCommands=!onlyConversations && q.trimStart().startsWith('>');
     const value=(onlyCommands ? q.trim().replace(/^>\s*/,'') : q.trim()).toLowerCase();
     const words=(onlyConversations ? value : value.replace(/^open\s+/,'')).split(/\s+/).filter(Boolean);
@@ -76,6 +86,7 @@
     const candidates=onlyConversations?conversations(true):onlyCommands?commands:index().concat(commands);
     const rank=r=>r.title.toLowerCase()===value?0:r.title.toLowerCase().startsWith(value)?1:2;
     return candidates.filter(r=>{
+      if(!allowed(r,show,since))return false;
       const text=[r.title,r.detail,r.type,r.terms].join(' ').toLowerCase();
       return words.every(w=>text.includes(w));
     })
@@ -105,10 +116,11 @@
     const back=document.activeElement, d=dialog=document.createElement('dialog');d.className='dlg global-search';
     d.classList.toggle('conversation-search',onlyConversations);
     d.setAttribute('aria-labelledby','global-search-title');
-    d.innerHTML='<div class="search-head"><h2 id="global-search-title">Search Helios</h2><button type="button" class="btn btn-ghost sm" data-search-mode>Commands</button></div><label class="sr-only" for="global-search-input">Search everything or type a command</label><input id="global-search-input" class="input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results" autocomplete="off"><p class="search-help">↑ ↓ to choose · Enter to run · Esc to close</p><p class="search-status" role="status" aria-live="polite"></p><div id="global-search-results" role="listbox" aria-label="Search results"></div><button type="button" class="btn btn-ghost search-close">Close</button>';
+    d.innerHTML='<div class="search-head"><h2 id="global-search-title">Search Helios</h2><button type="button" class="btn btn-ghost sm" data-search-mode>Commands</button></div><label class="sr-only" for="global-search-input">Search everything or type a command</label><input id="global-search-input" class="input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results" autocomplete="off"><div class="search-filters"'+(onlyConversations?' hidden':'')+'><label>Show <select class="input" data-search-show><option>Everything</option>'+Object.keys(GROUPS).map(g=>'<option>'+g+'</option>').join('')+'</select></label><label>Changed <select class="input" data-search-since><option>Any time</option>'+Object.keys(SPANS).map(g=>'<option>'+g+'</option>').join('')+'</select></label></div><p class="search-help">↑ ↓ to choose · Enter to run · Esc to close</p><p class="search-status" role="status" aria-live="polite"></p><div id="global-search-results" role="listbox" aria-label="Search results"></div><button type="button" class="btn btn-ghost search-close">Close</button>';
     document.body.appendChild(d);const input=d.querySelector('input'),results=d.querySelector('[role=listbox]'),status=d.querySelector('[role=status]');let hits=[],active=0;
     const select=()=>{[...results.children].forEach((el,i)=>el.setAttribute('aria-selected',String(i===active)));input.setAttribute('aria-activedescendant',hits.length?'search-result-'+active:'');if(hits.length)results.children[active].scrollIntoView({block:'nearest'});};
-    let remote=[],lastQuery=null,timer=null,controller=null,revision=0,remoteError=false;
+    const show=d.querySelector('[data-search-show]'),since=d.querySelector('[data-search-since]');
+    let remote=[],records=[],lastQuery=null,timer=null,controller=null,revision=0,remoteError=false;
     const draw=()=>{
       const q=input.value.trim();
       const onlyCommands=!onlyConversations && q.startsWith('>');
@@ -118,11 +130,15 @@
       const mode=d.querySelector('[data-search-mode]');
       mode.textContent=onlyCommands||onlyConversations?'Search everything':'Commands';
       if(q!==lastQuery){
-        lastQuery=q;remote=[];remoteError=false;clearTimeout(timer);controller?.abort();const current=++revision;
+        lastQuery=q;remote=[];records=[];remoteError=false;clearTimeout(timer);controller?.abort();const current=++revision;
         if(!onlyCommands && !onlyConversations && H.live && q.length>=2) timer=setTimeout(async()=>{
-          controller=new AbortController();
+          controller=new AbortController();const signal=controller.signal;
+          H.call('GET','/api/search/records?q='+encodeURIComponent(q)).then(data=>{
+            if(disposed || current!==revision)return;
+            records=data.records.map(r=>({id:'record:'+r.id,type:r.type,title:r.title,detail:r.detail+' · '+r.why,updated:r.at,run:()=>{if(r.type==='Memory')H.openSettings('memory');else location.hash=r.href.slice(1);}}));draw();
+          }).catch(()=>{if(!disposed && current===revision){remoteError=true;draw();}});
           try{
-            const response=await fetch('/api/search?q='+encodeURIComponent(q),{credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal:controller.signal});
+            const response=await fetch('/api/search?q='+encodeURIComponent(q),{credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal});
             if(!response.ok)throw new Error('Search unavailable');
             const data=await response.json();
             if(disposed || current!==revision || input.value.trim()!==q)return;
@@ -134,13 +150,17 @@
           if(!disposed && current===revision)draw();
         },180);
       }
-      hits=query(input.value,onlyConversations).concat(remote);
+      d.querySelector('.search-filters').hidden=onlyConversations||onlyCommands;
+      const local=query(input.value,onlyConversations,...(onlyCommands?[]:[show.value,since.value]));
+      // The page already lists recent jobs; the brain's older ones join them, not repeat them.
+      const listed=new Set(local.filter(r=>r.type==='Job'||r.type==='Agent run').map(r=>r.title));
+      hits=local.concat(records.concat(remote).filter(r=>allowed(r,show.value,since.value) && !(r.type==='Agent work' && listed.has(r.title))));
       active=Math.max(0,hits.findIndex(hit=>hit.id===selected));
       const states=H.data.types().map(t=>H.data.status(t));
-      status.textContent=onlyConversations?(hits.length?(q ? hits.length+' results' : 'Recent conversations'):'No matching conversations.'):
+      status.textContent=onlyConversations?(hits.length?(q ? hits.length+(hits.length===1?' result':' results') : 'Recent conversations'):'No matching conversations.'):
         onlyCommands?(hits.length?hits.length+' commands':'No matching commands.'):states.some(s=>s.status==='loading')?'Loading connected data… Showing available results.':states.some(s=>s.status==='error')?'Some sources could not load. Showing the last available data.':!q?'Search notes, agents, chats, people, projects and more.':hits.length?hits.length+' results':'No results. Try a name or fewer words.';
       if(remoteError)status.textContent='Search unavailable. Showing available results.';
-      results.innerHTML=hits.map((r,i)=>'<div role="option" tabindex="-1" id="search-result-'+i+'" data-index="'+i+'" aria-selected="'+(i===active)+'"><span class="search-type">'+esc(r.type)+'</span><b>'+esc(r.title)+'</b>'+(r.shortcut?'<kbd>'+esc(r.shortcut)+'</kbd>':'')+'<small>'+esc(text(r.detail))+'</small></div>').join('');select();
+      results.innerHTML=hits.map((r,i)=>'<div role="option" tabindex="-1" id="search-result-'+i+'" data-index="'+i+'" aria-selected="'+(i===active)+'"><span class="search-type">'+esc(r.type)+'</span><b>'+marked(r.title,q)+'</b>'+(r.shortcut?'<kbd>'+esc(r.shortcut)+'</kbd>':'')+'<small>'+marked(text(r.detail),q)+'</small></div>').join('');select();
     };
     let disposed=false;
     const dispose=(restoreFocus=true)=>{
@@ -155,7 +175,7 @@
     const close=(restoreFocus=true)=>{if(d.open)d.close();dispose(restoreFocus);};
     closeCurrent=close;
     const choose=i=>{const hit=hits[i];if(!hit)return;close();hit.run();};
-    input.value=initial;input.addEventListener('input',draw);
+    input.value=initial;input.addEventListener('input',draw);show.onchange=since.onchange=draw;
     d.querySelector('[data-search-mode]').onclick=()=>{
       if(onlyConversations){open(input.value);return;}
       input.value=input.value.trimStart().startsWith('>')?'':'> ';draw();input.focus();

@@ -540,6 +540,7 @@
     ['Local general', 'Private, on the Mac Studio'],
     ['Free', 'Free cloud models, the last backup']
   ];
+  var MODELS_WITH_CODER = [...MODELS.slice(0, -1), ['Local coder', 'Runs on the Mac Studio'], MODELS.at(-1)];
   var EFFORTS = [['Low', 'Fast answers for quick questions'], ['Medium', 'Balanced, the default'], ['High', 'Slower, thinks it through'], ['Extra high', 'For hard problems'], ['Max', 'Takes as long as it needs']];
   var saved = function (k, d) { try { return localStorage.getItem('helios.' + k) || d; } catch (e) { return d; } };
   H.prefs = { model: function () { return saved('model', 'Auto'); }, effort: function () { return saved('effort', 'Medium'); },
@@ -580,7 +581,8 @@
     var extra = H.LOCAL_PERMISSIONS.slice(4).map(toItem);
     popMenu(anchor, [{ head: 'Local Permissions' }].concat(primary, [{ sep: true }], extra), function (it) { onPick(it.value); }, { cls: 'perm-menu', label: 'Local Permissions' });
   };
-  H.MODELS = MODELS; H.EFFORTS = EFFORTS;   /* one list: Command center's chat reuses these */
+  Object.defineProperty(H, 'MODELS', { get: () => H.caps().local.coderName ? MODELS_WITH_CODER : MODELS });
+  H.EFFORTS = EFFORTS;
   /* What each model offers, from the brain (GET /api/models/capabilities); a sample in mock mode, the brain's own fallback until it answers. */
   var LEVEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }, ALL = Object.keys(LEVEL);
   var CAPS_SAMPLE = { claude: { levels: ALL, fast: 'Uses extra usage credits' }, codex: { levels: ALL, ultra: true, fast: '1.5x speed' }, free: { levels: ['low', 'medium', 'high'] }, local: { name: 'Qwen3.8 Flash Next', levels: [], thinking: true } };
@@ -590,8 +592,11 @@
   function loadCaps() {
     if (H.live) return H.call('GET', '/api/models/capabilities').then(function (c) { caps = c; H.emit('prefs', { key: 'caps' }); }, function () {});
   }
-  /* There is one local model, so it goes by its own name. 'Local general' and 'Local coder' stay the stored values. */
-  H.modelLabel = function (name) { return /^Local (general|coder)$/.test(name) ? H.caps().local.name || 'Local model' : name; };
+  H.modelLabel = function (name) {
+    if (!/^Local (general|coder)$/.test(name)) return name;
+    var local = H.caps().local;
+    return (name === 'Local coder' && local.coderName) || local.name || 'Local model';
+  };
   H.refreshModelCaps = loadCaps;
   if (H.on) H.on('start', loadCaps);
   /* model + saved effort -> the levels it offers (labels), the nearest one at or below the saved one, and its switches */
