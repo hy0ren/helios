@@ -1217,6 +1217,7 @@
       if (steering && chatReferences.length) { H.toast('Use Send to include project chat references.'); return; }
       if (chatReferences.length>8) { H.toast('Include up to eight project chat references.'); return; }
       if (steering && attachedImages.length) { H.toast('Send the image as a separate message.'); return; }
+      if (H.hold(ta, () => send(steering))) return;
       if (steering) {
         const revision=JSON.stringify([ta.value,excerpts,localOnly,links?.format()]);
         steeringPending=true;
@@ -1460,7 +1461,7 @@
         });
       }
     }, dispose() {
-      disposed = true;
+      disposed = true; H.hold.cancel(ta);
       sourceStyling.dispose();
       uploadController.abort();
       clearTimeout(uploadTimer);

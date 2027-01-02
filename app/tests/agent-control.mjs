@@ -106,6 +106,7 @@ try {
   const assignee = page.getByRole('combobox',{name:'Assign to',exact:true});
   const editor = page.getByRole('textbox',{name:'Task',exact:true});
   await editor.fill('Implement new form controls');
+  await page.waitForFunction(() => customElements.get('ui-collapsible') && customElements.get('ui-collapsible-trigger'));   // a press before then does nothing
   await chooser.press('Enter');
   await page.getByText('5 of 5 accepted · codex / mini',{exact:true}).waitFor();
   const recommended = page.getByRole('button',{name:'Choose Scout for implementation',exact:true});

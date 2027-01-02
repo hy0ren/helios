@@ -154,6 +154,17 @@
       focus
     };
   }
+  const plural = (n, one, many = one+'s') => `${n} ${n===1 ? one : many}`;
+  function periodSummary(s) {
+    const group = (title, list, row) => list.total ? h.group(list.total>list.top.length ? `${title} (${list.top.length} of ${list.total})` : title, list.top.map(row).join('')) : '';
+    const linked = r => h.lrow(esc(r.title),esc([r.source,time(r.at)].filter(Boolean).join(' / ')),'',{href:r.href});
+    const said = [s.done && plural(s.done,'job')+' finished', s.failed && s.failed+' failed', s.decisions.total && plural(s.decisions.total,'decision')+' made', s.files.total && plural(s.files.total,'file')+' changed'].filter(Boolean);
+    if (!said.length) return '';
+    return `<section aria-labelledby="history-summary"><h2 id="history-summary">Summary</h2><p>${said.join(', ')}.</p>
+      ${group('Decisions',s.decisions,linked)}${group('Failed jobs',s.failures,linked)}
+      ${group('Files changed most',s.files,f=>h.lrow(esc(f.title),plural(f.times,'change'),'',{href:f.href}))}
+      ${group('Who did the work',s.agents,a=>h.lrow(esc(a.name),`${a.done} finished, ${a.failed} failed, ${plural(a.files,'file')} changed`))}</section><h2>All events</h2>`;
+  }
 
   H.addViews('command', { timeline: {
     live:true,
@@ -169,6 +180,7 @@
           <div data-history-filter="project"></div>
           <div data-history-filter="agent"></div>
           <button class="btn" type="submit">Search</button></form>
+          <div class="history-periods" role="group" aria-label="Period">${[['Today',0],['Past 7 days',7],['Past 30 days',30]].map(([label,days])=>h.button(label,{size:'sm',attrs:`data-period="${days}"`})).join('')}</div>
           <section data-decision-detail aria-label="Decision details" hidden></section>
           <details class="history-checkpoints">
             <summary>Project checkpoints</summary>
@@ -182,6 +194,7 @@
           <p data-history-compare></p>
           <div data-suggestions></div>
           <div data-agents></div>
+          <div data-summary></div>
           <div data-history-rows></div>
           <div data-more></div>
         </div>`;
@@ -222,7 +235,7 @@
         const continued=append&&el.ownerDocument.activeElement===previousMore;
         status.textContent='Searching…';
         try {
-          const report=await H.call('POST','/api/activity',{q,after,before,mission,project,agent,kind,offset:previousCount},undefined,signal);
+          const report=await H.call('POST','/api/activity',{q,after,before,mission,project,agent,kind,offset:previousCount,period:!append&&!!(after||mission)},undefined,signal);
           if (request!==current) return;
           filters(report.counts);
           const facets=report.facets??{projects:[],agents:[],sessions:[]};
@@ -241,6 +254,8 @@
               const now=report.counts[k]||0, was=report.previous[k]||0;
               return now===was ? [] : [`${k.toLowerCase()} ${now} (was ${was})`];
             }).join(', ')||'no difference')+'.';
+          if (!append) el.querySelector('[data-summary]').innerHTML=report.period ? periodSummary(report.period) : '';
+          el.querySelector('[data-history-summary]').hidden=!!el.querySelector('[data-summary]').firstElementChild;
           const suggestions=report.suggestions;
           el.querySelector('[data-suggestions]').innerHTML=suggestions.length ? h.group('Agents for similar work',
             suggestions.map(s=>h.lrow(esc(s.name+' on '+[s.tool,s.model].filter(Boolean).join(' / ')),esc(`${s.done} completed, ${s.failed} failed for ${s.kind} tasks`),
@@ -274,6 +289,14 @@
         if (assign) { H.state.overnightAgent=assign.dataset.assign; return; }
         const checkpoint=e.target.closest('[data-checkpoint]');
         if(checkpoint) return details.previewCheckpoint(checkpoint);
+        const period=e.target.closest('[data-period]');
+        if (period) {
+          const from=new Date(); from.setHours(0,0,0,0); from.setDate(from.getDate()-period.dataset.period);
+          form.elements.since.value=new Date(from-from.getTimezoneOffset()*60000).toISOString().slice(0,16);
+          form.elements.until.value='';
+          form.requestSubmit();
+          return;
+        }
         const control=e.target.closest('[data-history]');
         if(!control)return;
         if(control.dataset.history==='new-decision') return details.editDecision();

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
+import { loadChromium, launchChrome, addPasskey, freePort, until } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
 const chromium = await loadChromium();
@@ -113,7 +113,7 @@ try {
   await modelPicker.waitFor({state:'detached'});
   assert.equal(await chip.textContent(), 'Extra high');
   let sent;
-  await page.route('**/api/chat', r => { sent = JSON.parse(r.request().postData()); r.abort(); });
+  await page.route('**/api/chat', r => { sent = JSON.parse(r.request().postData()); r.fulfill({ contentType: 'text/event-stream', body: 'event: error\ndata: {"message":"Stand-in answer"}\n\n' }); });   // an aborted send would go back in the box
   const panelComposer=page.locator('#hp-input');
   await panelComposer.fill('Hello'); await panelComposer.press('Enter');
   assert.equal(await panelComposer.inputValue(),'Hello\n');
@@ -402,7 +402,7 @@ ${text}
   const tees = mem.locator('.mem-row', { hasText: 'Atlas Knit' }); assert.match(await tees.textContent(), /Local, Claude and Codex/);
   assert.equal(await mem.getByRole('heading', { name: 'Suggested', exact: true }).count(), 0, 'nothing left to review');
   await mem.getByRole('switch', { name: 'Suggest memories from chats' }).click();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/memory/suggestions')).enabled === false);
+  await until(page, async () => (await Helios.call('GET', '/api/memory/suggestions')).enabled === false);
   await reopen();
   assert.equal(await mem.getByRole('switch', { name: 'Suggest memories from chats' }).getAttribute('aria-checked'), 'false');
   assert.equal(await sugg.count(), 0); assert.match(await tees.textContent(), /Local, Claude and Codex/); assert.equal(await page.evaluate(() => window.pwned), undefined);
@@ -474,9 +474,9 @@ ${text}
   await wake.waitFor();
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
   await wake.press('Space');
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === true);
+  await until(page, async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === true);
   await wake.click();
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === false);
+  await until(page, async () => (await Helios.call('GET', '/api/voice/settings')).wakeWord === false);
   const rejectVoice = r => r.request().method() === 'POST'
     ? r.fulfill({ status: 503, json: { error: 'Voice settings unavailable' } }) : r.fallback();
   await page.route('**/api/voice/settings', rejectVoice);
@@ -486,7 +486,7 @@ ${text}
   await page.unroute('**/api/voice/settings', rejectVoice);
   await page.evaluate(() => Helios.navigate('settings', 'models'));
   await sd.locator('[data-set="m:claude"]').selectOption('claude-opus-5-6');
-  await page.waitForFunction(async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-6');
+  await until(page, async () => (await Helios.call('GET', '/api/model-choices')).choices.claude === 'claude-opus-5-6');
   await page.evaluate(() => Helios.call('PATCH', '/api/model-choices', { claude: 'claude-opus-5-5' })); await page.reload();
   await page.waitForFunction(() => window.Helios?.current?.section); await page.evaluate(() => Helios.navigate('command', 'usage'));
   await page.waitForFunction(() => Helios.current.page === 'usage'); await page.evaluate(() => Helios.navigate('settings', 'models'));

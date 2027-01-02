@@ -26,7 +26,7 @@
     async function send(again) {   /* again: Ask locally repeats a message as a turn of its own */
       const text = again ? again.text : ta.value.trim();
       if (!text) { ta.focus(); return; }
-      if (st.busy) return;
+      if (st.busy || !again && H.hold(ta, () => send())) return;
       if (!again) { ta.value = ''; grow(); }
       const history = turns.filter(t => t.reply).flatMap(t => [{ role: 'user', text: t.user }, { role: 'assistant', text: t.reply }]);
       const turn = { user: text, reply: '' }; turns.push(turn);
@@ -42,6 +42,13 @@
       if (!turn.reply) turn.reply = reply._md.trim();   /* a stopped reply still counts as what was said */
       if (!disposed) scroll();
     }
+    st.unsent = (request, reply) => {
+      if (disposed) return false;
+      reply.previousElementSibling.remove(); reply.remove();
+      if (request.forceLocal) { local = true; paintChips(); }
+      ta.value = [request.text, ta.value].filter(Boolean).join('\n\n'); grow();
+      return true;
+    };
     const renderNote = () => H.chat.noteChip(node.querySelector('.ws-ctx'), note, () => { note = null; renderNote(); });
     const openPicker = (focusEffort = false) => H.modelMenu(chip, model, null, effort, null, null, { chat: true, model: version, apply(selection) {
       model = selection.provider;
@@ -68,7 +75,7 @@
       title: () => 'Invisible chat',
       state: () => st.busy ? 'run' : '',
       level: () => local ? 'local' : st.level || 'cloud',
-      destroy() { disposed = true; st.controller?.abort(); turns.length = 0; node.replaceChildren(); unbindNotes(); unbindSlash(); }
+      destroy() { disposed = true; H.hold.cancel(ta); st.controller?.abort(); turns.length = 0; node.replaceChildren(); unbindNotes(); unbindSlash(); }
     };
   });
   H.workspace.newInvisible = where => H.workspace.open({ kind: 'invisible', id: '', role: 'invisible-' + Math.random().toString(36).slice(2, 8) }, where || 'tab');

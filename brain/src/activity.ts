@@ -7,7 +7,7 @@ import type { Mission } from './missions.ts';
 export type ActivityRow = {
   at:string; kind:string; title:string; source:string; href:string;
   jobId?:string; outcome?:string; feedback?:string; mission?:string; missions?:string[];
-  projects?:string[]; agent?:string; session?:string; reason?:string;
+  projects?:string[]; agent?:string; session?:string; reason?:string; by?:string;
 };
 type Note = { id?:string; name?:string; title?:string; updatedAt?:string; messages?:unknown[] };
 type Session = { id:string; title:string; cwd:string; updatedAt:string; changes:{path:string;at:string}[] };
@@ -51,7 +51,7 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
       const stats:Agent=agents.get(agent)??{agent,name:e.by||agent,done:0,failed:0,retries:0,seconds:0,accepted:0,reverted:0,
         tools:Object.create(null),models:Object.create(null),issues:Object.create(null),byTask:Object.create(null)};
       agents.set(agent,stats);
-      const row:ActivityRow={agent,projects:e.proj?[e.proj]:undefined,at:e.at,kind:'Job',title:e.title,source:[stats.name,e.proj].filter(Boolean).join(' / '),href:e.link?.[1]==='overnight'?'#/briefing/overnight':'#/command/log?job='+id,jobId:id};
+      const row:ActivityRow={agent,projects:e.proj?[e.proj]:undefined,at:e.at,kind:'Job',title:e.title,source:[stats.name,e.proj].filter(Boolean).join(' / '),href:e.link?.[1]==='overnight'?'#/briefing/overnight':'#/command/log?job='+id,jobId:id,by:stats.name};
       job={row,start:Date.parse(e.at),finished:false,stats,files:new Map()};
       jobs.set(id,job);
       rows.push(row);
@@ -95,7 +95,7 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
       row.feedback=verdict.review+(verdict.detail?' — '+verdict.detail:'');
       if (verdict.detail) stats.issues[verdict.detail]=(stats.issues[verdict.detail]||0)+1;
     }
-    for (const [path,at] of files) rows.push({at,kind:'File',title:path,source:row.source+' / '+row.title,href:row.href,projects:row.projects,agent:row.agent});
+    for (const [path,at] of files) rows.push({at,kind:'File',title:path,source:row.source+' / '+row.title,href:row.href,projects:row.projects,agent:row.agent,by:stats.name});
   }
   const windows=new Set(sessions.map(s=>s.id));
   for (const [notes,kind,route] of [[chats,'Chat','chats'],[projects,'Project','projects']] as const) {
@@ -115,6 +115,30 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
   }
   rows.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
   return {rows,agents:[...agents.values()]};
+}
+
+/** What a stretch of history came to: counted from the records, so no model reads them. Each list is the top few, with its full size. */
+export function activitySummary(rows:ActivityRow[], top=5) {
+  const files=new Map<string,{title:string;times:number;href:string}>(), agents=new Map<string,{name:string;done:number;failed:number;files:Set<string>}>();
+  const decisions:ActivityRow[]=[], failures=new Map<string,ActivityRow>();
+  let done=0, failed=0;
+  for(const row of rows) {
+    const agent=row.by ? agents.get(row.by)??{name:row.by,done:0,failed:0,files:new Set<string>()} : undefined;
+    if(agent) agents.set(agent.name,agent);
+    if(row.kind==='Decision' && !row.outcome) decisions.push(row);
+    if(row.kind==='File') {
+      const file=files.get(row.title)??{title:row.title,times:0,href:row.href};   // rows are newest first, so this is the latest change
+      file.times++; files.set(row.title,file); agent?.files.add(row.title);
+    }
+    if(row.kind==='Job' && row.outcome==='done') { done++; agent!.done++; }
+    if(row.kind==='Job' && row.outcome==='fail') { failed++; agent!.failed++; if(!failures.has(row.title)) failures.set(row.title,row); }
+  }
+  const few=({title,source,href,at}:ActivityRow)=>({title,source,href,at});
+  return {done,failed,
+    decisions:{total:decisions.length,top:decisions.slice(0,top).map(few)},
+    failures:{total:failures.size,top:[...failures.values()].slice(0,top).map(few)},
+    files:{total:files.size,top:[...files.values()].sort((a,b)=>b.times-a.times).slice(0,top)},
+    agents:{total:agents.size,top:[...agents.values()].map(a=>({...a,files:a.files.size})).sort((a,b)=>b.done+b.failed-a.done-a.failed||b.files-a.files).slice(0,top)}};
 }
 
 export function recommendAgents(stats:Agent[], task:string, available:{id:string;paused:boolean;tool:string;model?:string}[]) {

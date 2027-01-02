@@ -29,5 +29,14 @@ export async function addPasskey(cdp) {
 /** Theme and layout changes fade, even with reduced motion: wait for them before measuring. */
 export const settled = page => page.evaluate(async () => {
   await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
-  await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
+  await Promise.all(document.getAnimations().filter(a => a.playState !== 'paused' && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
 });
+
+/* Wait for an async check in the page. waitForFunction takes an async function's promise as true, so it never really waits. */
+export async function until(page, check, arg, timeout = 12000) {
+  const end = Date.now() + timeout;
+  while (!await page.evaluate(check, arg)) {
+    if (Date.now() > end) throw new Error('Timed out waiting for ' + check);
+    await page.waitForTimeout(100);
+  }
+}

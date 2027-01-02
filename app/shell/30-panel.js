@@ -444,9 +444,10 @@
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
         if (request.invisible) { delete request.chatId; request.level = state.level; }
-        var failed, hidden = 0, memoryTopics = [];
+        var failed, hidden = 0, memoryTopics = [], heard = false, lost = false;
         try {
           await H.chat.request(request, function (event, data) {
+            heard = true;
             if (event === 'meta') {
               if (request.invisible) state.level = data.level; else state.chatId = data.chatId;
               if (state === active && H.emit) H.emit('desktop-selection');
@@ -467,12 +468,18 @@
             else if (event === 'error') failed = data.message;
             if (scroll) scroll();
           }, controller.signal);
-        } catch (error) { failed = controller.signal.aborted ? 'Reply stopped' : error.message; }
+        } catch (error) {
+          lost = !heard && !controller.signal.aborted && (error.away || error instanceof TypeError);
+          failed = controller.signal.aborted ? 'Reply stopped' : lost ? 'Can’t reach the Mac Studio' : error.message;
+        }
         finally { state.busy = false; state.controller = null; thought.settle(); H.markdown(node, node._md, true); }
         if (controller.signal.aborted) failed = 'Reply stopped';
+        /* It may still have arrived, so it is never sent again by itself: the words go back in the box for Daniel to decide. */
+        if (lost && state.unsent && state.unsent(request, node)) { H.toast('Can’t reach the Mac Studio. Your message is back in the box'); if (scroll) scroll(); return; }
         if (failed) {
           var error = document.createElement('span'); error.className = 'faint'; error.textContent = failed; sources.append(error);
           if (!controller.signal.aborted && !/^\s*\/debate(?:\s|$)/i.test(request.text)) {
+            if (lost) { var again1 = document.createElement('button'); again1.type = 'button'; again1.className = 'btn sm'; again1.textContent = 'Try again'; again1.onclick = function () { run(local); }; node.appendChild(again1); }
             var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = 'Retry locally'; retry.onclick = function () { run(true); }; node.appendChild(retry);
           }
         } else if (onAnswer && node._md.trim()) onAnswer(head);
@@ -787,6 +794,7 @@
     t.thread.id = 'hp-thread';          /* #hp-thread is always the visible conversation */
     el.thread = t.thread;
     if (t.status === 'need') t.status = '';
+    if (switching && H.hold) H.hold.cancel(el.input);   /* the box now shows another tab; the message stays there as its draft */
     el.input.value = t.draft || '';
     grow();
     renderCtx();
@@ -961,7 +969,15 @@
     return inline;
   }
 
+  function unsent(t, request, node) {
+    if (request.forceLocal && !routing(t).forceLocal) return false;   /* asked locally: back in the box it could go to the cloud */
+    node.previousElementSibling.remove(); node.remove();
+    t.draft = [request.text, t === active ? el.input.value : t.draft].filter(Boolean).join('\n\n');
+    if (t === active) { el.input.value = t.draft; grow(); }
+    return true;
+  }
   function liveReply(t, request) {
+    t.unsent = function (request, node) { return unsent(t, request, node); };
     pending++; setPill();
     H.chat.reply(t, request, t.thread, function () { if (t === active) toBottom(t); setStatus(t); }, function (head) {
       head.insertAdjacentHTML('beforeend', LIVE_ACTS_HTML);
@@ -1003,6 +1019,7 @@
     if (H.live && active.busy) return;
     var text = el.input.value.trim();
     if (!text) { el.input.focus(); return; }
+    if (H.hold && H.hold(el.input, send)) return;
     addMe(text);
     el.input.value = '';
     active.draft = '';

@@ -11,6 +11,7 @@ import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
 import { startServer } from '../../brain/src/server.ts';
 import { createHarness } from '../../brain/src/harness/session.ts';
+import { until } from './lib.mjs';
 
 if (process.platform!=='darwin') { console.log('remote-terminal: skipped, the PTY uses macOS'); process.exit(0); }
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE ||
@@ -193,7 +194,7 @@ try {
 
   await dock.getByRole('button',{name:'Close',exact:true}).click();
   await dock.waitFor({state:'detached'});
-  for (const terminal of [first,second]) await page.waitForFunction(async url=>(await fetch(url,{headers:Helios.auth.headers()})).status===404,endpoint+'/'+terminal);
+  for (const terminal of [first,second]) await until(page, async url=>(await fetch(url,{headers:Helios.auth.headers()})).status===404,endpoint+'/'+terminal);
   assert.deepEqual(errors,[]);
   console.log('remote-terminal: PASS');
 } finally { await browser?.close(); await server?.close(); await rm(dir,{recursive:true,force:true}); }

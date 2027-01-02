@@ -166,7 +166,7 @@
           controller=new AbortController();const signal=controller.signal, extra=remoteParams();
           H.call('GET','/api/search/records?q='+encodeURIComponent(q)+extra).then(data=>{
             if(disposed || current!==revision)return;
-            records=data.records.map(r=>({id:'record:'+r.id,type:r.type,title:r.title,detail:r.detail+' · '+r.why,updated:r.at,source:'records',sensitivity:r.sensitivity,run:()=>{if(r.type==='Memory')H.openSettings('memory');else location.hash=r.href.slice(1);}}));draw();
+            records=data.records.map(r=>({id:'record:'+r.id,type:r.type,title:r.title,detail:r.detail+' · '+r.why,updated:r.at,source:'records',sensitivity:r.level,run:()=>{if(r.type==='Memory')H.openSettings('memory');else location.hash=r.href.slice(1);}}));draw();
           }).catch(()=>{if(!disposed && current===revision){remoteError=true;draw();}});
           try{
             const response=await fetch('/api/search?q='+encodeURIComponent(q)+extra,{credentials:'same-origin',cache:'no-store',headers:H.auth.headers(),signal});

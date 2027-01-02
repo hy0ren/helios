@@ -7,6 +7,8 @@
   const list = (title, rows) => rows.length ? h.group(title, rows.join('')) : '';
   const link = x => h.lrow(esc(x.title), esc(x.detail), '', { href: x.href });
 
+  const unsaved = new Map();   /* what was typed in a meeting he left before it could be saved; gone on reload */
+
   H.addViews('briefing', { meetings: {
     live: true,
     renderOnData: false,
@@ -52,7 +54,7 @@
           ([b.people, b.decisions, b.open, b.before, b.notes].some(x => x.length) ? '' : '<p class="set-empty">Nothing in your records mentions this meeting yet.</p>') +
           `<form class="night-form"><label>Agenda<textarea class="input" name="agenda" maxlength="10000" rows="5">${esc(m.agenda)}</textarea></label>
             <div data-mic></div><label>Notes<textarea class="input" name="notes" maxlength="50000" rows="10" placeholder="Decision: …&#10;Action: … by 2027-01-08">${esc(m.notes)}</textarea></label>
-            <div class="night-patch"><button class="btn btn-primary" type="submit">Save</button>${button('remove', 'Move to trash')}</div></form><div data-meet-outcomes></div>`;
+            <div class="night-patch"><button class="btn btn-primary" type="submit">Save</button>${button('history', 'History')}${button('remove', 'Move to trash')}</div></form><div data-meet-outcomes></div>`;
         const form = root.querySelector('form');
         stopAudio = H.meetingAudio(form.querySelector('[data-mic]'), form.elements.notes);
         form.oninput = () => { dirty = true; };
@@ -61,16 +63,26 @@
         drawOutcomes();
       }
       const change = (action, more) => H.call('POST', '/api/meetings', { action, id, revision: data.meeting.revision, ...more });
+      const clash = form => ['Agenda', 'Notes'].map(label => ({ label, field: form.elements[label.toLowerCase()], text: data.meeting[label.toLowerCase()] }));
       async function save() {
-        const { agenda, notes } = root.querySelector('form').elements, sent = agenda.value + '\0' + notes.value;
-        try { data = await change('save', { agenda: agenda.value, notes: notes.value }); dirty = agenda.value + '\0' + notes.value !== sent; proposal = null; drawOutcomes(); say('Saved.'); return true; }
-        catch (e) { say(e.message); return false; }   // the words stay in the form
+        const form = root.querySelector('form'), { agenda, notes } = form.elements, sent = agenda.value + '\0' + notes.value, foot = form.querySelector('.night-patch');
+        try { data = await change('save', { agenda: agenda.value, notes: notes.value }); dirty = agenda.value + '\0' + notes.value !== sent; proposal = null; H.newer.clear(foot); drawOutcomes(); say('Saved.'); return true; }
+        catch (e) {   // the words stay in the form
+          if (!e.now) { say(e.message); return false; }
+          const was = data.meeting; data = { ...data, meeting: e.now };
+          if (e.now.agenda === was.agenda && e.now.notes === was.notes) return save();   // only its summary or outcomes moved on
+          say(''); H.newer.show(foot, clash(form)); return false;
+        }
       }
       async function act(b) {
         const kind = b.dataset.meet;
         if (kind === 'note') { H.readNote({ ...data.brief.notes[+b.dataset.i], snippet: '' }); return; }
         if (kind === 'discard') { proposal = null; drawOutcomes(); return; }
         if (kind !== 'remove' && dirty && !await save()) return;
+        if (kind === 'history') {
+          H.versions.open({ id, title: data.meeting.title, onRestored: async () => { data = await H.call('GET', '/api/meetings?id=' + encodeURIComponent(id)); if (!gone) { proposal = null; draw(); root.querySelector('[data-meet=history]').focus(); } } });
+          return;
+        }
         b.disabled = true;
         try {
           if (kind === 'remove') { await change('remove'); dirty = false; H.toast('Meeting moved to the trash.'); location.hash = '/briefing/meetings'; return; }
@@ -97,12 +109,25 @@
         try {
           if (!id) { const found = await H.call('GET', '/api/meetings'); if (!gone) drawList(found); return; }
           [data, missions] = await Promise.all([H.call('GET', '/api/meetings?id=' + encodeURIComponent(id)), H.call('GET', '/api/missions').then(r => r.missions.filter(m => m.status === 'active'), () => [])]);
-          if (!gone) draw();
+          if (gone) return;
+          draw();
+          const kept = unsaved.get(id), form = root.querySelector('form'); unsaved.delete(id);
+          if (kept) {
+            form.elements.agenda.value = kept.agenda; form.elements.notes.value = kept.notes; dirty = true;
+            if (data.meeting.agenda === kept.was.agenda && data.meeting.notes === kept.was.notes) say('These notes weren’t saved last time. Save them now.');
+            else H.newer.show(form.querySelector('.night-patch'), clash(form));
+          }
         } catch (e) { say(e.message); }
       })();
       const warn = e => { if (dirty) e.preventDefault(); };
       addEventListener('beforeunload', warn);
-      return () => { stopAudio?.(); if (dirty) void save(); gone = true; removeEventListener('beforeunload', warn); };
+      return () => {
+        stopAudio?.();
+        if (dirty) {
+          const { agenda, notes } = root.querySelector('form').elements, kept = { agenda: agenda.value, notes: notes.value, was: data.meeting };
+          void save().then(ok => { if (!ok) { unsaved.set(id, kept); H.toast('Your meeting notes aren’t saved yet. Open the meeting again to save them.'); } });
+        }
+        gone = true; removeEventListener('beforeunload', warn); };
     }
   } });
 })();

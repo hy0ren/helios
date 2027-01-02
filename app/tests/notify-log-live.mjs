@@ -112,6 +112,15 @@ try {
   await main.getByText(/1 accepted, 0 reverted/).waitFor();
 
   await main.getByText('Selected models · claude / sonnet × 3').waitFor();
+  // A period sums itself up: what finished, what failed and who did it. All of history stays a plain list.
+  const sum = main.getByRole('region',{name:'Summary'});
+  assert.equal(await sum.count(),0);
+  await query.fill(''); await main.getByRole('button',{name:'Past 30 days',exact:true}).press('Enter');
+  await sum.getByText(/2 jobs finished, 1 failed/).waitFor();
+  await sum.getByText('Scout',{exact:true}).waitFor(); await sum.getByText(/2 finished, 1 failed/).waitFor();
+  if (process.env.TIMELINE_SHOT) await page.screenshot({path:process.env.TIMELINE_SHOT,fullPage:true});
+  await main.getByLabel('Since').fill(''); await query.fill('hoodie'); await query.press('Enter');
+  await main.getByText('Showing 1 of 1 event.').waitFor(); assert.equal(await sum.count(),0);
   // The Timeline also covers jobs outside the client's recent runs.
   await page.evaluate(() => Helios.data.replace('runs', Helios.data.list('runs').filter(r=>!r.x.includes('hoodie'))));
   const archived=page.waitForResponse(r=>r.url().endsWith('/api/activity') && r.request().postDataJSON()?.jobId);

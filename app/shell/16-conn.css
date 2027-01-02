@@ -53,3 +53,7 @@
   .conn-banner .cb-t{flex-basis:100%;order:3;white-space:normal;line-height:1.35}
   .conn-banner .cb-act{margin-left:auto}
 }
+
+/* a message waiting in its composer for the Mac to come back (shell/13-hold.js) */
+.hold-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 4px 12px;color:var(--ember);font:500 var(--t-sm)/1.35 var(--ui)}
+@media(max-width:639px){.hold-bar .btn.sm{min-height:44px}}

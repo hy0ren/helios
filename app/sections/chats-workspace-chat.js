@@ -279,7 +279,7 @@
       const raw = ta.value.trim();
       const text = (/^\/debate(?:\s|$)/i.test(raw) ? [raw, linked] : [linked, raw]).filter(Boolean).join('\n\n');
       if (!text) { ta.focus(); return; }
-      if (st.busy || creatingProject) return;
+      if (st.busy || creatingProject || H.hold(ta, send)) return;
       if (folderPath && H.live) {
         creatingProject = true;
         const savedRaw = ta.value;
@@ -316,6 +316,14 @@
       ta.value = ''; updateDraft();
       ask({...options(),text});
     }
+    st.unsent = (request, reply) => {
+      const at = nodes.indexOf(reply);
+      if (disposed || at < 1) return false;
+      nodes.splice(at - 1, 2).forEach(x => x.remove());
+      if (request.forceLocal) { local = true; paintChips(); }   /* it was for local models only, and stays so */
+      ta.value = [request.text, ta.value].filter(Boolean).join('\n\n'); updateDraft();
+      return true;
+    };
     function ask(request) {
       turn(request.text);
       H.chat.reply(st, request, live, scroll, undefined, ask);   /* it renders the Markdown itself */
@@ -521,7 +529,7 @@
         if (typeof saved.note?.ref === 'string' && typeof saved.note?.title === 'string') { note = saved.note; renderNote(); }
         if (ta.value) requestAnimationFrame(grow);
       },
-      destroy() { disposed=true; off(); offPrefs(); unbindNotes(); unbindSlash(); find.destroy(); links.dispose(); }
+      destroy() { disposed=true; H.hold.cancel(ta); off(); offPrefs(); unbindNotes(); unbindSlash(); find.destroy(); links.dispose(); }
     };
   });
 })();

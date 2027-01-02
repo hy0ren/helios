@@ -59,6 +59,8 @@ try {
   const alert = main.getByRole('article', { name: 'Lab review and Dentist overlap tomorrow' }), status = main.locator('.alert-work [data-night-status]');
   await alert.getByText('Lab review runs until 3:00 PM, and Dentist starts at 2:30 PM.').waitFor();
   await alert.getByRole('button', { name: 'Snooze a day' }).press('Enter'); await status.getByText('Alert snoozed.').waitFor(); assert.equal(await alert.count(), 0);
+  const refreshed = page.waitForResponse(r => r.url().endsWith('/api/attention') && r.request().method() === 'GET'); await page.evaluate(() => Helios.emit('source', { type: 'events' })); await refreshed; await page.waitForTimeout(200);
+  assert.equal(await status.textContent(), 'Alert snoozed.', 'new data arriving doesn’t wipe what his action said'); assert.equal(await alert.count(), 0);
   await main.getByText('Earlier alerts (1)').click(); await main.getByRole('button', { name: /^Bring back/ }).press('Enter'); await alert.waitFor();
   await main.getByText('Choose what to watch').click();
   const routine = main.getByRole('switch', { name: 'Recurring calendar preparation' });
@@ -142,6 +144,12 @@ try {
   await privacy.selectOption('Cloud allowed'); await titles(['Atlas', 'Letterpress basics', 'Old ink']);
   await search.getByLabel('Changed').selectOption('Past week'); await titles(['Atlas', 'Letterpress basics']);
   await privacy.selectOption('Any level'); await results.filter({ hasText: 'Print diary' }).waitFor(); assert.equal(await results.filter({ hasText: 'Old ink' }).count(), 0, 'notes follow the date filter too');
+  // Missions, memories and agent work carry a level too, so the Sensitivity filter keeps the ones that match it.
+  await call('POST', '/api/memory', { action: 'add', topic: 'Quokka cloud', text: 'quokka', cloud: true }); await call('POST', '/api/memory', { action: 'add', topic: 'Quokka private', text: 'quokka', cloud: false });
+  const sensitivity = search.locator('[data-search-sensitivity]'), quokka = want => page.waitForFunction(w => JSON.stringify([...document.querySelectorAll('#global-search-results [role=option] b')].map(x => x.textContent).filter(t => t.startsWith('Quokka')).sort()) === JSON.stringify(w), want);
+  await search.locator('[data-search-since]').selectOption('Any time'); await search.locator('[data-search-about]').selectOption({ index: 0 }); await box.fill('quokka'); await quokka(['Quokka cloud', 'Quokka private']);
+  await sensitivity.selectOption('local'); await quokka(['Quokka private']); await sensitivity.selectOption('cloud'); await quokka(['Quokka cloud']);
+  await sensitivity.selectOption(''); await quokka(['Quokka cloud', 'Quokka private']); await box.fill('print shop');
   await search.getByLabel('Changed').selectOption('Any time'); await pickAbout.selectOption('Mira Vale'); await titles(['Letterpress basics', 'Mira Vale']);
   await box.fill(''); await titles(['Letterpress basics', 'Mira Vale']);
   await sweep('.global-search', 'search-filters');
@@ -177,6 +185,11 @@ try {
   await main.getByRole('combobox', { name: 'Mission', exact: true }).click();
   await main.getByRole('option', { name: 'Launch the store', exact: true }).click(); await main.getByLabel('Since').fill(`${new Date(Date.now() - 864e5).toLocaleDateString('en-CA')}T00:00`); await main.getByRole('button', { name: 'Search', exact: true }).click();
   await main.getByText(/decision 1 \(was 0\)/).waitFor(); await main.getByText('Showing 2 of 2 events.').waitFor();
+  const sum = main.getByRole('region', { name: 'Summary' }); await sum.getByText('1 decision made.').waitFor(); await sum.getByRole('link', { name: /Use Postgres — Backups are simpler/ }).waitFor();
+  await main.getByRole('combobox', { name: 'Mission', exact: true }).click(); await main.getByRole('option', { name: 'Any mission', exact: true }).click();
+  await main.getByRole('button', { name: 'Past 7 days' }).click(); await sum.waitFor();
+  assert.equal(await main.getByLabel('Since').inputValue(), await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toLocaleDateString('en-CA') + 'T00:00'; }));
+  if (shots) await page.screenshot({ path: join(shots, 'timeline-summary.png'), animations: 'disabled', fullPage: true });
   await sweep('.history-view', 'timeline');
 
   // Meetings: prepared from a real event, notes become outcomes, and an outcome becomes a decision in the mission.

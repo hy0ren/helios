@@ -1,0 +1,4 @@
+.version-history .version-text { max-height:min(40vh,360px);overflow:auto;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:var(--r-ctl,8px);white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--t-sm);color:var(--ink-2); }
+.version-history .version-text:focus-visible { outline:2px solid var(--arc);outline-offset:2px; }
+.version-history .dlg-foot { flex-wrap:wrap; }
+@media(max-width:639px){.version-history :is(.btn,select.input){min-height:44px}}

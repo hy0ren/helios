@@ -9,7 +9,7 @@
   const SOURCES = { models: '/api/model-choices', agentModels: '/api/agent-models', voice: '/api/voice/settings', privacy: '/api/settings/privacy', health: '/api/health',
     instructions: '/api/settings/instructions', keys: '/api/settings/keys', remote: '/api/settings/remote', tokens: '/api/ingest-tokens', devices: '/api/devices', passkeys: '/api/passkeys' };
   const INSTRUCTIONS_MAX = 8000;
-  let draft = null;   // unsaved instructions survive re-renders
+  let draft = null, from = '', clash = null;   // unsaved instructions survive re-renders, with the text they started from and the newer text if a save was refused
   let minted = null;  // a new token, shown once until Done
   const saving = new Set(), scrolls = {};
   const motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -123,7 +123,7 @@
     if (!S.instructions) return offline();
     const saved = S.instructions.text || '', text = draft ?? saved;
     return `<div class="set-text"><textarea class="input" data-instructions rows="9" maxlength="${INSTRUCTIONS_MAX}" aria-label="Custom instructions" placeholder="For example: Call me Daniel. Keep answers short and skip the preamble. I work in Python and TypeScript.">${esc(text)}</textarea>` +
-      `<div class="set-text-foot"><span class="num" data-instructions-count>${text.length.toLocaleString()} / ${INSTRUCTIONS_MAX.toLocaleString()}</span>${h.button('Save', { variant: 'primary', size: 'sm', attrs: `data-set-act="instructions"${text.trim() === saved.trim() ? ' disabled' : ''}` })}</div></div>`;
+      `<div class="set-text-foot"><span class="num" data-instructions-count>${text.length.toLocaleString()} / ${INSTRUCTIONS_MAX.toLocaleString()}</span>${h.button('History', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="instructions-history"' })}${h.button('Save', { variant: 'primary', size: 'sm', attrs: `data-set-act="instructions"${text.trim() === saved.trim() ? ' disabled' : ''}` })}</div></div>`;
   }
   /* Keys: names and whether each is set, grouped by what they're for. Values never reach the app. */
   function keyGroups() {
@@ -220,8 +220,11 @@
   async function saveInstructions(b) {
     const area = document.querySelector('[data-instructions]'); if (!area) return;
     b.disabled = true; b.textContent = 'Saving…';
-    try { S.instructions = await H.call('POST', SOURCES.instructions, { text: area.value }); draft = null; H.toast(S.instructions.text ? 'Saved instructions' : 'Cleared instructions'); }
-    catch (err) { H.toast(err.message); }
+    try { S.instructions = await H.call('POST', SOURCES.instructions, { text: area.value, was: draft === null ? S.instructions.text : from }); draft = clash = null; H.toast(S.instructions.text ? 'Saved instructions' : 'Cleared instructions'); }
+    catch (err) {
+      if (err.now) { draft = area.value; S.instructions = err.now; from = err.now.text; clash = { label: 'Instructions', text: from }; }
+      else H.toast(err.message);
+    }
     finally { if (onSettings()) H.rerender(); }
   }
   /* Desktop: Electron's main process asks in a native dialog, then mints. Browser: a passkey step-up first. */
@@ -376,6 +379,7 @@
     if (dlg && dlg.dataset.fresh) { delete dlg.dataset.fresh; search.focus({ preventScroll: true }); }
     else if (dlg && !el.contains(document.activeElement)) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
     const sync = () => {
+      const area = clash && el.querySelector('[data-instructions]'); if (area) H.newer.show(el.querySelector('.set-text-foot'), [Object.assign(clash, { field: area })]);
       if (key === 'memory') H.memory?.mount(el.querySelector('[data-personal-memory]'));
       const t = el.querySelector('.set-head h2'); if (t) t.textContent = needle() ? 'Search results' : pages[key].title;
       const acts = el.querySelector('.set-head .actions'); if (acts) acts.hidden = !!needle();
@@ -395,6 +399,7 @@
     const input = (e) => {
       if (e.target.matches('[data-settings-search]')) { query = e.target.value; body.innerHTML = content(key); main.scrollTop = 0; sync(); }
       else if (e.target.matches('[data-instructions]')) {
+        if (draft === null) from = S.instructions.text || '';
         const v = draft = e.target.value, n = el.querySelector('[data-instructions-count]'), save = el.querySelector('[data-set-act="instructions"]');
         n.textContent = `${v.length.toLocaleString()} / ${INSTRUCTIONS_MAX.toLocaleString()}`; save.disabled = v.trim() === (S.instructions.text || '').trim();
       }
@@ -450,6 +455,10 @@
         finally { b.disabled = false; }
       }
       else if (b.dataset.setAct === 'instructions') saveInstructions(b);
+      else if (b.dataset.setAct === 'instructions-history') {
+        if (draft !== null && draft.trim() !== (S.instructions.text || '').trim()) H.toast('Save your changes first, then open History.');
+        else H.versions.open({ id: 'instructions', title: 'your custom instructions', onRestored: async () => { draft = clash = null; S.instructions = await H.call('GET', SOURCES.instructions); if (onSettings()) H.rerender(); } });
+      }
       else if (b.dataset.setAct === 'connectors') H.navigate('connectors', 'linked');
       else if (b.dataset.setAct === 'devices-out') confirmSignOutAll();
       else if (b.dataset.setAct === 'token-new') newToken(b);

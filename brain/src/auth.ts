@@ -11,7 +11,8 @@ import type { Config } from './config.ts';
 
 export class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  now?: object;   // what is saved instead, when an edit was refused as out of date
+  constructor(status: number, message: string, now?: object) { super(message); this.status = status; this.now = now; }
 }
 
 // hdr: hash of the per-session header token (X-Helios-Session). Cookies ignore ports, so another localhost port could

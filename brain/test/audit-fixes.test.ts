@@ -233,8 +233,7 @@ test('runner & team-run: jobDir cleaned up after exit; summary sensitivity block
   const { jobId } = await cloudRuns.start({ team: 'web-build', task: 'x', cwd: repo });
   const ctx = runner.byToken(runner.token(jobId)!)!;
   assert.ok(cloudRuns.agent(ctx.agent.id));
-  for (let i = 0; i < 200 && runner.isRunning(jobId); i++) await new Promise(r => setTimeout(r, 10));
-  await new Promise(r => setTimeout(r, 30));
+  for (const end = Date.now() + 10_000; Date.now() < end && cloudRuns.agent(ctx.agent.id);) await new Promise(r => setTimeout(r, 10));
   assert.equal(cloudRuns.agent(ctx.agent.id), undefined, 'team defs are pruned when run ends');
 });
 

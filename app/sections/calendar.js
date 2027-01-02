@@ -204,9 +204,11 @@
   /* ---------- add and edit ---------- */
   const seg = (group, opts, on) => `<div class="seg" role="group">${Object.keys(opts).map(v =>
     `<button type="button" data-pick="${group}" data-value="${v}" aria-pressed="${v === on}">${opts[v]}</button>`).join('')}</div>`;
-  function editDialog(orig, preset) {
-    const st = S(), o = orig || { title: '', date: TODAY, s: 600, e: 660, allDay: false, cal: 'personal', loc: '', notes: '', repeat: 'none', ...preset };
+  /* `typed` is what a failed save held: the form opens with it again */
+  function editDialog(orig, preset, typed) {
+    const st = S(), before = orig || { title: '', date: TODAY, s: 600, e: 660, allDay: false, cal: 'personal', loc: '', notes: '', repeat: 'none', ...preset }, o = { ...before, ...typed };
     const s = o.allDay ? 540 : o.s, e = o.allDay ? 600 : o.e;
+    let was = { ...before, cal: calKey(before.cal) };   /* the event as this form found it */
     H.openDialog({
       title: orig ? 'Edit event' : 'New event',
       text: 'Saves to Google Calendar as soon as you add it.',
@@ -233,7 +235,16 @@
         const ns = allDay ? null : fromTime(v('s') || '00:00'), ne = allDay ? null : fromTime(v('e') || '00:00') || 1440;   // ending at 00:00 is midnight that night
         if (!allDay && ne <= ns) return 'The event has to end after it starts.';
         const data = { title: v('title'), date: v('date'), s: ns, e: ne, allDay, cal: pick('cal'), loc: v('loc'), notes: v('notes'), repeat: pick('rep') };
-        if (H.live) { saveLive(orig, data); return true; }
+        if (H.live) {
+          const now = orig && st.events.find(x => x.id === orig.id), newer = now && { ...now, cal: calKey(now.cal) };
+          const { value, clash } = newer ? H.newer.merge(was, newer, data, [['title'], ['date', 's', 'e', 'allDay'], ['cal'], ['loc'], ['notes'], ['repeat']]) : { value: data, clash: [] };
+          if (clash.length) {
+            was = newer;
+            const k = clash[0], said = k === 'date' ? `${newer.date}${newer.allDay ? ', all day' : `, ${toTime(newer.s)} to ${toTime(newer.e)}`}` : newer[k] || 'empty';
+            return `The ${k === 'date' ? 'time' : { loc: 'location', cal: 'calendar' }[k] || k} changed somewhere else after you opened this. It is now: ${said}. Save again to replace it with yours.`;
+          }
+          saveLive(orig, value, () => editDialog(orig && (st.events.find(x => x.id === orig.id) || orig), null, data)); return true;
+        }
         let id;
         if (orig) { Object.assign(st.events.find(x => x.id === orig.id), data); id = orig.id; }
         else { id = 'event-' + crypto.randomUUID(); st.events.push({ id, ...data }); }
@@ -248,19 +259,19 @@
   }
 
   /* Live: Google first, then the brain rewrites the note and the stream refreshes this page. */
-  async function writeLive(operation, success, failure) {
+  async function writeLive(operation, success, failure, again) {
     if (!pendingWrites) writeFailed = false;
     pendingWrites++; paintSync();
     try {
       await operation(); H.toast(success);
     } catch (err) {
-      writeFailed = true; H.toast(failure(err.message));
+      writeFailed = true; H.toast(failure(err.message), again && { action: { label: 'Edit again', run: again }, ms: 30000 });
     } finally { pendingWrites--; paintSync(); }
   }
-  function saveLive(orig, data) {
+  function saveLive(orig, data, again) {
     S().anchor = data.date;
     writeLive(() => orig ? H.call('PATCH', `/api/events/${encodeURIComponent(orig.id)}`, data) : H.call('POST', '/api/events', data),
-      `${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`, message => `Couldn't save ${data.title}: ${message}`);
+      `${orig ? 'Saved' : 'Added'} ${data.title} to Google Calendar.`, message => `Couldn't save ${data.title}: ${message}`, again);
   }
   function remove(id) {
     const st = S(), i = st.events.findIndex(x => x.id === id), o = st.events[i];

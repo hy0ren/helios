@@ -2,8 +2,7 @@
    H.conn.state       'nominal' | 'syncing' | 'unreachable' | 'offline'
    H.conn.set(s)      change state (emits 'conn'); 'syncing' remembers the state to return to
    H.conn.sync()      "Sync now": a short syncing pass, then back to the settled state
-   H.conn.queue(lbl)  call before running a command; true = queued (Studio unreachable), so don't run it now
-   H.conn.syncedAt / H.conn.queued / H.conn.readOnly
+   H.conn.syncedAt / H.conn.readOnly / H.conn.queued (messages waiting in their boxes, kept by shell/13-hold.js)
    Live mode: shell/11-source.js drives the state from the brain (SSE + /api/health); H.conn.health is the last /api/health.
    Mock demo: '#/command/overview?conn=offline' (or unreachable, syncing), or Simulate in the chip's popover.
    The frame owns this status: titlebar chip + popover, a banner over the main sheet, the rail sync button.
@@ -28,22 +27,11 @@
       C.state = s;
       if (s !== 'syncing') C.settled = s;
       if (s === 'nominal' && was === 'unreachable') C.syncedAt = Date.now();
-      if (s !== 'unreachable' && s !== 'syncing' && C.queued.length) {
-        H.toast && H.toast(`Sent ${C.queued.length} queued ${C.queued.length === 1 ? 'command' : 'commands'}`);
-        C.queued = [];
-      }
       paint();
       H.emit('conn', C);
     },
     upFor(sec) { const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600); return d ? `${d}d ${h}h` : `${h}h ${Math.floor(sec % 3600 / 60)}m`; },
-    queue(label) {
-      if (C.settled !== 'unreachable') return false;
-      C.queued.push(String(label || 'Command'));
-      H.toast && H.toast(`Queued. It goes to the Mac Studio when it’s reachable`);
-      paint();
-      H.emit('conn', C);
-      return true;
-    },
+    repaint: () => paint(),
     sync() {
       if (C.state === 'syncing') return;
       if (H.source) { H.source.reload(); H.source.poll(); }   /* live: ask the brain again; mock: the simulated pass below */
@@ -80,7 +68,7 @@
     const s = C.settled, q = C.queued.length;
     if (C.state === 'syncing') return 'Syncing the vault and connectors with the Mac Studio.';
     if (s === 'unreachable') return `Can’t reach the Mac Studio over Tailscale. Showing data cached ${ago(C.syncedAt)}, read only.` +
-      (q ? ` ${q} queued ${q === 1 ? 'command goes' : 'commands go'} out when it’s back.` : ' Commands you give now wait and go out when it’s back.');
+      (q ? ` ${q} ${q === 1 ? 'message goes' : 'messages go'} out when it’s back.` : ' Messages you send now go out when it’s back. Other changes can’t be saved yet.');
     if (H.live) return s === 'offline' ? 'The Mac Studio has no internet. Vault data still syncs.' : `Mac Studio reachable, synced ${ago(C.syncedAt)}.`;
     if (s === 'offline') return `The Mac Studio has no internet. Agents are running on ${LOCAL} until the internet is back.`;
     return `Mac Studio reachable, cloud agents online, synced ${ago(C.syncedAt)}.`;

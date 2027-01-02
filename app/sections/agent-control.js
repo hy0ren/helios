@@ -185,7 +185,7 @@
         if (!limits.contains(document.activeElement)) {
           replace(limits, `<div class="ac-limit-grid">${Object.entries(budgets).map(([key, label]) => field(label, key,
             `<ui-number-input name="${key}" default-value="${report.limits[key]}" min="${key === 'retries' ? 0 : 1}" max="${report.ceiling[key]}" step="1">
-              <ui-number-input-group><ui-number-input-control><input class="input" id="ac-${key}" inputmode="numeric" value="${report.limits[key]}"></ui-number-input-control></ui-number-input-group>
+              <ui-number-input-group><ui-number-input-control><input class="input" id="ac-${key}" aria-label="${label}" inputmode="numeric" value="${report.limits[key]}"></ui-number-input-control></ui-number-input-group>
             </ui-number-input>`)).join('')}</div>
             <div class="ac-actions">${button('Save execution limits', 'limits')}</div>`);
         }

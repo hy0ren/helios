@@ -37,18 +37,21 @@
     mount(el) {
       const status = el.querySelector('[data-night-status]'), list = el.querySelector('[data-alerts]'), form = el.querySelector('[data-alert-rules]'), history = el.querySelector('[data-alert-past]');
       if (!H.live) { status.textContent = 'Connect to the brain to see alerts.'; return; }
-      let settings, projects = [], switchValues = {}, version = 0;
-      function draw(data) {
-        status.textContent = data.unavailable.length ? 'Couldn’t check: ' + data.unavailable.join(', ') + '.' : '';
+      let settings, projects = [], switchValues = {}, version = 0, acting = 0, late = false, said = false, gone = false;
+      function draw(data, refresh) {
+        const gaps = data.unavailable.length ? 'Couldn’t check: ' + data.unavailable.join(', ') + '.' : '';
+        if (gaps || !refresh || !said) { status.textContent = gaps; said = false; }   // a refresh leaves what his last action said
         list.innerHTML = h.group('Needs you', data.items.length ? data.items.map(row).join('') : '<p class="set-empty">Nothing needs you right now.</p>');
         history.innerHTML = data.history.length ? `<details${history.querySelector('details')?.open ? ' open' : ''}><summary>Earlier alerts (${data.history.length})</summary>${data.history.map(past).join('')}</details>` : '';
         if (!settings) { switchValues = {...data.settings.kinds, notify:data.settings.notify}; form.innerHTML = `<details><summary>Choose what to watch</summary>${rules(data.settings, data.projects || [])}</details>`; }
         settings = data.settings; projects = data.projects || [];
       }
       async function load(input) {
+        if (input) acting++; else if (acting) { late = true; return false; }   // a refresh never replaces the answer to an action
         const mine = ++version;
-        try { const data = await (input ? H.call('POST', '/api/attention', input) : H.call('GET', '/api/attention')); if (mine === version) draw(data); return true; }
-        catch (e) { if (mine === version) status.textContent = e.message; return false; }
+        try { const data = await (input ? H.call('POST', '/api/attention', input) : H.call('GET', '/api/attention')); if (mine === version) draw(data, !input); return true; }
+        catch (e) { if (mine === version) { status.textContent = e.message; said = !!input; } return false; }
+        finally { if (input && !--acting && late) { late = false; if (!gone) void load(); } }
       }
       async function set(control, value) {
         const name = control.dataset.alertSet, next = name in settings.kinds ? { ...settings, kinds: { ...settings.kinds, [name]: value } } : { ...settings, [name]: value };
@@ -76,14 +79,14 @@
         b.disabled = true;
         const ok = await load({ action: act === 'week' ? 'snooze' : act, id: b.dataset.id, ...(act === 'week' ? { days: 7 } : act === 'snooze' ? { days: 1 } : {}) });
         if (!ok) { b.disabled = false; return; }
-        status.textContent = act === 'restore' ? 'Alert brought back.' : act === 'dismiss' ? 'Alert dismissed.' : 'Alert snoozed.';
+        status.textContent = act === 'restore' ? 'Alert brought back.' : act === 'dismiss' ? 'Alert dismissed.' : 'Alert snoozed.'; said = true;
         const next = list.querySelector('[data-alert]') || history.querySelector('summary');
         next?.focus();
       });
       const off = H.on('source', ({ type }) => { if (['events', 'notes', 'projects', 'jobs', 'runs', 'connectors', 'reconnect'].includes(type)) void load(); });
       const timer = setInterval(() => { if (!document.hidden) void load(); }, 60000);
       void load();
-      return () => { version++; off(); clearInterval(timer); };
+      return () => { gone = true; version++; off(); clearInterval(timer); };
     }
   } });
 })();

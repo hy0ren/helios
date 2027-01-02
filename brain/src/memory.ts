@@ -162,9 +162,11 @@ export function createMemory(vault: Vault, now = Date.now) {
       delete fm.cloudOk;
       await vault.write(path, fm, text.trim() + '\n');
       await vault.remove(otherPath);
+      await vault.versions?.erase([otherId]);
     } else if (action === 'forget') {
       await suppress(n);
       await vault.remove(path);
+      await vault.versions?.erase([id]);
     }
     else if (action === 'pin') await vault.write(path, { ...n.fm, pinned: n.fm.pinned !== true }, n.body);
     else if (action === 'use') await vault.write(path, { ...n.fm, off: n.fm.off !== true }, n.body);

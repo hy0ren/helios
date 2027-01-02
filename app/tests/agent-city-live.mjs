@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { loadChromium, launchChrome, addPasskey, freePort } from './lib.mjs';
+import { loadChromium, launchChrome, addPasskey, freePort, until } from './lib.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..'), repo = resolve(app, '..'), require = createRequire(import.meta.url);
 const chromium = await loadChromium();
@@ -63,7 +63,7 @@ try {
   await page.evaluate(() => Helios.call('POST','/api/overnight',{
     agent:'scout',task:'Private morning assignment',at:new Date(Date.now()+1500).toISOString(),
   }));
-  await page.waitForFunction(async () => (await Helios.call('GET','/api/overnight')).items.some(i=>i.state==='done'), undefined, { polling:500, timeout:30000 });
+  await until(page, async () => (await Helios.call('GET','/api/overnight')).items.some(i=>i.state==='done'), undefined, 30000);
   await page.evaluate(() => Helios.navigate('briefing','jobs'));
   const overnight = main.getByRole('link',{name:'Open overnight',exact:true});
   await overnight.waitFor();

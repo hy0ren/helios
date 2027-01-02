@@ -46,6 +46,8 @@ await fixture(async ({page,origin,main})=>{
     Helios.panel.ask('',{title:'Attached',context:'Sensitive context'});
     return !Helios.panel.prepareRestart() && !sessionStorage.getItem('helios.panelRestart');
   }));
+  await page.evaluate(()=>document.querySelector('[aria-label="Remove Attached from context"]').click());
+  assert(await page.evaluate(()=>{ const ready=Helios.panel.prepareRestart(); Helios.panel.cancelRestart(); return ready; }),'removing it allows a restart');
   await main.getByRole('button',{name:'Check for updates',exact:true}).press('Enter');
   await main.getByText('Running brain',{exact:true}).waitFor();
   assert.equal(await main.getByRole('button',{name:'Update and restart'}).count(),0);
@@ -65,8 +67,9 @@ await fixture(async ({page,origin,main})=>{
     const real=window.heliosDesktop;
     window.updateCalls=[];
     window.fakeDesktop=on=>{ window.heliosDesktop=on?{
-      async releaseInfo(){ const {available}=await Helios.call('GET','/api/releases'), old={...available,version:'1.0.0',components:{...available.components,desktop:'0'.repeat(64)}};
-        return {installed:old,running:old,candidate:available,previous:old,canUpdate:true,canRollback:true,reason:''}; },
+      async releaseInfo(){ const {available}=await Helios.call('GET','/api/releases'), old={...available,version:'1.0.0',artifact:'a'.repeat(64),components:{...available.components,desktop:'0'.repeat(64)}};
+        return {installed:old,running:old,candidate:{...available,artifact:'b'.repeat(64)},   // every signed build has its own artifact
+         previous:old,canUpdate:true,canRollback:true,reason:''}; },
       updateRelease:action=>{ window.updateCalls.push(action); window.updateProgress('Verifying the application and the local build receipt…');
         return new Promise(done=>{ window.finishUpdate=message=>done({message}); }); },
       onUpdateProgress:fn=>{ window.updateProgress=fn; return ()=>{}; }

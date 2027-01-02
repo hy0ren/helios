@@ -13,7 +13,10 @@
 .history-view details { padding:0 12px 8px; overflow-wrap:anywhere; }
 .history-view details .btn { margin:8px 8px 0 0; }
 .history-view p { color:var(--ink-2); }
-.history-view [data-suggestions]:empty, .history-view [data-more]:empty, .history-view [data-agents]:empty { display:none; }
+.history-periods { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.history-view [data-summary] > h2, .history-view [data-summary] > section > h2 { margin:20px 0 4px; }
+.history-view [data-summary] .lgroup { margin-top:16px; }
+.history-view [data-summary]:empty, .history-view [data-suggestions]:empty, .history-view [data-more]:empty, .history-view [data-agents]:empty { display:none; }
 .history-view [data-kinds]:empty { display:none; }
 .history-view ui-toggle-group { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .history-view ui-toggle .btn[aria-pressed="true"] { color:var(--arc-hi); border-color:currentColor; }

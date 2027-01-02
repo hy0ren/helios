@@ -64,14 +64,29 @@ export async function restoreFromTrash(vault: Vault, id: string): Promise<{ path
   return { paths: await notesUnder(vault, side.from), from: side.from, extra: side.extra };
 }
 
+// The ids of the notes at an absolute path, read as text so a note with broken frontmatter still counts.
+async function idsUnder(abs: string): Promise<string[]> {
+  const stat = await lstat(abs).catch(missing);
+  if (!stat) return [];
+  const files = stat.isDirectory() ? (await readdir(abs, { recursive: true, withFileTypes: true })).filter(f => f.isFile()).map(f => join(f.parentPath, f.name)) : stat.isFile() ? [abs] : [];
+  const ids = await Promise.all(files.filter(f => f.toLowerCase().endsWith('.md')).map(async f => /^id:\s*["']?([\w-]+)/m.exec(await readFile(f, 'utf8').catch(() => ''))?.[1]));
+  return ids.filter(id => id !== undefined);
+}
+
 export async function purgeFromTrash(vault: Vault, id: string): Promise<boolean> {
   const rel = decode(id);
   if (!rel) return false;
   const abs = await vault.resolve(`${TRASH}/${rel}`);
   if (!await lstat(abs).catch(missing)) return false;
+  const ids = vault.versions ? await idsUnder(abs) : [];
   await rm(abs, { recursive: true, force: true });
   await rm(`${abs}.json`, { force: true });
+  await vault.versions?.erase(ids);
   return true;
 }
 
-export const emptyTrash = async (vault: Vault) => rm(await vault.resolve(TRASH), { recursive: true, force: true });
+export async function emptyTrash(vault: Vault) {
+  const abs = await vault.resolve(TRASH), ids = vault.versions ? await idsUnder(abs) : [];
+  await rm(abs, { recursive: true, force: true });
+  await vault.versions?.erase(ids);
+}

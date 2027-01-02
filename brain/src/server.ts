@@ -30,11 +30,12 @@ import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
 import { createMissions, MissionError } from './missions.ts';
 import { searchRecords } from './search-records.ts';
+import { createVersions } from './versions.ts';
 import { searchFilter, searchNotes } from './search-notes.ts';
 import type { AgentControl } from './agent-control.ts';
 import type { Overnight } from './jobs/overnight.ts';
 import { foldJobs, isAgentJob } from './jobs/store.ts';
-import { activityReport, searchActivity, recommendAgents } from './activity.ts';
+import { activityReport, activitySummary, searchActivity, recommendAgents } from './activity.ts';
 import { backupStatus } from './backup-status.ts';
 import { createHealth, realProbe, type Probe } from './health.ts';
 import { syncNote } from './watch.ts';
@@ -349,7 +350,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     return !!counts && !counts.active && !counts.blocked && !working && !deps.chat?.busy?.() &&
       !deps.backgroundBusy?.() && !writes;
   }
-
+  const versions = deps.vault.versions = createVersions(deps.vault, config.dataDir);
+  const sweepVersions = () => void versions.sweep().catch(() => console.error('helios: old versions not cleared'));
+  sweepVersions();
+  const versionTimer = setInterval(sweepVersions, 86_400_000); versionTimer.unref();
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
     const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|(preview|preview-revision)\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
     if (projectPreview) {
@@ -861,7 +865,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const skip=Array.isArray(input?.skip)?input.skip:[];   // left out of the rows, still counted
       const rows=matches.filter(r=>input?.kind ? r.kind===input.kind : !skip.includes(r.kind));
       const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
-      return json(res,200,{facets:timeMachineFacets(report.rows),summary:summarizeTimeMachine(rows),rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,agents:report.agents,suggestions});
+      return json(res,200,{facets:timeMachineFacets(report.rows),summary:summarizeTimeMachine(rows),rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,...(input?.period===true?{period:activitySummary(matches)}:{}),agents:report.agents,suggestions});
     }
     const night = /^\/api\/overnight(?:\/([0-9a-f-]{36})\/(cancel|review|remove|patch))?$/.exec(path);
     if (night) {
@@ -1090,9 +1094,9 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return json(res, 200, r);
     }
     // Sections, pillars and their notes; every change lands in the vault, then those files in the index.
-    const finish = <T>(write: () => Promise<{ result: T; paths: string[] } | { error: string; status: number }>, ok = 200) => queueSpaceWrite(async () => {
+    const finish = <T>(write: () => Promise<{ result: T; paths: string[] } | { error: string; status: number; now?: object }>, ok = 200) => queueSpaceWrite(async () => {
       const r = await write();
-      if ('error' in r) return json(res, r.status, { error: r.error });
+      if ('error' in r) return json(res, r.status, { error: r.error, now: r.now });
       await touched(r.paths);
       return json(res, ok, r.result ?? { ok: true });
     });
@@ -1132,6 +1136,16 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
         const r = await patchNote(deps.vault, noteId, input);
         return 'error' in r ? r : { result: noteRecord(r.result), paths: r.paths };
       });
+    }
+    const version = /^\/api\/versions\/([a-z0-9-]{1,60})(?:\/(\d{4}-\d\d-\d\dT[\d:.]+Z)(\/restore)?)?$/.exec(path);
+    if (version) {
+      const [, id, at, put] = version;
+      res.setHeader('cache-control', 'no-store');
+      if (put && req.method === 'POST') return finish(async () => ({ result: null, paths: [await versions.restore(id, at)] }));
+      if (at && !put && req.method === 'GET') return json(res, 200, await versions.get(id, at));
+      if (!at && req.method === 'GET') return json(res, 200, await versions.list(id));
+      if (!at && req.method === 'DELETE') { await versions.erase([id]); return json(res, 200, { ok: true }); }
+      return json(res, 405, { error: 'Method not allowed' });
     }
     if (path === '/api/trash') {
       if (req.method === 'GET') return json(res, 200, await listTrash(deps.vault));
@@ -1180,8 +1194,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.instructions) return json(res, 503, { error: 'Instructions unavailable' });
       if (req.method === 'GET') return json(res, 200, await deps.instructions.get());
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-      try { return json(res, 200, await deps.instructions.set((await body(req, 64 * 1024) as { text: string })?.text)); }
-      catch { return json(res, 400, { error: 'Instructions must be text, up to 8,000 characters' }); }
+      try {
+        const input = await body(req, 128 * 1024) as { text: string; was?: string };
+        return json(res, 200, await deps.instructions.set(input?.text, input?.was));
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        return json(res, 400, { error: 'Instructions must be text, up to 8,000 characters' });
+      }
     }
     if (path === '/api/settings/keys' && req.method === 'GET') return deps.keys ? json(res, 200, await deps.keys()) : json(res, 503, { error: 'Keys unavailable' });
     // Phone access goes through tailscale serve to this port; the brain knows only whether a Tailscale address is set.
@@ -1621,7 +1640,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (q.trim().length < 2 && !filter?.about) return json(res, 200, { records: [] });
       const [plans, memories, events, meetings, history] = await Promise.all([missions.list(), deps.memory?.list() ?? [], deps.log.activity(), deps.meetings?.all(), decisions.list()]);
       return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, decisionHistory: history.decisions, activity: activityReport(events, [], [], []).rows,
-        logLevel: filter?.level ? await deps.vault.sensitivityFor('System/Log/.level.md') : undefined }, 40, filter) });
+        logLevel: await deps.vault.sensitivityFor('System/Log/.level.md') }, 40, filter) });
     }
     if (path === '/api/knowledge') {
       if (!deps.knowledge) return json(res, 503, { error: 'Knowledge unavailable' });
@@ -1795,7 +1814,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       // An ingest token is not a session: anywhere else it is refused outright, before Origin or session checks.
       if (!local && /^Bearer /i.test(String(req.headers.authorization ?? ''))) return json(res, 401, { error: 'This token only opens its own route' });
       // PATCH and DELETE exist only for Daniel's calendar, project, People, agent, Comms, watch, cost-basis and model-choice edits, ingest-token revokes, device sign-outs and passkey changes, under the same Origin check as POST.
-      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|city|chats|comms|devices|passkeys|watches)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
+      if ((req.method === 'POST' || (/^\/api\/(events|projects|people|agents|spaces|notes|trash|versions|continuity|city|chats|comms|devices|passkeys|watches)(\/|$)/.test(path) && (req.method === 'PATCH' || req.method === 'DELETE')) || ((/^\/api\/holdings\//.test(path) || path === '/api/model-choices') && req.method === 'PATCH') || (/^\/api\/ingest-tokens\//.test(path) && req.method === 'DELETE')) && isApi) { if (!local) auth.checkOrigin(req); }
       else if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
       if (path.startsWith('/kiwix/')) {
         if (!local) await auth.requireSession(req, false);
@@ -1814,7 +1833,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       await api(path, req, res, false, session);
     } catch (err) {
       if (err instanceof MailError || err instanceof OAuthError || err instanceof CalendarError || err instanceof PlaidError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
-      if (err instanceof HttpError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
+      if (err instanceof HttpError) { if (!res.headersSent) json(res, err.status, { error: err.message, now: err.now }); else res.end(); return; }
       console.error('helios: request failed', req.method, req.url?.split('?')[0], 'Internal error');
       if (!res.headersSent) json(res, 500, { error: 'Internal error' }); else res.end();
     } finally { if (writing) writes--; }
@@ -1838,6 +1857,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   return {
     url: `http://127.0.0.1:${port}`,
     auth,
-    close: async () => { deps.studio?.stop(); deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await usage.close(); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
+    close: async () => { clearInterval(versionTimer); deps.studio?.stop(); deps.voice?.close(); deps.google?.close(); for (const c of clients.keys()) c.end(); await Promise.all([...servers.map(closeOne), deps.chat?.close(), terminals?.close(), deps.harness?.close()]); await usage.close(); await deps.connectors?.close(); await deps.gmail?.close(); await deps.models?.close(); },
   };
 }

@@ -172,14 +172,16 @@ try {
   if (process.env.BRIEFING_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.BRIEFING_SCREENSHOT_DIR, 'priorities-desktop.png') });
   if (await page.evaluate(() => Helios.panel.isOpen())) await page.locator('#tb-panel').click();
   await page.setViewportSize({ width:390, height:844 });
-  const moreTasks = priorities.getByRole('button', { name: '2 more tasks', exact: true });
+  // From 5 PM the page looks ahead, so tomorrow's lab task joins the list.
+  const evening = await page.evaluate(() => new Date().getHours() >= 17);
+  const moreTasks = priorities.getByRole('button', { name: `${evening ? 3 : 2} more tasks`, exact: true });
   const report = priorities.getByRole('button', {name:/File the lab report/});
   assert.ok(await priorities.getByRole('button', { name:/Call the courier.*09:15/ }).isVisible(), 'timed commitments precede date-only tasks on the same day');
   assert.equal(await report.isVisible(),false);
   await moreTasks.press('Enter');
   await report.waitFor();
   assert.equal(await moreTasks.getAttribute('aria-expanded'),'true');
-  assert.doesNotMatch(await priorities.innerText(), /Future lab task/);
+  assert.equal(/Future lab task/.test(await priorities.innerText()), evening, 'tomorrow’s task shows only in the evening');
   await page.evaluate(() => Helios.rerender());
   await report.waitFor();
   await report.click();

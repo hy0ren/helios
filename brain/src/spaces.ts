@@ -1,5 +1,5 @@
 import { lstat, mkdir, readdir, rename } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type { Note, Vault } from './vault.ts';
 import { safeFolder as safe, slug } from './projects.ts';
@@ -9,7 +9,7 @@ import { moveToTrash, notesUnder, restoreFromTrash } from './trash.ts';
 // folder inside it, each note a markdown file there. Built-in pages keep their notes under Spaces/<section>/<page>/.
 export interface Page { id: string; label: string; icon: string }
 export interface Space { id: string; kind: 'section' | 'pillar'; label: string; icon: string; pages: Page[] }
-type Fail = { error: string; status: number };
+type Fail = { error: string; status: number; now?: object };
 type Done<T> = { result: T; paths: string[] };
 const FILE = 'System/Spaces.md', ROOT = 'Spaces';
 const named = (v: unknown, max = 80) => typeof v === 'string' && v.trim() !== '' && v.length <= max && !!safe(v) && !!slug(v);
@@ -19,9 +19,13 @@ const fail = (error: string, status = 400): Fail => ({ error, status });
 export const spaceRecords = (n: Note): object[] => (Array.isArray(n.fm.spaces) ? n.fm.spaces as Space[] : [])
   .map(s => ({ ...s, createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'vault', ref: n.path } }));
 
+// Names the exact words an editor opened, so a save can tell whether they changed since, even by hand in Obsidian.
+const plain = (s: string) => s.replace(/\r\n/g, '\n').trimEnd();
+const revision = (title: unknown, body: string) => createHash('sha256').update(JSON.stringify([title, plain(body)])).digest('hex');
+
 export function noteRecord(n: Note): object {
   const d = new Date(n.fm.updated);
-  return { id: n.fm.id, title: n.fm.title, folder: n.fm.folder, body: n.body, when: `Edited ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+  return { id: n.fm.id, title: n.fm.title, folder: n.fm.folder, body: n.body, revision: revision(n.fm.title, n.body), when: `Edited ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
     createdAt: n.fm.created, updatedAt: n.fm.updated, provenance: { kind: 'user', ref: n.path } };
 }
 
@@ -145,18 +149,22 @@ export async function createNote(vault: Vault, input: any): Promise<Note | Fail>
   return vault.write(rel, { id: `note-${randomUUID()}`, type: 'page-note', sensitivity: 'local', source: { kind: 'user', ref: rel }, title: name, folder: input.folder } as never, input.body ?? '');
 }
 
-async function findNote(vault: Vault, id: string): Promise<Note | null> {
+export async function findNote(vault: Vault, id: string): Promise<Note | null> {
   const root = await vault.resolve(ROOT), files = (await readdir(root, { recursive: true }).catch(() => [] as string[])).filter(f => f.endsWith('.md'));
   for (const f of files) { const n = await vault.read(`${ROOT}/${f}`).catch(() => null); if (n?.fm.type === 'page-note' && n.fm.id === id) return n; }
   return null;
 }
 
 export async function patchNote(vault: Vault, id: string, input: any): Promise<Done<Note> | Fail> {
-  if (!input || Object.keys(input).some(k => !['title', 'body'].includes(k)) || (input.title !== undefined && !title(input.title)) || (input.body !== undefined && !content(input.body))) return fail('Only the title and text can change');
+  if (!input || Object.keys(input).some(k => !['title', 'body', 'revision'].includes(k)) || (input.title !== undefined && !title(input.title)) || (input.body !== undefined && !content(input.body))) return fail('Only the title and text can change');
   const n = await findNote(vault, id);
   if (!n) return fail('Unknown note', 404);
-  const name = (input.title ?? n.fm.title as string).trim() || 'Untitled note', folder = n.path.slice(0, n.path.lastIndexOf('/'));
+  const name = (input.title ?? n.fm.title as string).trim() || 'Untitled note', now = revision(n.fm.title, n.body);
+  // Already holding these words is no clash: the answer to an earlier save got lost.
+  if (input.revision !== undefined && input.revision !== now && now !== revision(name, input.body ?? n.body)) return { ...fail('This note changed somewhere else after you opened it.', 409), now: noteRecord(n) };
+  const folder = n.path.slice(0, n.path.lastIndexOf('/'));
   const rel = safe(name).toLowerCase() === safe(n.fm.title as string).toLowerCase() ? n.path : await freePath(vault, folder, name);
+  if (rel !== n.path) await vault.versions?.keep(n, { fm: n.fm, body: input.body ?? n.body }).catch(() => console.error('helios: earlier version not kept'));   // a new file: nothing there to keep
   const note = await vault.write(rel, { ...n.fm, title: name, source: { kind: 'user', ref: rel } } as never, input.body ?? n.body);
   if (rel !== n.path) await vault.remove(n.path);
   return { result: note, paths: rel === n.path ? [rel] : [n.path, rel] };

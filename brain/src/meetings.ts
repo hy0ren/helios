@@ -82,7 +82,7 @@ export function createMeetings(d: {
       return get(id);
     }
     const n = await find(v?.id);
-    if (v.revision !== revisionOf(n)) throw new HttpError(409, 'This meeting changed elsewhere. Reload it before saving.');
+    if (v.revision !== revisionOf(n)) throw new HttpError(409, 'This meeting changed elsewhere. Reload it before saving.', (await get(v.id)).meeting);
     const path = n.path;
     if (v.action === 'remove') { await moveToTrash(d.vault, path, 'Meeting: ' + String(n.fm.title)); return { ok: true as const }; }
     if (v.action === 'save') {

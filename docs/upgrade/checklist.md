@@ -11,11 +11,11 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 | Map (3) | Verified | Map, map-records and map-api suites. Explicit links use visible records. Name matches have a low-confidence explanation. |
 | Agent control (4) | Verified | Agent Control and Overnight tests, including workspace changes, retry and explicit selection based on reviewed work |
 | Dashboard, favorites, themes, companion (5) | Verified | [Review](../design-review.md), layout, button-motion, companion, orb-position, responsiveness and visual-audit suites |
-| Time Machine (6) | Verified | [Decision and checkpoint recovery](time-machine.md), time-machine browser suite using a disposable Git project |
+| Time Machine (6) | Verified | [Decision and checkpoint recovery](time-machine.md), time-machine browser suite using a disposable Git project. Earlier versions of page notes, meetings, memories and custom instructions (`versions.test.ts`, `versions.mjs`). Period summaries (`activity.test.ts`, `notify-log-live.mjs`) |
 | Search (7) | Verified | Search-records, search-metadata, search and intelligence suites. Concept matching uses local vocabulary. Person and project filters match mentions. |
 | Meetings (8) | Verified | Planning, intelligence, meeting-audio, server and speech tests with simulated audio and local models |
 | What if (9) | Verified | Planning and intelligence suites |
-| Cross-device continuity (10) | Verified | Continuity tests using separate passkey sessions, stale writes, reconnects, invisible exclusion, drafts and reading position |
+| Cross-device continuity (10) | Verified | Continuity tests using separate passkey sessions, stale writes, reconnects, invisible exclusion, drafts and reading position. Messages sent with no connection wait in their boxes and go out once (`offline.mjs`). Edits that started from older text are refused with both texts shown (`newer.mjs`, `versions.test.ts`) |
 | Rust and performance (12) | Verified | [Measurements and limits](performance.md), performance and responsiveness suites |
 | Production checks (13–15) | Verified | [Verification and operator steps](verification.md). Fast and full checks passed, including 1,667 counted tests and separate browser, Electron and offline checks. |
 | Physical acceptance | Requires operator verification | Backup and restore drill, live providers, phone, voice hardware, wake word, and activation on the Mac |

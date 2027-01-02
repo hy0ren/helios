@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filteredRows } from '../src/activity-filter.ts';
-import { activityReport, searchActivity } from '../src/activity.ts';
+import { activityReport, activitySummary, searchActivity } from '../src/activity.ts';
 
 const at = '2026-12-10T01:00:00Z', jobId = 'job-aaaaaaaa-0000-0000-0000-000000000001';
 const start = { type:'run', agent:'reader', by:'Reader', tool:'codex', title:'Review mobile app', id:'start', jobId, at, outcome:'run' };
@@ -91,6 +91,21 @@ test('history readers preserve replay predicates across escaped, duplicate and m
     assert.deepEqual(await filteredRows(files,'schedule',helper),[scheduled]);
     assert.deepEqual(await filteredRows(files,'team',helper),[team]);
   }
+});
+
+test('a stretch of history is summed up from its records',()=>{
+  const again={...start,id:'s2',jobId:jobId.replace(/1$/,'2'),at:'2026-12-10T02:00:00Z'};
+  const plan={id:'m1',title:'Store',history:[],decisions:[{id:'d',text:'Use A',reason:'Cheap',at},{id:'e',text:'Use B',reason:'Fast',at,supersedes:'d'}]};
+  const rows=activityReport([...events,again,{...again,id:'e2',outcome:'fail',detail:'SECRET_DETAIL',at:'2026-12-10T02:01:00Z',touched:['app.js','b.js']}] as never,[],[],[],[plan]).rows;
+  const s=activitySummary(rows);
+  assert.deepEqual([s.done,s.failed],[1,1]);
+  assert.deepEqual(s.decisions.top.map(d=>d.title),['Use B — Fast'],'a replaced decision is not what was decided');
+  assert.deepEqual(s.files,{total:2,top:[{title:'app.js',times:2,href:'#/command/log?job='+again.jobId},{title:'b.js',times:1,href:'#/command/log?job='+again.jobId}]});
+  assert.deepEqual(s.agents.top,[{name:'Reader',done:1,failed:1,files:2}]);
+  assert.equal(s.failures.top[0].title,'Review mobile app');
+  assert.doesNotMatch(JSON.stringify(s),/SECRET/);
+  const one=activitySummary(rows,1); assert.deepEqual([one.files.top.length,one.files.total],[1,2]);
+  assert.deepEqual(activitySummary([]).agents,{total:0,top:[]});
 });
 
 test('timeline joins project, file, chat, approval and job evidence without returning diffs or prompts',()=>{

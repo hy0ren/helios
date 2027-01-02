@@ -1258,6 +1258,14 @@ try {
   await navigator.selectOption({ label: 'edit' });
   assert.ok(await editTurn.locator('.entry.me').evaluate(e => document.activeElement === e));
   await idle();
+  // With the Mac away a project message waits in its box, then goes out once.
+  await page.evaluate(() => { const { conn } = Helios, set = conn.set; set('unreachable'); conn.set = () => {}; window.macBack = () => { conn.set = set; set('nominal'); }; });
+  const heldSent = () => harness.events(P).filter(e => e.t === 'user' && e.v === 'held for the project').length;
+  await recall.fill('held for the project'); await recall.press('Enter'); await proj.getByText('Sends when your Mac is back').waitFor();
+  assert.equal(await recall.inputValue(), 'held for the project'); assert.equal(heldSent(), 0);
+  await page.evaluate(() => window.macBack()); await proj.getByText('Sends when your Mac is back').waitFor({ state: 'detached' });
+  for (let i = 0; i < 50 && !heldSent(); i++) await page.waitForTimeout(100);
+  assert.equal(heldSent(), 1); assert.equal(await recall.inputValue(), ''); await idle();
 
   // Copy the turn's stable address and reopen it from the same project.
   await page.evaluate(() => { window.testTurnLink=''; navigator.clipboard.writeText = async text => { window.testTurnLink=text; }; });

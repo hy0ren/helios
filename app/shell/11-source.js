@@ -9,6 +9,7 @@
   if (!H.live) return;
   H.booting = true;   /* until the first load lands: pages show skeletons, not a misleading "nothing here yet" */
   const TYPES = ['agents', 'mail', 'events', 'proposals', 'chats', 'jobs', 'knowledge', 'connectors', 'runs', 'people', 'tools', 'projects', 'spaces', 'training', 'accounts', 'cards', 'holdings', 'transactions', 'notifications', 'notes'];
+  const AWAY = 'Can’t reach the Mac Studio. Check your connection and try again';
   let signedOut = false;
   function expired() {
     if (signedOut) return;
@@ -45,6 +46,7 @@
   let es, sseOpen = false, healthOk = false, internet = true, downSince = 0, opened = false;
   function settle() {
     if (sseOpen && healthOk) { downSince = 0; H.conn.syncedAt = Date.now(); H.conn.set(internet ? 'nominal' : 'offline'); return; }
+    if (!healthOk && navigator.onLine === false) { downSince ||= Date.now(); H.conn.set('unreachable'); return; }   /* this device knows it has no network: no need to wait and see */
     if (!downSince) { downSince = Date.now(); setTimeout(settle, 10000); }
     else if (Date.now() - downSince >= 10000) H.conn.set('unreachable');
   }
@@ -72,8 +74,13 @@
       if (TYPES.includes(type)) queueRefresh(type);
     });
   }
-  let healthRequest;
+  /* A phone that slept comes back with streams that look open and are dead: reopen them all, each from where it was. */
+  const muxes = [];
+  function restart() { es.close(); sseOpen = false; connect(); muxes.forEach(m => m.reconnect()); }
+  let healthRequest, polledAt = Date.now();
   function poll() {
+    const slept = Date.now() - polledAt > 90000; polledAt = Date.now();   /* hidden, asleep or frozen for a while */
+    if (slept) restart();
     return healthRequest ||= checkHealth().finally(() => { healthRequest = null; });
   }
   async function checkHealth() {
@@ -85,10 +92,11 @@
   /* Writes to the brain (calendar edits, approvals, sends): session header, brain's own error text on failure. */
   H.call = async (method, path, body, headers, signal) => {
     const r = await fetch(path, { method, signal, credentials: 'same-origin', cache: 'no-store',
-      headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), headers), body: body === undefined ? undefined : JSON.stringify(body) });
+      headers: Object.assign({ 'content-type': 'application/json' }, H.auth.headers(), headers), body: body === undefined ? undefined : JSON.stringify(body) })
+      .catch(e => { throw e instanceof TypeError ? Object.assign(new TypeError(AWAY), { away: true }) : e; });   /* the browser's own words are "Failed to fetch" */
     if (r.status === 401) { expired(); throw new Error('Signed out'); }
     const j = await r.json().catch(e => { if (signal?.aborted) throw e; return {}; });
-    if (!r.ok) throw new Error(j.error || 'Helios answered ' + r.status);
+    if (!r.ok) throw Object.assign(new Error(j.error || 'Helios answered ' + r.status), { status: r.status, now: j.now });   /* now: what the brain holds, when a save was refused as out of date */
     return j;
   };
   /* Many live streams over one connection: a browser holds at most six to the brain, so sixteen windows can't each keep one.
@@ -138,7 +146,7 @@
         if (ctl === mine && !signedOut) { ctl = null; later([1000, 2000, 5000][Math.min(tries++, 2)]); }
       })();
     }
-    return {
+    const mux = {
       follow(id, after, on) {
         const s = { seq: after, on };
         if (!subs.has(id)) subs.set(id, new Set());
@@ -147,6 +155,8 @@
       },
       reconnect: () => later(0)
     };
+    muxes.push(mux);
+    return mux;
   };
   const setTreeBadge = (secId, pageId, text, tone) => {
     const sec = H.sections.find(x => x.id === secId);
@@ -194,5 +204,7 @@
     }
     document.addEventListener('visibilitychange', visibility);
     visibility();
+    addEventListener('offline', poll);
+    addEventListener('online', () => { if (!sseOpen || H.conn.readOnly) restart(); poll(); });
   });
 })();

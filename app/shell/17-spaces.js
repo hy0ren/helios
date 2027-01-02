@@ -87,15 +87,28 @@
     },
     /* one dialog both makes and edits a note */
     note(folder, n) {
+      let revision = n?.revision;
       H.openDialog({ title: n ? 'Edit note' : 'New note',
         fields: field('Title', 'title', 'Untitled note', '', n && n.title) +
-          `<label class="field"><span>Note</span><textarea class="input" name="body" rows="12">${esc(n ? n.body || '' : '')}</textarea><span class="hint">Saved as a private markdown file in your vault.</span></label>`,
+          `<label class="field"><span>Note</span><textarea class="input" name="body" rows="12">${esc(n ? n.body || '' : '')}</textarea><span class="hint">Saved as a private markdown file in your vault.</span></label>` + (n && H.live ? H.h.button('History', { variant: 'ghost', size: 'sm', attrs: 'data-note-history' }) : ''),
         submit: 'Save note',
-        onSubmit(form) {
-          const title = form.querySelector('[name=title]').value, body = form.querySelector('[name=body]').value;
-          (n ? H.call('PATCH', '/api/notes/' + encodeURIComponent(n.id), { title, body }) : H.call('POST', '/api/notes', { folder, title, body })).then(() => H.toast('Saved'), e => H.toast(e.message));
-          return true;
+        /* the dialog stays open until the note is saved, so a failed save never costs the words */
+        async onSubmit(form) {
+          const title = form.querySelector('[name=title]'), body = form.querySelector('[name=body]'), foot = form.querySelector('.dlg-foot');
+          try {
+            await (n ? H.call('PATCH', '/api/notes/' + encodeURIComponent(n.id), { title: title.value, body: body.value, revision }) : H.call('POST', '/api/notes', { folder, title: title.value, body: body.value }));
+          } catch (e) {
+            if (e.now) { revision = e.now.revision; H.newer.show(foot, [{ field: title, label: 'Title', text: e.now.title }, { field: body, label: 'Note', text: e.now.body }]); return ''; }
+            return e.status === 404 && n ? 'This note was deleted somewhere else. Your text is still here to copy, or restore the note from Trash and save again.' : e.message;
+          }
+          H.toast('Saved'); return true;
         } });
+      const past = n && document.querySelector('dialog[open] [data-note-history]');
+      if (past) past.onclick = () => {
+        const d = past.closest('dialog'), title = d.querySelector('[name=title]'), body = d.querySelector('[name=body]');
+        if (title.value !== n.title || body.value !== (n.body || '')) return H.toast('Save your changes first, then open History.');
+        H.versions.open({ id: n.id, title: n.title, onRestored: () => d.close() });
+      };
     },
     delNote(n) { confirm(`Delete ${n.title}?`, TRASHED, 'Delete note', () => call('DELETE', '/api/notes/' + encodeURIComponent(n.id), undefined, () => H.toast(`Deleted ${n.title}`))); }
   };

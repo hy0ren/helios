@@ -925,7 +925,7 @@
   };
   H.inPanel = () => { const p = $('#helios-panel'); return !!p && (p.contains(document.activeElement) || p.matches(':hover')); };
 
-  /* ---------- toasts: Helios.toast(msg, {action: {label, run}}) ---------- */
+  /* ---------- toasts: Helios.toast(msg, {action: {label, run}, ms}) ---------- */
   H.toast = (msg, opts) => {
     const box = $('#toasts');
     if (!box) return;
@@ -943,7 +943,7 @@
     t.innerHTML = `<span class="toast-msg">${esc(msg)}</span>` + (a ? `<button type="button" class="btn btn-ghost sm">${esc(a.label)}</button>` : '');
     box.appendChild(t);
     while (box.children.length > 3) box.firstElementChild.remove();
-    let left = 5000, started = Date.now(), timer = 0;
+    let left = opts && opts.ms || 5000, started = Date.now(), timer = 0;
     let dismissed = false;
     const dismiss = () => {
       if (dismissed) return;
@@ -1119,6 +1119,7 @@
         }
       }
       if (res === true) { d.close(); return; }
+      if (!res) return;   /* the form has already said why */
       err.textContent = res; err.hidden = false;
       const first = form.querySelector('input'); if (first) first.focus();
     });

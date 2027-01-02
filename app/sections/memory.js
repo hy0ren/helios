@@ -23,7 +23,7 @@
     const detail = `<span class="mem-value">${esc(m.text)}</span><span class="mem-meta">${esc(m.scope || 'personal')} · ${audience(m)} · ${origin(m)}${sources.length ? ' · Merged from ' + sources.join(', ') : ''} · ${date(m.created)}${m.reviewed ? ' · You confirmed it ' + date(m.reviewed) : ' · Never confirmed'}${m.until ? ' · Until ' + dayOf(m.until) : ''}${Number.isFinite(m.confidence) ? ' · Freshness ' + m.confidence + '%' : ''}</span>`;
     return h.lrow(`${esc(m.topic)} ${flags}`, detail, action(m.pinned ? 'Unpin' : 'Pin', 'pin', m, 'ghost') +
       (m.stale && !m.expired ? action('Still right', 'confirm-fact', m) : '') + action(m.off ? 'Use again' : 'Don’t use', 'use', m, 'ghost') +
-      action('Edit', 'edit', m) + action('Merge', 'merge', m) + action('Forget', 'forget', m, 'ghost') + (m.source !== 'settings' ? action('Forget source', 'forget-source', m, 'ghost') : ''), { cls: 'mem-row' });
+      action('Edit', 'edit', m) + action('History', 'history', m, 'ghost') + action('Merge', 'merge', m) + action('Forget', 'forget', m, 'ghost') + (m.source !== 'settings' ? action('Forget source', 'forget-source', m, 'ghost') : ''), { cls: 'mem-row' });
   }
   function suggestionRow(s, ticked) {
     return h.lrow(esc(s.topic) + (s.conflict ? ' ' + h.pill('Differs from a saved memory', 'need') : ''),
@@ -207,6 +207,7 @@
         case 'confirm-fact': save('confirm', item); break;
         case 'pin': case 'use': case 'dismiss': save(button.dataset.memoryAction, item); break;
         case 'accept': save('accept', item, { topic: item.topic, text: item.text, cloud: ticked.has(item.id) }); break;
+        case 'history': H.versions.open({ id: item.id, title: item.topic, onRestored: () => load(item.id) }); break;
         case 'clear': clearSearch(); break;
         case 'cancel': draw(editing?.id || 'add'); break;
         case 'reload': load(); break;

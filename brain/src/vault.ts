@@ -1,3 +1,4 @@
+import type { Versions } from './versions.ts';
 import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -84,6 +85,7 @@ export class Vault {
   root: string;
   // hooks: test-only seams for filesystem races and the tmp-write path
   hooks: { tmpName?: (abs: string) => string; beforeRename?: (abs: string) => Promise<void>; afterMissingRealpath?: (abs: string) => Promise<void> };
+  versions?: Versions;   // set by the server: what Daniel writes keeps its earlier words
   constructor(root: string, hooks: Vault['hooks'] = {}) { this.root = resolve(root); this.hooks = hooks; }
 
   async resolve(rel: string): Promise<string> {
@@ -118,8 +120,10 @@ export class Vault {
       : !fm.source || !fm.source.kind || !fm.source.ref ? 'source' : '';
     if (bad) throw new Error(`Invalid frontmatter: ${bad}`);
     const now = new Date().toISOString();
-    const prev = await this.read(rel).then((n) => n.fm.created, enoent);
-    const full = { ...fm, created: prev ?? fm.created ?? now, updated: now } as Frontmatter;
+    const prev = await this.read(rel).catch(enoent);
+    // A copy that can't be kept never costs Daniel the save itself.
+    if (prev) await this.versions?.keep(prev, { fm, body }).catch((e) => console.error('helios: earlier version not kept', (e as NodeJS.ErrnoException).code ?? 'error'));
+    const full = { ...fm, created: prev?.fm.created ?? fm.created ?? now, updated: now } as Frontmatter;
     await mkdir(dirname(abs), { recursive: true });
     const tmp = this.hooks.tmpName?.(abs) ?? `${abs}.tmp-${process.pid}-${counter++}-${randomUUID()}`;
     try {
