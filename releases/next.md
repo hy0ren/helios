@@ -1,6 +1,13 @@
-# Helios 1.1.0
+# Helios 1.2.0
 
 ## Improvements
+
+- Plan a mission from a selected message, review the brief and follow assignment progress in the same conversation.
+- Message Helios locally, choose a project memory scope and schedule one-time or recurring reminders.
+- Review, merge and export memories. See which topics were supplied to Helios and why.
+- Link a project session to a mission and follow its independent check results.
+- Set mission deadlines and assignment limits. Agent control shows routing and reported token counts and cost.
+- Inspect the build identity and revision in Settings and the CLI.
 
 - Track the source build separately from the release counter across the desktop, brain, interface and CLI.
 - Inspect the local release catalog and review version differences before updating.
@@ -12,11 +19,26 @@
 - Search missions, tasks, decisions, meetings, memories and agent work, filter by kind, date, person, project and privacy level, and see what matched.
 - Correct the Map: hide a connection found by name, or connect two notes yourself.
 - Give a memory an end date, stop using it without deleting it, confirm it is still right, and spot duplicates.
-- Compare a period in Timeline with the one before it, and filter it by mission.
 - Arrange the dashboard, keep favorite pages, and choose a spacing and an AMOLED theme.
+- Hand off a draft, mission or reading position to another signed-in device and resolve conflicting changes before saving.
+- Compare activity and revise decisions in Time Machine. Preview checkpoint changes and preserve a recovery copy before restoring.
+- Review a locally transcribed meeting clip before adding it to notes. Recording requires participant consent.
+- See which memory topics informed a response and how recently they were confirmed.
+- Position or hide the companion from the menu bar, and choose a size that fits your workspace.
+- Filter search by source, sensitivity, person or project. Ask about overdue work or failed jobs in everyday language.
+
+- Read your briefing, inspect missions and check builds from the CLI.
+- See appointments, flagged email summaries, commitments, a mission, project activity and overnight results together in Today.
 
 ## Fixes
 
+- Keep the active panel tab and ordinary text drafts through an update. Attached context and temporary threads require review before restarting.
+- Browse a long activity timeline without keeping every row on screen. Keyboard focus and unfinished feedback survive scrolling.
+- Release detached Overview canvases while reduced motion is enabled.
+- Keep primary buttons readable on hover and remove duplicate actions from empty social circles.
+
+- The CLI now uses ws 8.23.4. Crash reports discard arbitrary log text.
+- Page-specific styles load with their views, reducing the initial phone download.
 - Rebuilding identical sources no longer implies a new release.
 - The dashboard editor stays open when new data arrives, and a Markets panel you removed no longer comes back.
 - Rain and snow show in the Weather scene again.
@@ -27,5 +49,11 @@
 
 ## Known issues
 
+- Claude Duet is an empty preview. Grok bots have no live adapter yet.
+- Dot and Muse require configured accounts. External replies cannot start local jobs.
+- The scheduler checks deadlines every 15 seconds while awake. Providers without a hard cost cap cannot start cost-limited assignments.
+
 - The first installation with update support requires a manual desktop rebuild.
-- Meeting transcription, handing work between devices, and suggestions learned from routines are not built.
+- Meeting clips are limited to five minutes each. Check local speech on the Mac before recording.
+- An offline handoff waits in the open tab. Keep the tab open until it reconnects.
+- Time Machine needs an existing checkpoint to restore files.

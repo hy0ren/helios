@@ -444,7 +444,7 @@
         var request = Object.assign({}, body, { chatId: state.chatId || body.chatId });
         if (local) request.forceLocal = true;
         if (request.invisible) { delete request.chatId; request.level = state.level; }
-        var failed, hidden = 0;
+        var failed, hidden = 0, memoryTopics = [];
         try {
           await H.chat.request(request, function (event, data) {
             if (event === 'meta') {
@@ -452,7 +452,15 @@
               if (state === active && H.emit) H.emit('desktop-selection');
               head.textContent = H.chat.header(data, request.forceLocal);
               if (data.discussion) thought.think(data.discussion);
+              if (data.memoryTopics && !request.invisible) memoryTopics = data.memoryTopics;
               sources.innerHTML = H.chat.sources(data.sources);
+              if (memoryTopics.length) {
+                const info = document.createElement('button');
+                info.type = 'button';
+                info.textContent = 'Memory in context · ' + memoryTopics.join(', ');
+                info.onclick = () => H.openSettings('memory');
+                sources.appendChild(info);
+              }
               hidden = data.privateMatches || hidden;
             } else if (event === 'thinking') thought.think(data.t);
             else if (event === 'text') { thought.settle(); H.markdown(node, node._md + data.t); }
@@ -734,7 +742,9 @@
     dock();
     fab();
     grip();
-    activate(today);
+    const restored = H.live && restorePanel(today);
+    activate(restored || today);
+    if (restored) refreshPanelChats({ type: "chats" });
     /* Helios posts Recruiter's latest matches into the background tab: its dot runs arc, then turns ember */
     if (!H.live) setTimeout(function () { stream(INTERN_UPDATE, null, intern, true); }, reduced ? 0 : 1400);
     if (innerWidth < 1100) H.panel.close({ instant: true });
@@ -1125,7 +1135,8 @@
     else if (p.key === 'model') { loadCaps(); if (el.model) setModel(p.value); }
   });
   /* A chat continued on the Chats page shows up in its open tab here too. */
-  H.on('data', function (d) {
+  H.on('data', refreshPanelChats);
+  function refreshPanelChats(d) {
     if (d.type !== 'chats' || !H.live || pending) return;
     tabs.forEach(function (t) {
       if (!t.chatId || !t.thread) return;
@@ -1142,7 +1153,7 @@
         var p = n.appendChild(document.createElement('p')); p.style.whiteSpace = 'pre-wrap'; p.textContent = m.text;
       });
     });
-  });
+  }
   H.popMenu = popMenu;   /* the shell's rail (avatar, section name) reuses these menus */
 
   /* ---------- wiring ---------- */
@@ -1294,7 +1305,6 @@
 
   function dock() {
     function sync() {
-      var c = H.current || {};
       /* the big orb lives in the Command center console; the panel always carries the small live orb in its header */
       el.panel.classList.add('docked');
     }
@@ -1308,6 +1318,52 @@
     var cv = b.querySelector('canvas');
     if (!cv) { cv = document.createElement('canvas'); cv.setAttribute('aria-hidden', 'true'); b.appendChild(cv); }
     if (H.makeOrb) H.makeOrb(cv, null, { count: 320 });
+    const main = $('#main-scroll');
+    let frame = 0;
+    function position() {
+      frame = 0;
+      if (b.hidden || !b.offsetWidth || b === document.activeElement) return;
+      const focused = document.activeElement;
+      const r = b.getBoundingClientRect(), sheet = b.parentElement.getBoundingClientRect();
+      const edge = Math.min(r.left - sheet.left, sheet.right - r.right);
+      const left = sheet.left + edge, right = sheet.right - edge - r.width;
+      const preferred = H.prefs.flag('orbLeft');
+      const protectedArea = main.contains(focused) && focused !== main ? focused.getBoundingClientRect() : null;
+      const base = r.top + (Number(b.dataset.lift) || 0);
+      function covered(x, y) {
+        if (protectedArea && protectedArea.bottom > y && protectedArea.top < y + r.height &&
+            protectedArea.right > x && protectedArea.left < x + r.width) return true;
+        return document.elementsFromPoint(x + r.width/2,y + r.height/2)
+          .some(n => main.contains(n) && n.matches('button,a,input,select,textarea,[role=button],[contenteditable=true]'));
+      }
+      // Try another row before yielding both corners to controls on a dense page.
+      for (let lift = 0; lift <= 2 * (r.height + 8) && base - lift >= sheet.top; lift += r.height + 8) {
+        for (const useLeft of [preferred, !preferred]) {
+          if (covered(useLeft ? left : right, base - lift)) continue;
+          b.classList.toggle('orb-left', useLeft);
+          b.classList.remove('orb-yield');
+          b.dataset.lift = String(lift);
+          b.style.translate = lift ? '0 -' + lift + 'px' : '';
+          return;
+        }
+      }
+      b.classList.add('orb-yield');
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(position); }
+    function configure() {
+      b.hidden = H.prefs.flag('orbHidden');
+      b.classList.toggle('orb-small', H.prefs.flag('orbSmall'));
+      b.classList.toggle('orb-left', H.prefs.flag('orbLeft'));
+      schedule();
+    }
+    configure();
+    H.on('prefs', e => { if (e.key.startsWith('orb')) configure(); });
+    H.on('render', () => { b.classList.remove('orb-yield'); schedule(); });
+    H.on('panel', schedule);
+    main.addEventListener('focusin', schedule);
+    main.addEventListener('focusout', schedule);
+    main.addEventListener('scroll', schedule, {passive:true});
+    window.addEventListener('resize', schedule);
     b.setAttribute('data-tip', 'Show Helios');
     b.setAttribute('data-keys', '⌘ J');
     b.addEventListener('click', function () { H.panel.open({ focus: true }); });
@@ -1359,7 +1415,42 @@
   /* ---------- public API ---------- */
   function app() { return $('#app'); }
   var focusTimer = 0;
+  // The desktop process exits on upgrade. A browser reload only needs this tab's storage.
+  const restartKey = 'helios.panelRestart';
+  function restartStorage() { return window.heliosDesktop ? localStorage : sessionStorage; }
+  function cancelRestart() {
+    try { restartStorage().removeItem(restartKey); } catch {}
+  }
+  function preparePanelRestart() {
+    if (!H.live || !active) return true;
+    if (pending || tabs.some(t => t.busy || t.ctx || t.invisible || (!t.chatId && t.thread.querySelector('.entry')))) return false;
+    const rows = tabs.map(t => ({ title: t.title, chatId: t.chatId, draft: t === active ? el.input.value : t.draft }));
+    try {
+      restartStorage().setItem(restartKey, JSON.stringify({ rows, index: tabs.indexOf(active), until: Date.now() + 600000 }));
+      return true;
+    } catch { return false; }
+  }
+  function restorePanel(first) {
+    let saved;
+    try {
+      saved = JSON.parse(restartStorage().getItem(restartKey));
+      cancelRestart();
+    } catch { cancelRestart(); return; }
+    if (!saved || !(saved.until > Date.now()) || !Array.isArray(saved.rows) || !Number.isInteger(saved.index)
+        || !saved.rows[saved.index] || !saved.rows.every(row => row && typeof row.title === 'string'
+          && typeof row.draft === 'string' && (!row.chatId || typeof row.chatId === 'string'))) return;
+    saved.rows.forEach((row, i) => {
+      const tab = i ? newTab(row.title, null) : first;
+      tab.title = row.title;
+      tab.thread.setAttribute('aria-label', 'Conversation: ' + tabTitle(tab));
+      tab.draft = row.draft;
+      tab.chatId = row.chatId;
+    });
+    el.input.value = first.draft;
+    return tabs[saved.index];
+  }
   H.panel = {
+    prepareRestart: preparePanelRestart, cancelRestart,
     voiceTurn: function () {
       var t = active;
       if (!t) return;

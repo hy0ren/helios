@@ -16,8 +16,14 @@ The day-to-day details, for someone who already has Helios running. Start with t
 
 1. Open **Briefings → Today**. Priorities lists timed deadlines before date-only tasks on the same day. Expand the list to see more tasks or follow a link to a pending approval or overnight report.
 2. In **Command center → Timeline**, search for a project name and set **Since** to the last time you checked it. Select an event type to narrow the results, then select it again to clear the filter. Counts include matches on later pages. Open a job or one of its files to see the run’s steps. Overnight jobs lead to the review queue. On a completed job, **Accepted** and **Reverted** record feedback without applying or undoing changes. Agent history includes elapsed time, retries, failures and explicitly selected models. Recommendations use similar tasks run with the agent’s current tool and model selection.
-3. In **Briefings → Overnight**, choose an agent or a team, describe the task and set the time. A team needs an absolute project path on the Mac. Return to **Morning review** for the report and any team patch. Viewing the patch leaves your checkout unchanged.
+3. In **Briefings → Overnight**, choose an agent or a team, describe the task and set the time. Open **Choose using review history** for suggestions backed by at least five independent reviews of the same work type, tool, and model setting. Selecting a suggestion fills the assignee. Choose **Schedule task** when ready. A team needs an absolute project path on the Mac. Return to **Morning review** for the report and any team patch. Viewing the patch leaves your checkout unchanged.
 4. Use **Settings → Memory** to search by topic or text, edit, pin or forget a preference. If someone changes the entry while you edit, copy your draft before cancelling to load the newer version. Check its source and resolve conflicting or stale entries. Memories saved from chats stay local. For a new entry in Settings, enable **Allow cloud models** only for information you want those models to receive.
+
+## Inspect and recover agent work
+
+Open **Agents → Agent command center** to follow queued jobs and the work they delegate. If a job is waiting for a workspace, open the job holding it. Review overlapping paths and check the current files before continuing.
+
+After an interruption, inspect the earlier attempts and describe the remaining work under **Run remaining work**. Helios checks that the review and workspace still match and keeps local attempts on a local tool. Use a fresh assignment if the workspace or the agent has changed. **Request correction** records the review without applying file changes.
 
 ## Review a request with several models
 
@@ -52,6 +58,14 @@ In **Settings → Keyboard**, choose whether project follow-ups queue or steer b
 In an empty project composer, press **↑** to recall a sent prompt, including its stored project uploads. Press **↓** to move forward through history or return to an empty draft.
 
 Use **Tab** and **Shift+Tab** to indent and outdent Markdown list items and fenced code in a project draft. Press **Escape**, then **Tab** to leave the composer.
+
+## Continue on another device
+
+Open **Device handoff** in the title bar on your Mac or phone. In a conversation, project, or Mission control, choose **Save this location**. On another device signed in to the same Helios Brain, open **Device handoff** and choose **Resume saved handoff**. A handoff remembers your focused conversation or selected project or mission, your mission view, and your approximate reading position. Mission progress comes from the Brain’s current mission record.
+
+For eligible chats, the handoff includes the composer’s plain text. Review it before resuming, then choose whether to add it to the draft on the receiving device. Attachments, terminal state, and side panels stay on the originating device. Invisible chats and local-only drafts are excluded. Handoff contents appear inside Helios.
+
+The Brain holds one saved handoff. If the Mac is unreachable, keep Helios open so a pending save can retry. If another device saves in the meantime, review the saved and pending drafts before keeping either version. Choose **Discard pending change** to keep the saved version, or **Keep this device’s handoff** to replace it. Choose **Clear saved handoff** when you are finished.
 
 ## When the Brain is unreachable
 

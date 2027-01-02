@@ -26,6 +26,9 @@ test('a build is reproducible, component specific, and makes no release until pr
   const candidate={...first,revision:'b'.repeat(40),notes:{improvements:['Demo'],fixes:[],known:[]}};
   await promote({archive:join(root,'archive'),catalog:join(root,'releases')},candidate);
   assert.equal((await identify(root)).number,1);
+  const {releaseStatus}=await import('../../tools/release/status.mjs');
+  await writeFile(join(root,'app/dist/build.json'),JSON.stringify(first));
+  assert.deepEqual((await releaseStatus(first,root)).pending,['brain','ui'],'promotion changes the displayed identity without changing source');
   await writeFile(join(root,'app/sections/view.js'),'let state = 2');
   const next=await identify(root);
   assert.equal(next.number,null);

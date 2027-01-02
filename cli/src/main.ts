@@ -8,6 +8,7 @@ import { sessions } from './session.ts';
 import { runPrint, readStdin } from './print.ts';
 import { choiceFor, value, runTask, inlineTask } from './commands.ts';
 import { startBackground, listJobs, followJob } from './jobs.ts';
+import { showBriefing, showMissions, showUpdates } from './reports.ts';
 import { MODES } from './tui/theme.ts';
 
 function choice(raw: string | undefined, fallback: string): string {
@@ -51,6 +52,27 @@ async function main(args: string[]): Promise<void> {
     const app = join(homedir(), 'Applications/Helios.app');
     await access(join(app,'Contents/MacOS/Helios')).catch(() => { throw Error('Helios.app is missing. Run npm run desktop from the Helios checkout.'); });
     await promisify(execFile)('/usr/bin/open', ['-a', app, path]);
+    return;
+  }
+  if (args[0] === 'missions') {
+    if (args.length === 3 && ['pause','resume','cancel'].includes(args[1]) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args[2])) {
+      const {missions} = await brain.get('/api/missions') as {missions: {id:string; revision:string}[]};
+      const mission = missions.find(m => m.id === args[2]);
+      if (!mission) throw Error('Mission not found. Run helios missions for available mission IDs.');
+      const status = {pause:'paused',resume:'active',cancel:'cancelled'}[args[1]];
+      await brain.post('/api/missions', {action:'status',id:mission.id,revision:mission.revision,status});
+      console.log('Mission ' + status + '.');
+      return;
+    }
+    if (args.length > 2 || (args[1] !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args[1])))
+      throw Error('Usage: helios missions [mission-id] | helios missions <pause|resume|cancel> <mission-id>');
+    console.log(await withAbort(signal => showMissions(brain, args[1], signal)));
+    return;
+  }
+  if (args[0] === 'updates' || args[0] === 'briefing') {
+    if (args.length !== 1) throw Error('Usage: helios ' + args[0]);
+    const report = args[0] === 'updates' ? showUpdates : showBriefing;
+    console.log(await withAbort(signal => report(brain, signal)));
     return;
   }
   if (args[0] === 'status' && args.length === 1) {
@@ -120,7 +142,7 @@ async function main(args: string[]): Promise<void> {
   const takesValue = new Set(['--resume', 'attach', '--theme', '--model', '--mode']);
   const known = new Set(['-c', '--plain', ...takesValue]);
   if (args.some((a, i) => a.startsWith('-') && !known.has(a) || (!a.startsWith('-') && !takesValue.has(args[i - 1]) && a !== 'attach')))
-    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode review|default|acceptEdits|auto|turbo|plan] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>" | helios open [folder]');
+    throw new Error('Usage: helios [-c | --resume <id> | attach <id>] [--model <name>] [--mode <mode>] [--plain] [--theme apollo]\n       helios -p "<task>" [--mode review|default|acceptEdits|auto|turbo|plan] [--model <name>] [--output text|json|stream-json]\n       helios status | helios ask "<question>" | helios open [folder]\n       helios missions [mission-id] | helios updates | helios briefing');
   for (const f of takesValue) value(args, f);
   const { interactive } = await import('./interactive.ts');
   await interactive({ args, cwd, mode, backend, resume: value(args, '--resume') ?? value(args, 'attach'), continue: args.includes('-c') });

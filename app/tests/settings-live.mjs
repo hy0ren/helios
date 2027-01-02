@@ -253,6 +253,10 @@ try {
   const mem = sd.locator('[data-personal-memory]');
   const memoryAction = name => mem.getByRole('button', { name, exact: true });
   await memoryAction('Add memory').click({ timeout: 3000 });
+  const scope = mem.getByRole('combobox', { name: 'Scope' });
+  await scope.focus(); await scope.press('Enter');
+  await mem.getByRole('option', { name: 'Personal', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await mem.getByRole('textbox', { name: 'Topic' }).fill('Meetings');
   await mem.getByRole('textbox', { name: 'What to remember' }).fill('Avoid scheduling before 10.');
   const cloud = mem.getByRole('checkbox', { name: 'Allow cloud models' });
@@ -297,6 +301,24 @@ try {
   await memoryAction('Forget memory').click();
   await mem.getByText(/No memories yet/).waitFor();
   assert.deepEqual(await page.evaluate(() => Helios.call('GET', '/api/memory')), []);
+  await page.evaluate(async () => {
+    await Helios.call('POST', '/api/memory', { action: 'add', topic: 'Merge first', text: 'One' });
+    await Helios.call('POST', '/api/memory', { action: 'add', topic: 'Merge second', text: 'Two' });
+    Helios.navigate('settings', 'general');
+  });
+  await sd.locator('.view-general').waitFor();
+  await sd.getByRole('link', { name: 'Memory', exact: true }).click();
+  await memoryAction('Merge Merge first').click();
+  await mem.getByRole('combobox', { name: 'Merge with' }).waitFor();
+  await mem.getByRole('textbox', { name: 'Combined memory' }).fill('One and two');
+  await memoryAction('Merge memories').click();
+  await mem.getByText('One and two', { exact: true }).waitFor();
+  const exported = page.waitForEvent('download');
+  await memoryAction('Export memories').click();
+  assert.equal((await exported).suggestedFilename(), 'helios-memories.json');
+  await memoryAction('Forget Merge first').click();
+  await memoryAction('Forget memory').click();
+  await mem.getByText(/No memories yet/).waitFor();
   // Filtering is local, including conflicts. Escape clears a search before closing Settings.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(async () => {
@@ -495,6 +517,8 @@ ${text}
   assert.equal(await sd.locator('[data-pair]').count(), 1);
   await page.evaluate(() => Helios.navigate('settings', 'studio'));
   assert.equal(await sd.getByRole('button', { name: 'Copy diagnostics' }).count(), 1, 'Studio has Copy diagnostics');
+  await sd.getByText('Build identity', { exact: true }).waitFor();
+  await sd.getByText('Source revision', { exact: true }).waitFor();
   await sd.locator('[data-settings-close]').click();
   await page.waitForFunction(() => Helios.current.section === 'command' && Helios.current.page === 'usage', null, { timeout: 15000 });
   await page.reload();

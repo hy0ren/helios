@@ -37,9 +37,9 @@
   --void:#E8ECF2; --bezel:#DFE5EE; --display:#F6F8FB; --raised:#FFFFFF; --hover:#EDF1F7;
   --line:#D5DCE6; --line-2:#BDC8D8; --tick:#9BA8BC; --tick-hi:#647388;
   --ink:#0E1624; --ink-2:#3C495C; --ink-3:#526077;
-  --ember:#E58A1E; --ember-hi:#9A5107; --ember-wash:rgba(229,138,30,.12); --ember-line:rgba(200,115,15,.42);
+  --ember:#E58A1E; --ember-hi:#914909; --ember-wash:rgba(229,138,30,.12); --ember-line:rgba(200,115,15,.42);
   --arc:#2F71E4; --arc-hi:#1F56B8; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.12);
-  --go:#095C3C; --stop:#B82D2D;
+  --go:#095C3C; --stop:#AB2929;
   --shadow-float:0 18px 48px rgba(14,22,36,.16), 0 2px 6px rgba(14,22,36,.08);
 }
 

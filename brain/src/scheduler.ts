@@ -64,6 +64,11 @@ export class Scheduler {
   #last = new Map<string, { outcome: 'done' | 'fail' | 'cancel'; at: string }>();
   #timer: unknown;
   #started = false;
+  #holding = false;
+  hold(on: boolean): void {
+    this.#holding = on;
+    if (!on && this.#started) this.#enqueue(() => this.#tick());
+  }
   #chain: Promise<void> = Promise.resolve();
   #runs = new Set<Promise<void>>();
   #activeIds = new Set<string>();
@@ -120,7 +125,7 @@ export class Scheduler {
     this.#chain = this.#chain.then(fn).catch(error => { this.#failure = error; this.stop(); });
   }
   #tick(): void {
-    if (!this.#started) return;
+    if (this.#holding || !this.#started) return;
     const now = this.#now();
     for (const entry of this.#entries.values()) {
       if (!entry.next || entry.next.at > +now) continue;

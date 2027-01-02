@@ -47,3 +47,14 @@ test('health reports the restart record', async () => {
   const h = await createHealth(async () => true, '1', T(0), undefined, l)();
   assert.deepEqual(h.restarts, { kind: 'first', at: T(0), crashes24h: 0 });
 });
+
+test('crash diagnostics keep error categories and remove sensitive current and historic log text', async () => {
+  const d = await dir(), err = join(d,'brain.err.log'), file=join(d,'lifecycle.json');
+  const secret='PRIVATE_CONTENT';
+  await writeFile(file,JSON.stringify({startedAt:T(0),clean:false,crashes:[{at:T(0),detail:secret}]}));
+  await writeFile(err,'Error: /private/'+secret+'?key='+secret);
+  await utimes(err,new Date(T(2)),new Date(T(2)));
+  const record=await startLifecycle({dir:d,now:()=>T(5),errLog:err});
+  assert.equal(record.lastRestart.detail,'Error');
+  assert.doesNotMatch(await (await import('node:fs/promises')).readFile(file,'utf8'),/PRIVATE_CONTENT/);
+});

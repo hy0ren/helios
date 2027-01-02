@@ -54,6 +54,7 @@
   function jobDetail(node, byId, conflicts) {
     if (!node) return '<p class="ac-empty">Select a job to inspect its execution and evidence.</p>';
     const parent = byId.get(node.parent || node.requestedByJob);
+    const blocker = byId.get(node.blockedBy);
     const child = [...byId.values()].filter(n => n.parent === node.id && (n.parentAttempt || 1) === node.attempt);
     const linked = node.mission && `<a href="#/command/missions?mission=${encodeURIComponent(node.mission)}">${esc(node.missionTitle)} / ${esc(node.missionTask)}</a>`;
     const live = !terminal(node);
@@ -65,10 +66,15 @@
       <h2 id="ac-detail-title">${esc(node.title)}</h2>
       <p class="ac-secondary">${esc([node.agent, model(node), node.project].filter(Boolean).join(' / '))}</p>
       ${node.reason ? `<p>${esc(node.reason)}</p>` : ''}
+      ${blocker ? `<div class="ac-relation"><span>Workspace held by</span>
+        ${button(blocker.title,'inspect',blocker.id,'ghost','Inspect blocking job '+blocker.title)}</div>` : ''}
       <dl class="ac-meta">
         <div><dt>Requested by</dt><dd>${esc(node.requester || 'Unrecorded')}</dd></div>
         <div><dt>Elapsed</dt><dd class="num">${node.started ? duration(node.seconds) : '—'}</dd></div>
         <div><dt>Attempt</dt><dd class="num">${node.attempt}</dd></div>
+        <div><dt>Routing</dt><dd>${esc(node.routeReason || 'Unrecorded')}</dd></div>
+        <div><dt>Tokens in / out</dt><dd class="num">${node.usage ? esc(node.usage.input + ' / ' + node.usage.output) : 'Unreported'}</dd></div>
+        <div><dt>Reported cost</dt><dd class="num">${Number.isFinite(node.usage?.costUsd) ? '$' + node.usage.costUsd.toLocaleString('en-US',{maximumFractionDigits:6}) : 'Unreported'}</dd></div>
         <div><dt>Tool steps</dt><dd class="num">${node.steps}</dd></div>
       </dl>
       ${linked ? `<p class="ac-related">${linked}</p>` : ''}
@@ -84,6 +90,7 @@
       ${(node.previous || []).length ? `<h3>Earlier attempts</h3><ol class="ac-history">${node.previous.map(p =>
         `<li>Attempt ${p.attempt}, ${status[p.status]}, ${p.steps} steps, ${p.passed} checks passed${p.paths.length ? `<ul class="ac-paths">${p.paths.map(path => `<li><code>${esc(path)}</code></li>`).join('')}</ul>` : ''}</li>`).join('')}</ol>` : ''}
       ${conflicts.length ? `<h3>Overlapping paths</h3><ul class="ac-gaps">${conflicts.map(c => `<li><code>${esc(c.path)}</code>
+        ${c.active ? '<span>Both jobs are still running.</span>' : '<span>Reported during an earlier overlapping attempt.</span>'}
         ${byId.has(c.other) ? button(byId.get(c.other).title, 'inspect', c.other, 'ghost', 'Inspect other job in conflict') : ''}
       </li>`).join('')}</ul>` : ''}
       ${canStop ? `<div class="ac-actions"><ui-alert-dialog>

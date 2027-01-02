@@ -5,6 +5,8 @@ import type { Vault, Sensitivity, Note } from '../vault.ts';
 import type { Index } from '../index-db.ts';
 import type { EventLog } from '../log.ts';
 import type { HarnessEvent, Outcome, SessionEvent, WireEvent } from './events.ts';
+import { validCheckResult, type ProjectCheck } from './project-checks.ts';
+import type { ToolOutcome } from './dispatch.ts';
 import { isGitBranchRef } from './git-review.ts';
 import { githubIssueTarget, githubIssueUrl, githubPullTarget, githubPullUrl, pullRevision, type createGithubPullReview } from './pull-review.ts';
 import type { PullWatch } from './pull-monitor.ts';
@@ -112,6 +114,7 @@ export interface Dependencies {
   vault: Vault; index: Pick<Index,'upsert'>; log: EventLog; dataDir: string; checkoutsRoot?: string; homeDir?: string;
   backendFactory?: (config: Readonly<HarnessConfig>) => Backend | Promise<Backend>;
   runTool?: (name: string,input: unknown,ctx: HarnessContext) => Promise<unknown>;
+  runProjectCheck?: (input:{command:string;timeout_s:number},ctx:HarnessContext) => Promise<ToolOutcome>;
   writeGitDraft?: (kind:'commit'|'pull'|'guide',patch:string,signal:AbortSignal,sensitivity:Sensitivity)=>Promise<string>;
   rememberPermission?: (call: PermissionCall,config: Readonly<HarnessConfig>) => Promise<void>;
   approvalPending?: (id: string) => boolean;
@@ -132,7 +135,7 @@ export interface Dependencies {
   autoSettleIntervalMs?:number;
 }
 // from: another window asked (ask_session); sub: Daniel talking to an idle subagent of this session.
-export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string;chatReferences?:string[]};
+export type Message = {id:string;text:string;at:string;localOnly?:true;from?:{id:string;title:string};sub?:string;chatReferences?:string[];projectCheck?:ProjectCheck};
 export type SteeringRequest = {text:string;localOnly:boolean;queuedTurnId?:string;resolve:(delivered:boolean)=>void};
 export type RecordLine = {kind:'customTitle'} | {kind:'config';config:HarnessConfig;title:string} | {kind:'message';message:Message} | {kind:'event';event:WireEvent} | {kind:'clear'};
 export interface Session {config:HarnessConfig;projectRoot?:string;worktreeCreatedAt?:number;worktreeGroup?:true;worktreeCleanup?:'pending'|'removed';worktreeSetup?:'pending'|'failed'|'ready';worktreeSetupAttempt?:string;worktreeSetupAt?:number;organization?:SessionOrganization;pullTracking:Map<string,PullTracking>;title:string;customTitle?:true;updatedAt:string;lastActivityAt:number;path:string;records:RecordLine[];events:WireEvent[];messages:Message[];queue:Message[];queuePaused?:boolean;state:'thinking'|'running'|'waiting'|'idle';listeners:Set<(e:WireEvent)=>void>;checkpointing?:string;compacting?:{id:string;controller:AbortController};measured?:{turnId:string;seq:number;call:ModelCall;added:number};active?:{id:string;controller:AbortController;backend?:Backend;steerTarget?:string;steerClosed?:true;steerRequest?:SteeringRequest;steeredSize?:number;denied:string[];failed:boolean;approvals?:Set<string>;permission?:{call:PermissionCall;config:Readonly<HarnessConfig>;resolve:(d:Decision)=>void}}}
@@ -149,7 +152,7 @@ export const titleFor = (w:{title:string;sensitivity:Sensitivity},level:Sensitiv
 export const within = (parent:string,p:string) => p===parent||p.startsWith(parent+'/');
 export const subText = (e:any) => (e.t==='text'||e.t==='user')&&e.sub!==undefined;   // a subagent's conversation: shown, never the parent's context
 export const validPrompt = (text:unknown):text is string => typeof text==='string'&&!!text.trim()&&text.length<=200_000;
-export const ownPrompt = (m:Message) => !m.from&&!m.sub;
+export const ownPrompt = (m:Message) => !m.from&&!m.sub&&!m.projectCheck;
 export const working = (s:Session) => Boolean(s.active||s.checkpointing||s.queue.length);
 export const validForkSource = (value:any):value is ForkSource => value&&typeof value.id==='string'&&/^chat-[0-9a-f-]{36}$/.test(value.id)
   &&typeof value.turnId==='string'&&/^[0-9a-f-]{36}$/.test(value.turnId)
@@ -214,7 +217,7 @@ export function conversationSections(events: readonly WireEvent[]) {
 export function priorTurns(s: Pick<Session,'events'|'messages'>, before?: Message) {
   const cancelled=new Set(s.events.filter(e=>e.t==='queue_cancelled').map(e=>e.turnId));
   const {latest,turns:sections}=conversationSections(s.events), reset=before?sections.get(before.id):latest;
-  const prior=s.messages.slice(0,before?s.messages.indexOf(before):undefined).filter(m=>!cancelled.has(m.id)&&sections.get(m.id)===reset);
+  const prior=s.messages.slice(0,before?s.messages.indexOf(before):undefined).filter(m=>!m.projectCheck&&!cancelled.has(m.id)&&sections.get(m.id)===reset);
   const at=new Map(prior.map((m,i)=>[m.id,i]));
   const compacted=s.events.findLast((e):e is Extract<WireEvent,{t:'compacted'}>=>e.t==='compacted'&&at.has(e.through));
   return {reset,prior,compacted,kept:compacted?prior.slice(at.get(compacted.through)!+1):prior};
@@ -326,13 +329,15 @@ export function validRecoveredEvent(e:any,seq:number,ids:Set<string>):boolean {
   switch(e.t){
     case 'user':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string')&&(e.queued===undefined||e.queued===true)&&(e.undelivered===undefined||typeof e.sub==='string'&&['stopped','error'].includes(e.undelivered))&&(e.from===undefined||typeof e.from?.id==='string'&&typeof e.from?.title==='string')&&(e.screenshot===undefined||e.screenshot===true&&!e.sub&&!e.from)
       &&(e.imageCount===undefined||e.screenshot===true&&Number.isInteger(e.imageCount)&&e.imageCount>=2&&e.imageCount<=MAX_SCREENSHOTS)
+      &&(e.projectCheck===undefined||e.projectCheck===true&&!e.from&&!e.sub&&!e.screenshot)
       &&(e.queueResumed===undefined||e.queueResumed===true&&!e.from&&!e.sub);
     case 'text':return typeof e.v==='string'&&(e.sub===undefined||typeof e.sub==='string');
     case 'tool_call':return typeof e.id==='string'&&typeof e.name==='string'&&['read','write','exec'].includes(e.risk)&&Object.hasOwn(e,'input');
     case 'tool_result':return typeof e.id==='string'&&typeof e.ok==='boolean'&&typeof e.summary==='string'&&(e.diff===undefined||typeof e.diff==='string')&&(e.session===undefined||typeof e.session==='string')&&
       (e.changes===undefined||Array.isArray(e.changes)&&e.changes.length<=8&&e.changes.every((change:any)=>typeof change?.path==='string'&&change.path.length>0&&change.path.length<=2048&&!change.path.includes('\0')&&(change.status===undefined||change.status==='A'||change.status==='D')&&(change.observed===undefined||change.observed===true||change.observed==='provider'||change.observed==='provider-worktree')&&(change.diff===undefined||typeof change.diff==='string'&&change.diff.length>0&&change.diff.length<=65536)));
     case 'permission_resolved':return typeof e.id==='string'&&['allow','always','deny'].includes(e.decision);
-    case 'permission':return typeof e.id==='string'&&typeof e.name==='string'&&typeof e.reason==='string'&&Object.hasOwn(e,'input');
+    case 'permission':return typeof e.id==='string'&&typeof e.name==='string'&&typeof e.reason==='string'&&Object.hasOwn(e,'input')&&(e.once===undefined||e.once===true);
+    case 'project_check':return validCheckResult(e.result);
     case 'status':return ['thinking','running','waiting','idle'].includes(e.state);
     case 'backend':return typeof e.target==='string'&&typeof e.reason==='string';
     case 'approval':return typeof e.id==='string'&&typeof e.action==='string'&&typeof e.detail==='string';

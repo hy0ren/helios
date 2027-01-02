@@ -277,7 +277,7 @@ export function createChatService(deps: Dependencies) {
         deps.index.upsert('chats', COLLECTIONS.chats.toRecord(note), note);
       }
       started = true;
-      yield meta({ target, reason: routing.reason, sources, ...(privateMatches ? { privateMatches } : {}) });
+      yield meta({ target, reason: routing.reason, sources, ...(usedMemory ? { memoryTopics: memories.map(m => m.topic) } : {}), ...(privateMatches ? { privateMatches } : {}) });
       let prompt = `${body}\nContext:\n${contexts.join('\n\n')}`;
       if (summarize) prompt = await localText([{ role: 'system', content: 'Produce a privacy-preserving summary of this conversation and context for a cloud assistant. Remove private source details and identifiers; retain only the abstract request and necessary non-sensitive context.' }, { role: 'user', content: `${grounded.block}\n\n${prompt}` }], controller.signal, true);
       // Daniel's saved model per provider; effort is passed through, never a model swap.

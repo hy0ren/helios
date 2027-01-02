@@ -1,3 +1,7 @@
+import { annotateSearchNotes } from './search-metadata.ts';
+import { createContinuity, ContinuityError } from './continuity.ts';
+import { createDecisionHistory, DecisionError } from './decision-history.ts';
+import { extendTimeMachine, filterTimeMachine, timeMachineFacets, summarizeTimeMachine } from './time-machine.ts';
 import { MAX_STUDIO_AUDIO_BYTES, type Studio } from './voice/studio.ts';
 import { MAX_AUDIO_BYTES, type Speech } from './voice/speech.ts';
 import type { Instructions } from './instructions.ts';
@@ -21,6 +25,7 @@ import type { Knowledge } from './knowledge.ts';
 import { DEFAULT_CHOICES, validModelName, type ModelManager } from './models.ts';
 import type { Caps } from './caps.ts';
 import type { Index } from './index-db.ts';
+import { connectRecords } from './map-records.ts';
 import { buildMap } from './map.ts';
 import type { createPolicy } from './policy.ts';
 import { createMissions, MissionError } from './missions.ts';
@@ -72,6 +77,8 @@ export interface Deps {
   config: Config; vault: Vault; log: EventLog; index: Index;
   notes?: NoteSearch;
   restart?: () => void;
+  holdSchedules?: (hold:boolean) => void;
+  backgroundBusy?: () => boolean;
   policy: ReturnType<typeof createPolicy>; appDir: string;
   teamRuns?: { start(o: { team: string; task: string; cwd: string }): Promise<{ jobId: string }>; delegate(c: any, a: unknown): Promise<Record<string, unknown>> };
   models?: Pick<ModelManager, 'status' | 'load' | 'unload' | 'close' | 'choices' | 'choose' | 'codexUsed' | 'add'> & Partial<Pick<ModelManager, 'discover'>>;
@@ -121,6 +128,8 @@ export interface Deps {
   watches?: import('./watches.ts').Watches & { agents(): { id: string; label: string; local: boolean }[] };
   runner?: Runner;
   comms?: Comms;
+  missionPlans?: ReturnType<typeof createMissions>;
+  followUps?: ReturnType<typeof import('./follow-ups.ts').createFollowUps>;
   windows?: WindowTokens;
   approvals?: Approvals;
   push?: Push;
@@ -207,7 +216,23 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   index.onChange(send); // log events reach clients via Index.apply (wired in main.ts) -> onChange
   deps.comms?.onChange(() => send('comms'));
   const health = createHealth(deps.probe ?? realProbe, deps.version ?? 'unavailable', undefined, deps.codeDir, deps.lifecycle);
-  const missions = createMissions(deps.vault,deps.overnight);
+  const missions = deps.missionPlans ?? createMissions(deps.vault,deps.overnight,Date.now,deps.harness);
+  const decisions = createDecisionHistory(deps.vault);
+  const continuity = createContinuity(config.dataDir, async target => {
+    const id = target.page;
+    if (target.section === 'command') return !target.mission || (await missions.list()).missions.some(m => m.id === target.mission);
+    if (target.section === 'projects') return id === 'p-overview' || index.list('projects').some(p => 'id' in p && p.id === id);
+    if (id === 'start') return true;
+    const sessions = deps.harness?.list() ?? [];
+    if (sessions.some(s => s.id === id && (s.sensitivity !== 'cloud' || s.backend.startsWith('Local')))) return false;
+    const path = index.notePath('chats',id);
+    if (!path || !path.startsWith('Chats/')) return false;
+    try {
+      const {fm} = await deps.vault.read(path);
+      return (fm.type === 'chat' || fm.type === 'harness' && !String(fm.backend).startsWith('Local')) && fm.id === id &&
+        fm.sensitivity === 'cloud' && await deps.vault.sensitivityFor(path) === 'cloud';
+    } catch { return false; }
+  });
   const root = resolve(deps.appDir);
   const realRoot = await realpath(root);
   const auth = await createAuth(config, deps.now, deps.setupCode);
@@ -236,16 +261,22 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
     } catch { return json(res, 404, { error: 'Not found' }); }
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
     const etag = `W/"${info.size.toString(36)}-${Math.trunc(Number(info.mtimeMs)).toString(36)}"`;
-    const immutable = /^\/assets\/[a-z]+-[0-9a-f]{20}\.(?:js|webp)$/.test(path);
+    const immutable = /^\/assets\/[a-z][a-z0-9-]*-[0-9a-f]{20}\.(?:js|webp)$/.test(path);
     const headers: Record<string, string> = { 'content-type': type, etag, 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', vary: 'accept-encoding',
       ...(type.startsWith('text/html') ? { 'content-security-policy': CSP } : {}) };
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
+    const compress = !local && acceptsGzip(req.headers['accept-encoding']) && info.size > 1024 &&
+      /^(text\/|application\/(javascript|json)|image\/svg)/.test(type);
+    const hit = compress ? zipped.get(file) : undefined;
+    if (hit?.etag === etag) return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(hit.data);
     let data: Buffer;
     try { data = await readFile(file); } catch { return json(res, 404, { error: 'Not found' }); }
-    if (!local && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && /^(text\/|application\/(javascript|json)|image\/svg)/.test(type) && data.length > 1024) {
-      let cached = zipped.get(file);
-      if (cached?.etag !== etag) zipped.set(file, cached = { etag, data: await gzipAsync(data) });
-      return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(cached.data);
+    if (compress) {
+      const packed = await gzipAsync(data);
+      // Keep a bounded cache even across many local rebuilds.
+      if (zipped.size >= 64) zipped.delete(zipped.keys().next().value!);
+      zipped.set(file, { etag, data: packed });
+      return res.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(packed);
     }
     res.writeHead(200, headers).end(data);
   }
@@ -304,6 +335,21 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   const touched = (paths: string[]) => Promise.all([...new Set(paths)].map(p => syncNote(deps.vault, index, p)));
   // Space edits share one manifest and may move the folders where page notes are saved.
   const queueSpaceWrite = createQueue();
+  // Reserve only from Electron's main process. If it dies before restarting,
+  // expire the reservation so a disconnected installer cannot freeze the brain.
+  let writes = 0, reservation: ReturnType<typeof setTimeout> | undefined;
+  function releaseUpdate() {
+    clearTimeout(reservation);
+    reservation = undefined;
+    deps.holdSchedules?.(false);
+  }
+  async function updateReady() {
+    const counts = (await deps.agentControl?.report(deps.overnight))?.counts;
+    const working = deps.harness?.list().some(s=>!['idle','done','failed','cancelled'].includes(s.state));
+    return !!counts && !counts.active && !counts.blocked && !working && !deps.chat?.busy?.() &&
+      !deps.backgroundBusy?.() && !writes;
+  }
+
   async function api(path: string, req: IncomingMessage, res: ServerResponse, local = false, session?:Session) {
     const projectPreview = /^\/api\/harness\/sessions\/(chat-[0-9a-f-]{36})\/(?:preview-servers|(preview|preview-revision)\/([0-9a-f-]{36})\/([1-9]\d{0,4}))$/.exec(path);
     if (projectPreview) {
@@ -351,10 +397,37 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (id && req.method==='POST') return json(res,200,terminals.act(id,session.hash,project,await body(req,400 * 1024)));
       return json(res,405,{error:'Method not allowed'});
     }
+    if (path === '/api/update-readiness') {
+      res.setHeader('cache-control','no-store');
+      const marker = req.headers['x-helios-control'];
+      if (local && req.method === 'GET') return json(res,200,{ready:!reservation && await updateReady()});
+      if (!local || req.method !== 'POST' || (marker !== 'reserve-update' && marker !== 'release-update'))
+        return json(res,403,{error:'Local desktop only'});
+      if (marker === 'release-update') {
+        if (reservation) releaseUpdate();
+        return json(res,200,{ready:false});
+      }
+      if (reservation || writes) return json(res,409,{ready:false});
+      const lease = reservation = setTimeout(releaseUpdate,180_000).unref();
+      try {
+        deps.holdSchedules?.(true);
+        if (await updateReady() && lease === reservation) return json(res,200,{ready:true});
+      } catch (error) {
+        if (lease === reservation) releaseUpdate();
+        throw error;
+      }
+      if (lease === reservation) releaseUpdate();
+      return json(res,409,{ready:false});
+    }
     if (path === '/api/restart') {
-      if (!local || req.headers['x-helios-control'] !== 'restart') return json(res, 403, { error: 'Use the native Helios restart menu' });
+      const control = req.headers['x-helios-control'];
+      if (!local || (control !== 'restart' && control !== 'update-restart')) return json(res, 403, { error: 'Use the native Helios restart menu' });
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
       if (!deps.restart) return json(res, 503, { error: 'Restart unavailable' });
+      if (control === 'update-restart') {
+        const held = reservation;
+        if (!held || !await updateReady() || held !== reservation) return json(res,409,{error:'Check for active work and retry the update.'});
+      } else if (reservation) return json(res,409,{error:'Update already in progress.'});
       res.once('finish', () => setImmediate(() => deps.restart?.()));
       return json(res, 202, { ok: true });
     }
@@ -604,6 +677,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!deps.comms) return json(res, 503, { error: 'Comms unavailable' });
       const fail = (e: unknown) => json(res, 400, { error: (e as Error).message });
       if (path === '/api/comms') return req.method === 'GET' ? json(res, 200, await deps.comms.overview()) : json(res, 405, { error: 'Method not allowed' });
+      if (path === '/api/comms/follow-ups') {
+        res.setHeader('cache-control','no-store');
+        if (!deps.followUps) return json(res,503,{error:'Follow-ups unavailable'});
+        if (req.method==='GET') return json(res,200,await deps.followUps.list());
+        if (req.method!=='POST') return json(res,405,{error:'Method not allowed'});
+        const input=await body(req,12*1024);
+        try { return json(res,200,await deps.followUps.apply(input)); }
+        catch { return json(res,400,{error:'Check the follow-up, date and delivery status before trying again.'}); }
+      }
       if (path === '/api/comms/channels') {
         if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
         try { return json(res, 201, await deps.comms.createChannel(await body(req, 4 * 1024) as any)); } catch (e) { return fail(e); }
@@ -646,15 +728,59 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       }
       return json(res, 404, { error: 'Not found' });
     }
+    if (path === '/api/continuity' || path === '/api/decisions') {
+      res.setHeader('cache-control', 'no-store');
+      try {
+        if (path === '/api/continuity') {
+          if (req.method === 'GET') return json(res, 200, await continuity.read());
+          if (req.method === 'POST') return json(res, 200, await continuity.update(await body(req, 96 * 1024)));
+        } else {
+          const plans = (await missions.list()).missions;
+          if (req.method === 'GET') return json(res, 200, await decisions.list(plans));
+          if (req.method === 'POST') return json(res, 200, await decisions.add(await body(req, 80 * 1024), {
+            missions: plans, projects: index.list('projects'), chats: index.list('chats')
+          }));
+        }
+        return json(res, 405, {error:'Method not allowed'});
+      } catch (e) {
+        if (e instanceof ContinuityError || e instanceof DecisionError) return json(res, e.status, {error:e.message});
+        throw e;
+      }
+    }
     if (path === '/api/missions') {
       res.setHeader('cache-control','no-store');
       try {
         if (req.method==='GET') return json(res,200,await missions.list());
-        if (req.method==='POST') return json(res,200,await missions.apply(await body(req,65536)));
+        if (req.method==='POST') {
+          const input=await body(req,320 * 1024);
+          if (input && typeof input==='object' && 'project' in input &&
+            !index.list('projects').some(p=>'id' in p && p.id===input.project))
+            return json(res,400,{error:'Select an existing project.'});
+          return json(res,200,await missions.apply(input));
+        }
         return json(res,405,{error:'Method not allowed'});
       } catch (error) {
         if (error instanceof MissionError) return json(res,error.status,{error:error.message});
         throw error;
+      }
+    }
+    if (path === '/api/meetings/transcribe') {
+      res.setHeader('cache-control', 'no-store');
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+      if (req.headers['recording-consent'] !== 'participants') return json(res, 403, { error: 'Confirm everyone agreed to recording.' });
+      const mime = req.headers['content-type'] ?? '';
+      if (!/^audio\/(webm|mp4|ogg|wav)(;.*)?$/i.test(mime)) return json(res, 415, { error: 'Unsupported recording format.' });
+      if (!deps.speech) return json(res, 503, { error: 'Set up local speech on this Mac first.' });
+      const audio = await raw(req, MAX_AUDIO_BYTES);
+      if (!audio.length) return json(res, 400, { error: 'The recording is empty.' });
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const text = await deps.speech.stt(audio, mime, { signal: controller.signal });
+        return json(res, 200, { text });
+      } catch {
+        if (!res.destroyed) return json(res, 503, { error: 'Check local speech and ffmpeg on the Mac, then try again.' });
+        return;
       }
     }
     if (path === '/api/meetings' || path === '/api/scenarios') {
@@ -725,7 +851,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const after=typeof input?.after==='string'?Date.parse(input.after):NaN;
       const offset=typeof input?.offset==='number'&&Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
       const before=typeof input?.before==='string'?Date.parse(input.before):NaN, end=Number.isFinite(before)?before:Date.now();
-      const found=searchActivity(report.rows,q).filter(row=>!input?.mission||row.mission===input.mission);
+      extendTimeMachine(report.rows,(await decisions.list()).decisions);
+      const found=filterTimeMachine(searchActivity(report.rows,q),input);
       const matches=found.filter(row=>(!Number.isFinite(after)||Date.parse(row.at)>=after)&&(!Number.isFinite(before)||Date.parse(row.at)<before));
       const tally=(rows:typeof found)=>{ const counts:Record<string,number>=Object.create(null); for(const row of rows) counts[row.kind]=(counts[row.kind]||0)+1; return counts; };
       const counts=tally(matches);
@@ -734,7 +861,7 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       const skip=Array.isArray(input?.skip)?input.skip:[];   // left out of the rows, still counted
       const rows=matches.filter(r=>input?.kind ? r.kind===input.kind : !skip.includes(r.kind));
       const suggestions=recommendAgents(report.agents,q,deps.agents?.list()??[]);
-      return json(res,200,{rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,agents:report.agents,suggestions});
+      return json(res,200,{facets:timeMachineFacets(report.rows),summary:summarizeTimeMachine(rows),rows:rows.slice(offset,offset+80),total:rows.length,counts,previous,agents:report.agents,suggestions});
     }
     const night = /^\/api\/overnight(?:\/([0-9a-f-]{36})\/(cancel|review|remove|patch))?$/.exec(path);
     if (night) {
@@ -1030,7 +1157,13 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.setHeader('cache-control', 'no-store');
       if (!deps.memory) return json(res, 503, { error: 'Memory unavailable' });
       if (req.method === 'GET') return json(res, 200, await deps.memory.list());
-      if (req.method === 'POST') return json(res, 200, await deps.memory.update(await body(req, 8192)));
+      if (req.method === 'POST') {
+        const input = await body(req, 8192);
+        if (input && typeof input === 'object' && 'scope' in input &&
+          !index.list('projects').some(p => 'id' in p && input.scope === 'project:' + p.id))
+          return json(res,400,{error:'Select an existing project.'});
+        return json(res, 200, await deps.memory.update(input));
+      }
       return json(res, 405, { error: 'Method not allowed' });
     }
     if (path === '/api/memory/suggestions') {
@@ -1239,6 +1372,15 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (!(await deps.knowledge.registry()).some(l => l.id === knowledgeUpdate[1])) return json(res, 404, { error: 'Unknown library' });
       try { await deps.knowledge.update(knowledgeUpdate[1]); send('knowledge'); return json(res, 200, await deps.knowledge.registry()); }
       catch (e) { return json(res, 409, { error: (e as { say?: string }).say ?? 'Library update failed' }); }
+    }
+    if (path === '/api/diagnostics/local') {
+      if (req.method !== 'GET') return json(res,405,{error:'Method not allowed'});
+      res.setHeader('cache-control','no-store');
+      const models = deps.models?.status() ?? [];
+      return json(res,200,{speech:await deps.speech?.diagnostics?.(),models:{
+        total:models.length, loaded:models.filter(m=>m.loaded).length,
+        unavailable:models.filter(m=>m.state==='failed'||m.state==='disconnected').length
+      }});
     }
     if (path === '/api/voice/settings') {
       if (!deps.speech) return json(res, 503, { error: 'Speech unavailable' });
@@ -1451,14 +1593,21 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       return res.writeHead(200, headers).end(payload);
     };
     // Private titles, for Daniel's own screen: never add this to an agent route or a tool.
-    if (path === '/api/map') return await stored(buildMap(index, await deps.mapFixes?.read()));
+    if (path === '/api/map') {
+      const [fixes, plans, history, meetings] = await Promise.all([
+        deps.mapFixes?.read(), missions.list(), decisions.list(), deps.meetings?.all()
+      ]);
+      return await stored(connectRecords(buildMap(index, fixes), {
+        missions:plans.missions, decisions:history.decisions, meetings:meetings ?? [], events:index.list('events')
+      }, fixes));
+    }
     if (path === '/api/search') {
       const params = new URL(req.url!, 'http://x').searchParams, q = params.get('q') ?? '';
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
       const filter = searchFilter(params, index);
       if (filter) return json(res, 200, { notes: await searchNotes(q, filter, { index, vault: deps.vault, fixes: await deps.mapFixes?.read() }), knowledge: [] });
       if (q.trim().length < 2) return json(res, 200, { notes: [], knowledge: [] });
-      const notes = index.search(q);
+      const notes = await annotateSearchNotes(index.search(q), deps.vault);
       let knowledge: unknown[] = [];
       try { knowledge = (await deps.knowledge?.search(q, { limit: 8 }))?.results.slice(0, 8) ?? []; }
       catch { /* available vault results survive an unavailable public library */ }
@@ -1470,8 +1619,8 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (q.length > 2000) return json(res, 400, { error: 'Query too long' });
       const filter = searchFilter(params, index);
       if (q.trim().length < 2 && !filter?.about) return json(res, 200, { records: [] });
-      const [plans, memories, events, meetings] = await Promise.all([missions.list(), deps.memory?.list() ?? [], deps.log.activity(), deps.meetings?.all()]);
-      return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, activity: activityReport(events, [], [], []).rows,
+      const [plans, memories, events, meetings, history] = await Promise.all([missions.list(), deps.memory?.list() ?? [], deps.log.activity(), deps.meetings?.all(), decisions.list()]);
+      return json(res, 200, { records: searchRecords(q, { missions: plans.missions, memories, meetings, decisionHistory: history.decisions, activity: activityReport(events, [], [], []).rows,
         logLevel: filter?.level ? await deps.vault.sensitivityFor('System/Log/.level.md') : undefined }, 40, filter) });
     }
     if (path === '/api/knowledge') {
@@ -1492,13 +1641,6 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       res.write(': ok\n\n');
       clients.set(res, local ? null : req);
       return keepAlive(req, res, local, () => { clients.delete(res); });
-    }
-    if (path === '/api/update-readiness') {
-      res.setHeader('cache-control','no-store');
-      if (!local || req.method!=='GET') return json(res,403,{error:'Local desktop only'});
-      const counts=(await deps.agentControl?.report(deps.overnight))?.counts;
-      const working=deps.harness?.list().some(s=>!['idle','done','failed','cancelled'].includes(s.state));
-      return json(res,200,{ready:!!counts && !counts.active && !counts.blocked && !working && !deps.chat?.busy?.()});
     }
     if (path === '/api/releases') {
       res.setHeader('cache-control','no-store');
@@ -1563,11 +1705,18 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
   // `local` is true only for the owner-only Unix socket (the desktop app): the OS already proved the caller is
   // Daniel's macOS user, so the passkey session is not needed there. TCP requests keep the full passkey guard.
   const handle = (local: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
+    let writing = false;
     try {
       if (!local && !hosts.has(req.headers.host ?? '')) return json(res, 421, { error: 'Misdirected request' });
       if (!local) auth.checkOwner(req);
       if (!req.url?.startsWith('/')) return json(res, 400, { error: 'Bad request' });
       const path = new URL(req.url ?? '/', 'http://x').pathname;
+      const control = path === '/api/update-readiness' || path === '/api/restart';
+      if (!control && path !== '/api/health') {
+        if (reservation) return json(res,503,{error:'Helios is updating. Retry when it reconnects.'});
+        writing = !['GET','HEAD'].includes(req.method ?? '') || path.startsWith('/oauth/');
+        if (writing) writes++;
+      }
       if (path === '/oauth/google/callback') {
         res.setHeader('cache-control', 'no-store');
         res.setHeader('referrer-policy', 'no-referrer');
@@ -1668,9 +1817,10 @@ export async function startServer(deps: Deps): Promise<{ url: string; auth: Auth
       if (err instanceof HttpError) { if (!res.headersSent) json(res, err.status, { error: err.message }); else res.end(); return; }
       console.error('helios: request failed', req.method, req.url?.split('?')[0], 'Internal error');
       if (!res.headersSent) json(res, 500, { error: 'Internal error' }); else res.end();
-    }
+    } finally { if (writing) writes--; }
   };
   const server = createServer(handle(false));
+  server.once('close',()=>clearTimeout(reservation));
   await new Promise<void>((ok, bad) => { server.once('error', bad); server.listen(config.port, '127.0.0.1', ok); });
   const port = (server.address() as AddressInfo).port;
   hosts.add(`127.0.0.1:${port}`).add(`localhost:${port}`);

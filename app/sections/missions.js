@@ -5,7 +5,7 @@
   const titles = { active:'Active', paused:'Paused', cancelled:'Cancelled', archived:'Archived', completed:'Completed',
     todo:'To do', doing:'In progress', waiting:'Waiting', blocked:'Blocked', done:'Done' };
   const priorities = [['high','High'],['normal','Normal'],['low','Low']];
-  const types = [['project','Project'],['agent','Agent'],['chat','Conversation'],['note','Vault note'],['file','File']];
+  const types = [['project','Project'],['agent','Agent'],['chat','Conversation'],['session','Project session'],['note','Vault note'],['file','File']];
   const views = [['list','List'],['board','Kanban'],['timeline','Timeline'],['dependencies','Dependencies']];
   const states = [['todo',titles.todo],['doing',titles.doing],['blocked',titles.blocked],['done',titles.done]];
   const dateFormat = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', year:'numeric' });
@@ -19,7 +19,7 @@
   const titleOf = (m,id) => m.tasks.find(t => t.id === id);
 
   function field(label,name,value='',{ type='text',max,required=false,placeholder='' }={}) {
-    const attrs = `id="ms-${name}" name="${name}" class="input" ${max ? 'maxlength="' + max + '"' : ''}${required ? ' required' : ''}${placeholder ? ' placeholder="' + esc(placeholder) + '"' : ''}`;
+    const attrs = `id="ms-${name}" name="${name}" class="input" ${max ? 'maxlength="' + max + '"' : ''}${type==='number' ? ' step="any"' : ''}${required ? ' required' : ''}${placeholder ? ' placeholder="' + esc(placeholder) + '"' : ''}`;
     const control = type === 'textarea' ? `<ui-textarea><textarea ${attrs} rows="3">${esc(value)}</textarea></ui-textarea>`
       : `<ui-input><input type="${type}" ${attrs} value="${esc(value)}"></ui-input>`;
     return `<ui-field class="ms-field"><ui-field-label for="ms-${name}">${label}</ui-field-label>${control}</ui-field>`;
@@ -52,7 +52,7 @@
     const editable = m.status === 'active';
     const taskTitle = (t.kind === 'milestone' ? h.icon('flag','s14') : '') + esc(t.title);
     const runs = t.assignments.map(a => `<details class="ms-run"><summary>${esc(a.agent)}: ${esc(titles[a.state] || a.state)}</summary>
-      <p>Scheduled ${date(a.at)}</p>${paragraph(a.detail)}${paragraph(a.result)}<a href="#/briefing/overnight">Open Overnight</a></details>`).join('');
+      <p>Scheduled ${date(a.at)}</p>${paragraph(a.detail)}${paragraph(a.result)}${a.session ? `<a href="#/chats/${encodeURIComponent(a.session)}">Open project session</a>` : '<a href="#/briefing/overnight">Open Overnight</a>'}</details>`).join('');
     return `<li class="ms-task" data-task="${esc(t.id)}" data-depth="${Math.min(t.depth,4)}">
       <div class="ms-head"><h3>${taskTitle}</h3>${badge(titles[t.state],t.state)}</div>
       ${t.due ? `<div class="ms-meta">Due ${date(t.due)}</div>` : ''}
@@ -101,7 +101,7 @@
   }
 
   function linkDisplay(link) {
-    const route = { project:'#/projects/', agent:'#/agents/control?agent=', chat:'#/chats/' }[link.type];
+    const route = { project:'#/projects/', agent:'#/agents/control?agent=', chat:'#/chats/', session:'#/chats/' }[link.type];
     if (route) return `<a href="${route + encodeURIComponent(link.ref)}">${esc(link.ref)}</a>`;
     const note = link.type === 'note' && H.data?.list('notes').find(n=>n.provenance?.ref===link.ref && n.folder);
     return note ? `<a href="#/${note.folder.split('/').map(encodeURIComponent).join('/')}">${esc(link.ref)}</a>` : esc(link.ref);
@@ -136,6 +136,7 @@
       <div class="ms-hero-label">${badge(titles[m.status],m.status)}<span>${priorities.find(([id])=>id===m.priority)[1]} priority</span></div>
       <h2 data-ms-title tabindex="-1">${esc(m.title)}</h2>${m.objective===m.title ? '' : paragraph(m.objective)}
       ${m.deadline ? `<p class="ms-meta">Mission deadline ${date(m.deadline)}</p>` : ''}
+      ${m.origin ? `<p><a href="#/comms/${encodeURIComponent(m.origin.channel)}${m.origin.thread?'?m='+encodeURIComponent(m.origin.thread):''}">Open originating conversation</a></p>` : ''}
       <div class="ms-actions">${button('Edit details','edit')}${button('Change status','status')}${canComplete?button('Complete mission','complete'):''}</div>
       </header><section class="ms-summary" aria-label="Mission progress">
       <div class="ms-head"><strong><span class="num">${summary.done} / ${summary.total}</span> complete</strong>
@@ -149,6 +150,10 @@
       ${m.description || m.criteria || m.completionEvidence ? `<section class="ms-section"><h2>Mission brief</h2>${paragraph(m.description)}
       ${m.criteria ? `<h3>Success criteria</h3>${paragraph(m.criteria)}` : ''}
       ${m.completionEvidence ? `<h3>Completion evidence</h3>${paragraph(m.completionEvidence)}` : ''}</section>` : ''}
+      <section class="ms-section"><div class="ms-head"><h2>Execution budget</h2>${button('Edit budget','budget')}</div>
+      <p>${m.tasks.reduce((n,t)=>n+t.assignments.length,0)} assignments${m.budget?.maxRuns ? ' of '+m.budget.maxRuns+' allowed' : ' · no run limit'}</p>
+      <p>${m.budget?.deadlineAt ? 'Stop after '+esc(new Date(m.budget.deadlineAt).toLocaleString()) : 'No stop time set'}</p>
+      <p>${m.budget?.maxCostUsd!==undefined ? 'Cost ceiling $'+esc(String(m.budget.maxCostUsd))+' · assignments unavailable: provider cost cannot be capped' : 'Provider cost unknown'}</p></section>
       <section class="ms-section"><div class="ms-head"><h2>Work plan</h2>${active ? button('Add work','add-task',null,'ghost','plus') : ''}</div>${tabs(m,selected)}</section>
       ${context(m)}${review(m)}</article>`;
   }
@@ -180,7 +185,8 @@
     const root = el.querySelector('[data-ms-root]'), status = el.querySelector('[data-ms-status]');
     const abort = new AbortController();
     const id = H.query.mission, signal = abort.signal;
-    let data, loadError, dialog, archived = false, selected = 'list', saving = false, queued = false, request;
+    let handoff = H.continuity?.takeMission(id);
+    let data, loadError, dialog, archived = false, selected = handoff?.missionTab || 'list', saving = false, queued = false, request;
     const mission = () => data?.missions.find(m=>m.id===id);
     function paint() {
       if (signal.aborted) return;
@@ -201,6 +207,10 @@
           panel.innerHTML = panel.getAttribute('value')===selected ? workView(m,selected) : '';
         }
       });
+      if (data && handoff) {
+        H.continuity.restorePosition(document.getElementById('main-scroll'),handoff.position);
+        handoff = null;
+      }
       if (dataKey) {
         const next = [...root.querySelectorAll('[data-ms-act]')].find(b=>b.dataset.msAct===dataKey&&b.dataset.msId===focusId);
         (next || root.querySelector('[data-ms-title]'))?.focus({preventScroll:true});
@@ -293,6 +303,14 @@
               ...(create?{ plan:form.querySelector('[name="plan"]').checked }:{objective:value(form,'objective')}),
               ...(prereqs.length===initial.length&&prereqs.every(id=>initial.includes(id))?{}:{prerequisites:prereqs}) };
           } });
+      } else if (action==='budget') {
+        const b=m.budget||{}, local=b.deadlineAt ? new Date(new Date(b.deadlineAt).getTime()-new Date(b.deadlineAt).getTimezoneOffset()*60000).toISOString().slice(0,16) : '';
+        showForm({ title:'Execution budget', description:'Leave a field blank for no limit. Cost-limited assignments cannot run until a provider supports a hard cap.',
+          body:field('Maximum assignments','maxRuns',b.maxRuns??'',{type:'number'}) + field('Stop after','deadlineAt',local,{type:'datetime-local'}) + field('Cost ceiling (USD)','maxCostUsd',b.maxCostUsd??'',{type:'number'}),
+          submit:'Save budget', payload:form=>({action:'edit',budget:{
+            ...(value(form,'maxRuns') ? {maxRuns:Number(value(form,'maxRuns'))} : {}),
+            ...(value(form,'deadlineAt') ? {deadlineAt:new Date(value(form,'deadlineAt')).toISOString()} : {}),
+            ...(value(form,'maxCostUsd') ? {maxCostUsd:Number(value(form,'maxCostUsd'))} : {}) }}) });
       } else if (action==='add-task' || action==='edit-task') {
         showForm({ title:t?'Edit work':'Add work', body:taskForm(m,t), submit:t?'Save work':'Add to mission',
           payload:form=>({ action:'task', task:t?.id,...fields(form,'title','description','kind','due'),

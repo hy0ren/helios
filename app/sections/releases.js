@@ -5,8 +5,8 @@
   const label=b=>b.number?'Release #'+b.number:'Development after release #'+b.latest;
   function component(title,build,key,action='') {
     if(!build) return h.lrow(title,'No build information',esc(action));
-    const desc=['Helios '+build.version,label(build),'Build '+(build.revision?.slice(0,8)||'unknown'),
-      build.dirty?'Uncommitted changes':'',date(build.builtAt)].filter(Boolean).join(' / ');
+    const desc=[build.version,build.number?'#'+build.number:'Dev',build.revision?.slice(0,8)||'unknown',
+      build.dirty?'Modified':'',date(build.builtAt)].filter(Boolean).join(' · ');
     return h.lrow(title,esc(desc),action?'<span class="pill warn">'+esc(action)+'</span>':esc(build.components[key].slice(0,10)));
   }
   function notes(release) {
@@ -19,7 +19,10 @@
     render() {
       return h.pageHead('About Helios','Builds and releases on this Mac.',h.button('Check for updates',{attrs:'data-release-check'}))+
         `<div class="u-col releases">
-          <div data-release-status role="status">Checking local builds…</div>
+          <header class="release-summary">
+            <div data-build-label></div>
+            <div data-release-status role="status">Checking local builds…</div>
+          </header>
           <div data-versions></div>
           <div class="release-auto"><label for="release-checks">Automatic update checks</label>
             <ui-switch id="release-checks" aria-label="Automatic update checks"${H.prefs.flag('checkReleases')?' default-checked':''}><ui-switch-thumb></ui-switch-thumb></ui-switch>
@@ -45,13 +48,15 @@
         try {
           const [report,mac]=await Promise.all([H.call('GET','/api/releases'),desktop?.releaseInfo?.()]);
           if(disposed) return;
-          const {running,available,ui,helpers}=report, changes=H.releaseChanges(report);
-          const stale=b=>b?.components?.desktop!==available.components.desktop || b?.components?.shared!==available.components.shared;
-          const needsBuild=mac && stale(mac.installed), needsRestart=mac && stale(mac.running);
-          const pending=changes.length || needsBuild || needsRestart || mac?.canUpdate;
+          const {running,available,ui,helpers}=report, changes=H.releaseChanges(report,mac);
+          const needsBuild=changes.includes('rebuild desktop'), needsRestart=changes.includes('restart desktop');
+          const pending=changes.length;
           const helperChanges=helpers.filter(x=>x.state!=='current'&&x.state!=='missing');
           status.textContent=pending?'Updates available on this Mac.':helperChanges.length?'Check the optional helpers below.':
             available.number && available.number===available.latest?'Helios is up to date.':'Running local development code.';
+          const current=H.build || running;
+          $('[data-build-label]').innerHTML='<strong>Helios '+esc(current.version)+'</strong><span>'+esc(label(current))+'</span>'+
+            '<p>Build '+esc(current.revision?.slice(0,8)||'unknown')+(current.dirty?' · Uncommitted changes':'')+'</p>';
           const separate=changes.includes('reload');
           $('[data-versions]').innerHTML=h.group('On this Mac',
             component('Local source',available,'shared')+
@@ -64,7 +69,7 @@
             (mac?component('Installed desktop',mac.installed,'desktop',needsBuild?'Rebuild':'')+component('Running desktop',mac.running,'desktop',needsRestart?'Restart':''):'')
           )+h.group('Optional Rust helpers',helpers.map(x=>h.lrow(esc(x.name),esc(x.version?'Version '+x.version+' / '+date(x.builtAt):'Node fallback available'),
             esc(({current:'Current',stale:'Rebuild',changed:'Changed',missing:'Not installed',unknown:'Unverified'})[x.state]))).join(''));
-          $('[data-release-actions]').innerHTML=(mac?.canUpdate && pending?h.button('Update and restart',{attrs:'data-update="install"'}):'')+
+          $('[data-release-actions]').innerHTML=(changes.includes('prepared')?h.button('Update and restart',{attrs:'data-update="install"'}):'')+
             (mac?.canRollback?h.button('Restore previous version',{attrs:'data-update="rollback"'}):'')+
             (mac?.reason && pending?'<p>'+esc(mac.reason)+'</p>':'')+
             (separate?h.button('Reload interface',{attrs:'data-update="reload"'}):'')+
@@ -84,12 +89,29 @@
           status.textContent='Close invisible conversations and check that your drafts can be saved before restarting.';
           return;
         }
+        if(H.panel && !H.panel.prepareRestart()) {
+          status.textContent='Finish panel replies, remove attached context and save temporary threads before restarting. Check that storage is available.';
+          return;
+        }
         if(b.dataset.update==='reload') return location.reload();
         b.disabled=check.disabled=true;
         status.textContent='Waiting for confirmation…';
-        try { const result=await desktop.updateRelease(b.dataset.update); status.textContent=result.message; }
+        const app=document.querySelector('#app');
+        app.inert=true;
+        let restarting=false;
+        try {
+          const result=await desktop.updateRelease(b.dataset.update);
+          restarting=result.restarting;
+          status.textContent=result.message;
+        }
         catch {status.textContent='The update did not finish. Check local builds and try again.';}
-        finally {b.disabled=check.disabled=false;}
+        finally {
+          if(!restarting) {
+            H.panel?.cancelRestart();
+            b.disabled=check.disabled=app.inert=false;
+            b.focus();
+          }
+        }
       };
       const off=desktop?.onUpdateProgress?.(message=>{status.textContent=message;});
       refresh();

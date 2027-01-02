@@ -147,6 +147,7 @@ async function phone(port) {
     await page.goto(`http://localhost:${port}/?mock=1#/command/overview`, { waitUntil: 'domcontentloaded' });
     await page.locator('#main-scroll .view-overview h1').waitFor();
     await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length);
+    assert.equal(await page.locator('#lazy-wellness').textContent(), '', 'Pillar styles wait for first use');
     const { bytes, paint, ready } = await page.evaluate(() => ({
       bytes: performance.getEntriesByType('navigation')[0].encodedBodySize,
       paint: performance.getEntriesByName('first-contentful-paint')[0].startTime, ready: performance.now(),
@@ -171,6 +172,7 @@ async function phone(port) {
     await page.locator('.view-overview h1').waitFor();
     await page.evaluate(() => Helios.navigate('pillars', 'overview'));
     await page.locator('.sec-pillars.view-overview [data-pillar-plot]').first().waitFor();
+    assert.ok((await page.locator('#lazy-wellness').textContent()).includes('.'), 'the first visit supplies the styles');
     const scripts = assets.filter(r => r.url().endsWith('.js'));
     assert.equal(scripts.length, 1, 'load the Pillars bundle only once');
     assert.match(scripts[0].url(), /\/assets\/pillars-[a-f0-9]+\.js$/);

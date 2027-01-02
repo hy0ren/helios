@@ -3,7 +3,7 @@ import type { AgentDef, AgentTool } from '../agents.ts';
 
 export interface McpCommand { command: string; args: string[] }
 export interface LaunchSpec { cmd: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; input: string; files: Record<string, string> }
-export type Parsed = { steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string; check?: 'passed' | 'failed';
+export type Parsed = { usage?: {input:number;output:number;costUsd?:number}; steps: [string, string[]][]; end?: { ok: true } | { ok: false; message: string; cap?: { resetsAt?: string } }; text?: string; check?: 'passed' | 'failed';
   /** The whole call behind each step: different calls can share a label. Undefined when the tool doesn't say enough to compare. */
   calls?: (string | undefined)[] };
 
@@ -86,6 +86,12 @@ function step(name: string, input: any): [string, string[]] {
 
 const tool = (name: string, input: unknown): Parsed => ({ steps: [step(name, input)], calls: [JSON.stringify([name, input])] });
 
+function reportedUsage(e:Event) {
+  const input=e.usage?.input_tokens, output=e.usage?.output_tokens, costUsd=e.total_cost_usd;
+  if (!Number.isSafeInteger(input) || input<0 || !Number.isSafeInteger(output) || output<0) return {};
+  return {usage:{input,output,...(Number.isFinite(costUsd) && costUsd>=0 ? {costUsd} : {})}};
+}
+
 // One line of a tool's JSON stream → the steps it shows and, at the end, how the run finished.
 export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed {
   if (target === 'claude') {
@@ -98,7 +104,7 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
         const f = failure(typeof e.result === 'string' ? e.result : 'Claude stopped with an error', e.resets_at);
         return { steps: [], end: { ok: false, message: (f as any).message, ...((f as any).cap ? { cap: (f as any).cap } : {}) } };
       }
-      return { steps: [], end: { ok: true }, ...(typeof e.result === 'string' ? { text: e.result } : {}) };
+      return { steps: [], ...reportedUsage(e), end: { ok: true }, ...(typeof e.result === 'string' ? { text: e.result } : {}) };
     }
     return { steps: [] };
   }
@@ -116,7 +122,7 @@ export function parseEvent(target: AgentTool | 'antigravity', e: Event): Parsed 
       if (item.type === 'web_search') return { steps: [[short(`Searched ${item.query ?? 'the web'}`), []]], calls: [item.query] };
       if (item.type === 'agent_message' && typeof item.text === 'string') return { steps: [], text: item.text };
     }
-    if (e.type === 'turn.completed') return { steps: [], end: { ok: true } };
+    if (e.type === 'turn.completed') return { steps: [], ...reportedUsage(e), end: { ok: true } };
     if (e.type === 'turn.failed' || e.type === 'error') {
       const f = failure(e.error?.message ?? e.message ?? 'Codex stopped with an error', e.error?.resets_at) as any;
       return { steps: [], end: { ok: false, message: f.message, ...(f.cap ? { cap: f.cap } : {}) } };

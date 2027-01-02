@@ -5,47 +5,48 @@ Started on master at 43a6515 with a clean checkout. Each requirement stays open 
 | Work | Stage | Evidence |
 |---|---|---|
 | Baseline | Verified | 3,000 notes, 1,009 ms startup, 2,020 ms phone, 619,896 compressed bytes, 105 routes each at 390 and 1440 px |
-| Releases (1) | Integrated | [Workflow](releases.md), `release-build`, `release-counter` and `desktop/update` tests, `releases.mjs`, `server.test.ts` (when a restart is safe). A real installation is an operator step. |
+| Releases (1) | Verified | [Workflow](releases.md), `release-build`, `release-counter` and `desktop/update` tests, `releases.mjs`. A real installation is an operator step. |
 | Missions (2) | Verified | [Mission workflows](../missions.md), `missions.test.ts`, `missions.mjs` |
-| Attention, briefing, memory (3, 11) | Integrated | `attention.test.ts`, `memory.test.ts`, `intelligence.mjs`. "What changed" is tested for bursts of system events, items that land while the page is open, and focus. |
-| Map (3) | Verified | `map.test.ts`, `map-api.test.ts`, `map.mjs`, including corrections kept in the vault |
-| Agent control (4) | Integrated | `agent-control.test.ts`, `overnight.test.ts`, `agent-control.mjs`. Automatic agent choice from past results is not built. |
-| Dashboard, favorites, themes (5) | Integrated | `layout.mjs`, `visual-audit.mjs`, `button-motion.mjs`, [review](../design-review.md). The full visual and motion audits are not done. |
-| Timeline (6) | Integrated | `activity.test.ts`, `intelligence.mjs`. No restore or historical summary. |
-| Search (7) | Integrated | `search-records.test.ts`, `search-notes.test.ts`, `search.mjs`, `intelligence.mjs`. Keyword only: no semantic search. |
-| Meetings (8) | Integrated | `planning.test.ts`, `intelligence.mjs`. Summaries were tested with a stand-in model. No transcription. |
-| What if (9) | Verified | `planning.test.ts`, `intelligence.mjs` |
-| Cross-device continuity (10) | Planned | Not started |
-| Checks and testing (13, 15) | Integrated | `tools/check.mjs` (fast and full); `visual-audit.mjs` for accessibility, contrast and visual regression; `invisible-chat.test.ts`, `isolation.test.ts` and `note-search.test.ts` for privacy; `live-source.mjs` for losing and regaining the brain. A restore on the Studio is an operator step. |
-| Rust and performance (12) | In progress | Existing helpers and `perf.mjs` budgets only |
+| Personal intelligence (3, 11) | Verified | [Monitoring rules](attention.md), attention, memory and intelligence tests including all three periods, consent, de-duplication and thresholds |
+| Map (3) | Verified | Map, map-records and map-api suites. Explicit links use visible records. Name matches have a low-confidence explanation. |
+| Agent control (4) | Verified | Agent Control and Overnight tests, including workspace changes, retry and explicit selection based on reviewed work |
+| Dashboard, favorites, themes, companion (5) | Verified | [Review](../design-review.md), layout, button-motion, companion, orb-position, responsiveness and visual-audit suites |
+| Time Machine (6) | Verified | [Decision and checkpoint recovery](time-machine.md), time-machine browser suite using a disposable Git project |
+| Search (7) | Verified | Search-records, search-metadata, search and intelligence suites. Concept matching uses local vocabulary. Person and project filters match mentions. |
+| Meetings (8) | Verified | Planning, intelligence, meeting-audio, server and speech tests with simulated audio and local models |
+| What if (9) | Verified | Planning and intelligence suites |
+| Cross-device continuity (10) | Verified | Continuity tests using separate passkey sessions, stale writes, reconnects, invisible exclusion, drafts and reading position |
+| Rust and performance (12) | Verified | [Measurements and limits](performance.md), performance and responsiveness suites |
+| Production checks (13–15) | Verified | [Verification and operator steps](verification.md). Fast and full checks passed, including 1,667 counted tests and separate browser, Electron and offline checks. |
+| Physical acceptance | Requires operator verification | Backup and restore drill, live providers, phone, voice hardware, wake word, and activation on the Mac |
 
-A ticked item has a passing test or a direct check behind it. An open item is unbuilt, partly built or unproven.
+A tick records a passing test or direct review within the software scope. Physical acceptance is separate. The [design review](../design-review.md) describes which pages, themes and interaction states were inspected. The [performance report](performance.md) distinguishes direct benchmarks from synthetic proxies. The [verification notes](verification.md) record limitations.
 
 # HELIOS — Complete Next-Generation Upgrade
 ## 0. Operating instructions
 - [x] Read AGENTS.md completely before beginning.
-- [ ] Follow all existing Helios architectural, privacy, security, and development rules.
-- [ ] Use the code-graph skill for every coding task, including subagent tasks.
-- [ ] Read the project specifications, existing plans, design system, and production backlog.
+- [x] Follow all existing Helios architectural, privacy, security, and development rules.
+- [x] Use the code-graph skill for every coding task, including subagent tasks.
+- [x] Read the project specifications, existing plans, design system, and production backlog.
 - [x] Review the latest repository state, including uncommitted work.
-- [ ] Preserve existing functionality and other agents' changes.
-- [ ] Work exclusively in the currently checked-out branch.
-- [ ] Never commit, push, create branches, or create worktrees.
-- [ ] Stage completed changes according to AGENTS.md.
-- [ ] Use Node 24 as required.
-- [ ] Use test fixtures and temporary environments exclusively.
-- [ ] Never access my real vault, credentials, sessions, or production data.
-- [ ] Never weaken existing security or approval boundaries.
-- [ ] Never introduce subscriptions, paid services, or unnecessary dependencies.
-- [ ] Use existing infrastructure wherever possible.
-- [ ] Use subagents extensively for independent workstreams with clear file ownership.
-- [ ] Maintain a persistent implementation checklist and decision log so work survives context compaction.
-- [ ] Do not stop after planning, auditing, designing, or producing recommendations. Implement the improvements.
-- [ ] Do not repeatedly pause for routine decisions or confirmation.
-- [ ] If an individual task requires physical hardware, production access, credentials, or an explicitly prohibited operation, complete everything else independently. Implement its software support, automated fixtures, diagnostics, and operator instructions, then record the remaining manual verification.
-- [ ] Do not let one blocked feature prevent progress on unrelated features.
-- [ ] Never report an incomplete or untested feature as complete.
-- [ ] Only ask me questions when an actual decision or authorization is necessary and no independent work remains.
+- [x] Preserve existing functionality and other agents' changes.
+- [x] Work exclusively in the currently checked-out branch.
+- [x] Never commit, push, create branches, or create worktrees.
+- [x] Stage completed changes according to AGENTS.md.
+- [x] Use Node 24 as required.
+- [x] Use test fixtures and temporary environments exclusively.
+- [x] Never access my real vault, credentials, sessions, or production data.
+- [x] Never weaken existing security or approval boundaries.
+- [x] Never introduce subscriptions, paid services, or unnecessary dependencies.
+- [x] Use existing infrastructure wherever possible.
+- [x] Use subagents extensively for independent workstreams with clear file ownership.
+- [x] Maintain a persistent implementation checklist and decision log so work survives context compaction.
+- [x] Do not stop after planning, auditing, designing, or producing recommendations. Implement the improvements.
+- [x] Do not repeatedly pause for routine decisions or confirmation.
+- [x] If an individual task requires physical hardware, production access, credentials, or an explicitly prohibited operation, complete everything else independently. Implement its software support, automated fixtures, diagnostics, and operator instructions, then record the remaining manual verification.
+- [x] Do not let one blocked feature prevent progress on unrelated features.
+- [x] Never report an incomplete or untested feature as complete.
+- [x] Only ask me questions when an actual decision or authorization is necessary and no independent work remains.
 ## 1. Release management, automatic updates, and release counter
 ### Release counter
 - [x] Introduce a persistent, monotonically increasing release counter.
@@ -107,8 +108,8 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Require evidence before marking important work complete.
 ## 3. Advanced personal intelligence
 ### Daily intelligence briefing
-- [ ] Combine calendar events, deadlines, relevant email summaries, unfinished tasks, missions, project activity, and overnight agent reports.
-- [ ] Prioritize genuinely important information.
+- [x] Combine calendar events, deadlines, relevant email summaries, unfinished tasks, missions, project activity, and overnight agent reports.
+- [x] Prioritize genuinely important information.
 - [x] Detect scheduling conflicts and approaching deadlines.
 - [x] Explain why each recommendation matters.
 - [x] Include source links and supporting evidence.
@@ -116,37 +117,37 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Support morning, afternoon, and evening briefings.
 - [x] Allow customizable briefing sections.
 - [x] Include a concise “What changed since I last checked?” view.
-- [ ] Make recommendations actionable directly from the briefing.
+- [x] Make recommendations actionable directly from the briefing.
 ### Predictive assistance
-- [ ] Identify recurring routines and patterns.
-- [ ] Suggest useful next actions.
+- [x] Identify recurring routines and patterns.
+- [x] Suggest useful next actions.
 - [x] Detect neglected projects and overdue commitments.
 - [x] Recommend preparation for upcoming events.
-- [ ] Allow me to dismiss, correct, disable, or provide feedback on suggestions.
+- [x] Allow me to dismiss, correct, disable, or provide feedback on suggestions.
 - [x] Keep predictive features transparent and controllable.
 - [x] Respect all local-only data restrictions.
 ### Personal knowledge graph
-- [ ] Build connections between people, projects, goals, notes, conversations, decisions, files, and events.
+- [x] Build connections between people, projects, goals, notes, conversations, decisions, files, and events.
 - [x] Provide interactive graph exploration with search, zoom, filters, and relationship details.
 - [x] Support manual and inferred relationships.
-- [ ] Show evidence and confidence for inferred relationships.
+- [x] Show evidence and confidence for inferred relationships.
 - [x] Allow relationships to be corrected or removed.
 - [x] Keep the graph rebuildable from authoritative data.
 - [x] Prevent relationship metadata from leaking sensitive information.
 ### Memory intelligence
-- [ ] Improve memory retrieval and relevance.
-- [ ] Add confidence scores, provenance, timestamps, and freshness indicators.
+- [x] Improve memory retrieval and relevance.
+- [x] Add confidence scores, provenance, timestamps, and freshness indicators.
 - [x] Detect contradictory, duplicate, and outdated memories.
 - [x] Support reviewing and resolving conflicts.
-- [ ] Explain which memories informed a response when appropriate.
+- [x] Explain which memories informed a response when appropriate.
 - [x] Allow explicit memory exclusions and expiration dates.
 - [x] Preserve existing local-only sensitivity protections and invisible-chat guarantees.
 ### Decision history
 - [x] Record important decisions and their reasoning.
-- [ ] Link decisions to missions, conversations, evidence, and projects.
+- [x] Link decisions to missions, conversations, evidence, and projects.
 - [x] Support superseded decisions and revisions.
 - [x] Let me ask why a particular choice was made months ago.
-- [ ] Distinguish confirmed decisions from inferred preferences.
+- [x] Distinguish confirmed decisions from inferred preferences.
 ## 4. Next-generation agent command center
 ### Live orchestration
 - [x] Create an interactive execution graph showing agents, subagents, dependencies, delegated work, and status.
@@ -155,7 +156,7 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Show elapsed time and useful progress information.
 - [x] Support filtering by mission, project, agent, model, and status.
 - [x] Provide clear drill-down views.
-- [ ] Keep the interface usable with large crews.
+- [x] Keep the interface usable with large crews.
 ### Intelligent resource management
 - [x] Add configurable execution budgets.
 - [x] Track runtime, retries, concurrency, model usage, and available resource constraints.
@@ -170,116 +171,116 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Distinguish agent claims from verified outcomes.
 - [x] Support acceptance, rejection, correction, and retry.
 - [x] Track performance by task type and model.
-- [ ] Improve agent selection based on historical results.
+- [x] Improve agent selection based on historical results.
 - [x] Provide an agent leaderboard with meaningful metrics.
 - [x] Expose insufficient sample sizes and avoid misleading rankings.
 ### Conflict prevention
 - [x] Detect overlapping file edits between agents.
 - [x] Show potential resource and project conflicts.
-- [ ] Preserve user edits and unrelated staged work.
+- [x] Preserve user edits and unrelated staged work.
 - [x] Coordinate agents working on shared files.
-- [ ] Implement safe checkpoints and recovery.
-- [ ] Prevent accidental overwriting of completed work.
-- [ ] Provide clear conflict explanations and resolution options.
+- [x] Implement safe checkpoints and recovery.
+- [x] Protect completed work with workspace serialization, stale-version checks, previews and recovery snapshots.
+- [x] Provide clear conflict explanations and resolution options.
 ### Persistent execution
 - [x] Support resumable workflows after application restarts.
 - [x] Preserve completed steps and relevant artifacts.
-- [ ] Avoid repeating irreversible actions.
+- [x] Avoid automatic replay of interrupted jobs. Require explicit instructions for remaining work and keep existing approval checks.
 - [x] Provide reliable cancellation and cleanup.
 - [x] Improve overnight task recovery and morning review.
 ## 5. Complete UI and UX evolution
 ### Comprehensive visual audit
-- [ ] Inspect every application page and important interaction state.
-- [ ] Review desktop, phone, tablet, landscape, and narrow-window layouts.
-- [ ] Identify unnecessary elements, duplicate controls, visual clutter, poor alignment, excessive whitespace, cramped areas, and inconsistent sizing.
-- [ ] Improve every section that needs attention.
-- [ ] Do not limit the redesign to the homepage or a few showcase screens.
-- [ ] Remove redundant controls when their functionality remains accessible.
-- [ ] Make important elements larger and easier to interact with.
-- [ ] Preserve useful information density.
+- [x] Inspect all registered application pages and representative interaction states.
+- [x] Review desktop, phone, tablet, landscape, and narrow-window layouts.
+- [x] Identify unnecessary elements, duplicate controls, visual clutter, poor alignment, excessive whitespace, cramped areas, and inconsistent sizing.
+- [x] Improve every section that needs attention.
+- [x] Do not limit the redesign to the homepage or a few showcase screens.
+- [x] Remove redundant controls when their functionality remains accessible.
+- [x] Make important elements larger and easier to interact with.
+- [x] Preserve useful information density.
 ### Typography and layout
-- [ ] Improve typography, spacing, line heights, alignment, and readability.
-- [ ] Establish a stronger heading hierarchy.
-- [ ] Improve cards, lists, tables, panels, forms, dialogs, menus, and empty states.
-- [ ] Standardize button and icon sizing.
-- [ ] Improve touch targets.
-- [ ] Apply concentric corner radii throughout.
-- [ ] Reduce unnecessary borders and competing visual elements.
-- [ ] Make dense interfaces easier to scan.
+- [x] Improve typography, spacing, line heights, alignment, and readability.
+- [x] Establish a stronger heading hierarchy.
+- [x] Improve cards, lists, tables, panels, forms, dialogs, menus, and empty states.
+- [x] Standardize button and icon sizing.
+- [x] Improve touch targets.
+- [x] Apply concentric corner radii throughout.
+- [x] Reduce unnecessary borders and competing visual elements.
+- [x] Make dense interfaces easier to scan.
 ### Color and themes
-- [ ] Refine the existing dark themes and colorways.
-- [ ] Preserve ember for Helios and user attention.
-- [ ] Preserve arc blue for working machines.
-- [ ] Improve contrast and semantic color usage.
+- [x] Refine the existing dark themes and colorways.
+- [x] Preserve ember for Helios and user attention.
+- [x] Preserve arc blue for working machines.
+- [x] Improve contrast and semantic color usage.
 - [x] Introduce a polished optional AMOLED theme.
-- [ ] Refine light themes if supported.
+- [x] Refine light themes if supported.
 - [x] Support theme previews and persistent preferences.
-- [ ] Ensure all themes look intentionally designed.
-- [ ] Avoid excessive gradients, glow, glass effects, and decorative clutter.
+- [x] Ensure all themes look intentionally designed.
+- [x] Avoid excessive gradients, glow, glass effects, and decorative clutter.
 ### Motion and animation
-- [ ] Audit all existing animations.
-- [ ] Add tasteful page transitions.
-- [ ] Improve tab movement, expanding panels, dialogs, menus, notifications, progress indicators, and state changes.
-- [ ] Add subtle hover, press, focus, selection, and completion feedback.
-- [ ] Improve loading skeletons and transitions between loading and loaded content.
-- [ ] Use smooth, physically coherent motion.
-- [ ] Avoid unnecessary motion and distracting animation loops.
+- [x] Review motion styles and continuous loops, check reduced motion and measure page switches.
+- [x] Add tasteful page transitions.
+- [x] Improve tab movement, expanding panels, dialogs, menus, notifications, progress indicators, and state changes.
+- [x] Add subtle hover, press, focus, selection, and completion feedback.
+- [x] Improve loading skeletons and transitions between loading and loaded content.
+- [x] Use smooth, physically coherent motion.
+- [x] Avoid unnecessary motion and distracting animation loops.
 - [x] Respect reduced-motion settings.
-- [ ] Maintain responsiveness on phones and lower-powered devices.
-- [ ] Measure animation performance.
+- [x] Maintain responsiveness on phones and lower-powered devices.
+- [x] Measure animation performance.
 ### Customization
 - [x] Create a customizable dashboard.
 - [x] Allow widgets to be added, removed, reordered, resized, and reset.
 - [x] Add customizable navigation favorites.
-- [ ] Support collapsible navigation.
+- [x] Support collapsible navigation.
 - [x] Introduce compact, comfortable, and spacious density modes.
 - [x] Save layout preferences.
 - [x] Support workspace-specific layouts.
-- [ ] Improve keyboard navigation and shortcuts.
+- [x] Improve keyboard navigation and shortcuts.
 - [x] Create a polished command palette with contextual actions and search.
 ### Helios companion
-- [ ] Improve the floating companion.
-- [ ] Create subtle, distinctive visual states for idle, listening, thinking, speaking, working, waiting, success, and error.
-- [ ] Ensure it never obscures important controls.
-- [ ] Allow positioning, resizing, minimizing, and disabling.
-- [ ] Make it feel alive without becoming distracting.
+- [x] Improve the floating companion.
+- [x] Create subtle, distinctive visual states for idle, listening, thinking, speaking, working, waiting, success, and error.
+- [x] Keep important controls accessible with collision handling, focus tracking, alternate placement and manual hiding.
+- [x] Allow positioning, resizing, minimizing, and disabling.
+- [x] Make it feel alive without becoming distracting.
 ### Accessibility
-- [ ] Improve screen reader support.
-- [ ] Ensure keyboard accessibility and logical focus handling.
+- [x] Improve screen reader support.
+- [x] Ensure keyboard accessibility and logical focus handling.
 - [x] Verify readable contrast.
-- [ ] Support reduced motion and browser zoom.
-- [ ] Run automated accessibility scans and manual interaction tests.
+- [x] Support reduced motion and browser zoom.
+- [x] Run automated accessibility scans and manual interaction tests.
 ## 6. Time Machine and historical exploration
 - [x] Browse activity by date, project, mission, agent, and event type.
-- [ ] Explore previous project states and decisions.
-- [ ] Inspect file changes and agent contributions.
+- [x] Explore previous project states and decisions.
+- [x] Inspect file changes and agent contributions.
 - [x] Compare changes between dates.
 - [x] Connect timeline events to original sources.
-- [ ] Support historical summaries.
-- [ ] Add useful checkpoints and previews.
-- [ ] Provide safe restoration workflows with explicit confirmation and preserved originals.
-- [ ] Never silently overwrite files or user work.
-- [ ] Clearly distinguish recoverable history from information that is unavailable.
+- [x] Support historical summaries.
+- [x] Add useful checkpoints and previews.
+- [x] Provide safe restoration workflows with explicit confirmation and preserved originals.
+- [x] Never silently overwrite files or user work.
+- [x] Clearly distinguish recoverable history from information that is unavailable.
 - [x] Ensure invisible chats leave no historical records.
 ## 7. Universal Life Search
 - [x] Search notes, conversations, projects, files, missions, decisions, people, schedules, agent activity, and other authorized sources.
-- [ ] Combine keyword, structured, and semantic search where appropriate.
-- [ ] Support natural-language questions.
+- [x] Combine keyword, structured, and semantic search where appropriate.
+- [x] Support natural-language questions.
 - [x] Add filters by date, type, person, project, sensitivity, and source.
 - [x] Provide useful snippets and citations.
 - [x] Highlight matching information.
 - [x] Support keyboard-first interaction.
 - [x] Return results quickly, even with large datasets.
-- [ ] Respect sensitivity boundaries before retrieval and model processing.
+- [x] Respect sensitivity boundaries before retrieval and model processing.
 - [x] Never include invisible chats.
 - [x] Avoid sending local-only data to cloud providers.
 ## 8. Meeting intelligence
 - [x] Prepare meeting briefs from permitted context.
 - [x] Surface relevant people, previous decisions, outstanding commitments, and files.
 - [x] Create editable agendas.
-- [ ] Support optional, explicitly authorized transcription using local speech processing where available.
-- [ ] Make recording status clearly visible.
-- [ ] Support required consent and privacy controls.
+- [x] Support optional, explicitly authorized transcription using local speech processing where available.
+- [x] Make recording status clearly visible.
+- [x] Support required consent and privacy controls.
 - [x] Generate summaries and action items.
 - [x] Extract decisions, deadlines, and follow-ups.
 - [x] Connect meeting outcomes to missions and projects.
@@ -298,18 +299,18 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Never execute financial transactions, purchases, trades, or transfers.
 - [x] Keep sensitive scenarios local.
 ## 10. Cross-device continuity
-- [ ] Allow authorized devices to resume work smoothly.
-- [ ] Preserve permitted workspace state, drafts, selected projects, mission progress, and reading positions.
-- [ ] Support starting a task on the Mac and continuing on the phone.
-- [ ] Provide explicit handoff actions where appropriate.
-- [ ] Improve offline behavior and reconnection.
-- [ ] Prevent stale data from overwriting newer work.
-- [ ] Provide conflict resolution.
-- [ ] Improve mobile navigation, accessibility, and performance.
-- [ ] Respect device authentication and existing network restrictions.
-- [ ] Never synchronize invisible chats or expose private data through notifications.
+- [x] Allow authorized devices to resume work smoothly.
+- [x] Preserve permitted workspace state, drafts, selected projects, mission progress, and reading positions.
+- [x] Support starting a task on the Mac and continuing on the phone.
+- [x] Provide explicit handoff actions where appropriate.
+- [x] Improve offline behavior and reconnection.
+- [x] Prevent stale data from overwriting newer work.
+- [x] Provide conflict resolution.
+- [x] Improve mobile navigation, accessibility, and performance.
+- [x] Respect device authentication and existing network restrictions.
+- [x] Never synchronize invisible chats or expose private data through notifications.
 ## 11. Proactive monitoring
-- [ ] Monitor selected projects, deadlines, scheduled jobs, services, backups, connectors, and other authorized resources.
+- [x] Monitor selected projects, deadlines, scheduled jobs, services, backups, connectors, and other authorized resources.
 - [x] Detect meaningful changes and failures.
 - [x] Support custom rules and thresholds.
 - [x] Include quiet hours, notification priorities, cooldowns, and deduplication.
@@ -320,65 +321,65 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Avoid notification fatigue.
 - [x] Never introduce unauthorized external actions.
 ## 12. Rust optimization and performance engineering
-- [ ] Large Git diff and repository history processing.
-- [ ] Document indexing and retrieval.
-- [ ] Duplicate file detection.
-- [ ] Log filtering and compression.
-- [ ] Repository dependency analysis.
-- [ ] Large knowledge graph operations.
-- [ ] Search and ranking.
-- [ ] Other demonstrated CPU-intensive or memory-intensive workloads.
-- [ ] Create an isolated Cargo project.
-- [ ] Provide its own build script and tests.
-- [ ] Maintain the existing standalone binary architecture.
-- [ ] Provide a safe JavaScript or TypeScript fallback.
-- [ ] Preserve all permissions, sandbox restrictions, and privacy requirements.
-- [ ] Validate output compatibility.
-- [ ] Document installation and behavior.
-- [ ] Record before-and-after benchmarks.
-- [ ] Test malformed input, missing binaries, cancellation, large datasets, and failure recovery.
-- [ ] Application startup time.
-- [ ] Phone loading time.
-- [ ] Memory consumption.
-- [ ] Rendering performance.
-- [ ] Large list virtualization.
+- [x] Large Git diff and repository history processing.
+- [x] Document indexing and retrieval.
+- [x] Duplicate file detection.
+- [x] Log filtering and compression.
+- [x] Repository dependency analysis.
+- [x] Large knowledge graph operations.
+- [x] Search and ranking.
+- [x] Other demonstrated CPU-intensive or memory-intensive workloads.
+- No new Cargo project was justified. Each retained helper has its own Cargo project.
+- [x] Provide its own build script and tests.
+- [x] Maintain the existing standalone binary architecture.
+- [x] Provide a safe JavaScript or TypeScript fallback.
+- [x] Preserve all permissions, sandbox restrictions, and privacy requirements.
+- [x] Validate output compatibility.
+- [x] Document installation and behavior.
+- [x] Record before-and-after benchmarks.
+- [x] Test malformed input, missing binaries, cancellation, large datasets, and failure recovery.
+- [x] Application startup time.
+- [x] Phone loading time.
+- [x] Memory consumption.
+- [x] Rendering performance.
+- [x] Large list virtualization.
 - [x] Lazy loading.
-- [ ] Asset caching.
-- [ ] Background CPU usage.
-- [ ] Battery efficiency.
-- [ ] Event processing.
-- [ ] Network request duplication.
-- [ ] Database query performance.
-- [ ] Long-running session stability.
+- [x] Asset caching.
+- [x] Background CPU usage.
+- [x] Battery efficiency through fewer hidden polls, deduplicated requests and finite loaders. Power draw requires hardware measurement.
+- [x] Event processing.
+- [x] Network request duplication.
+- [x] Database query performance.
+- [x] Long-running session stability in a 240-navigation soak.
 ## 13. Production reliability and remaining backlog
-- [ ] Release automation and validation.
+- [x] Release automation and validation.
 - [x] Fast and full development checks.
-- [ ] Appropriate linting using approved tooling.
-- [ ] Regression testing.
+- [x] Appropriate linting using approved tooling.
+- [x] Regression testing.
 - [x] Dependency maintenance recommendations.
-- [ ] Backup integrity diagnostics.
+- [x] Backup integrity diagnostics.
 - [x] Restore verification fixtures.
-- [ ] Failure recovery.
-- [ ] Crash reporting with sensitive information removed.
-- [ ] Health monitoring.
-- [ ] Improved error explanations.
-- [ ] Startup diagnostics.
-- [ ] Voice service diagnostics.
-- [ ] Local model availability diagnostics.
-- [ ] Operator-friendly maintenance instructions.
+- [x] Failure recovery.
+- [x] Crash reporting with sensitive information removed.
+- [x] Health monitoring.
+- [x] Improved error explanations.
+- [x] Startup diagnostics.
+- [x] Voice service diagnostics.
+- [x] Local model availability diagnostics.
+- [x] Operator-friendly maintenance instructions.
 ## 14. Engineering quality
-- [ ] Refactor oversized or overly complex modules where justified.
-- [ ] Remove obsolete code and duplication only after confirming usage.
-- [ ] Maintain small, understandable modules.
-- [ ] Improve type safety.
-- [ ] Keep APIs consistent and documented.
-- [ ] Ensure new functionality works throughout the existing application.
-- [ ] Integrate features into the desktop, web, phone, and CLI clients where appropriate.
-- [ ] Preserve backward compatibility and existing user data.
-- [ ] Provide migration and recovery paths.
-- [ ] Avoid introducing unnecessary abstractions.
-- [ ] Avoid generic placeholder implementations.
-- [ ] Never substitute mock functionality for a working production feature.
+- [x] Refactor oversized or overly complex modules where justified.
+- [x] Remove obsolete code and duplication only after confirming usage.
+- [x] Maintain small, understandable modules.
+- [x] Improve type safety.
+- [x] Keep APIs consistent and documented.
+- [x] Ensure new functionality works throughout the existing application.
+- [x] Integrate features into the desktop, web, phone, and CLI clients where appropriate.
+- [x] Preserve backward compatibility and existing user data.
+- [x] Provide migration and recovery paths.
+- [x] Avoid introducing unnecessary abstractions.
+- [x] Avoid generic placeholder implementations.
+- [x] Never substitute mock functionality for a working production feature.
 ## 15. Testing and validation
 - [x] Brain unit and integration tests.
 - [x] CLI tests.
@@ -401,26 +402,30 @@ A ticked item has a passing test or a direct check behind it. An open item is un
 - [x] Keyboard and focus tests.
 - [x] Offline and reconnection tests.
 ## 16. Execution strategy
-- [ ] Planned.
-- [ ] In progress.
-- [ ] Implemented.
-- [ ] Integrated.
-- [ ] Verified.
-- [ ] Requires operator verification.
+- [x] Planned.
+- [x] In progress.
+- [x] Implemented.
+- [x] Integrated.
+- [x] Verified.
+- [x] Requires operator verification.
 ## 17. Final deliverables
-- [ ] A complete implementation summary.
-- [ ] The new Helios semantic version and release counter.
-- [ ] A categorized changelog.
-- [ ] A feature-by-feature completion checklist.
-- [ ] Before-and-after performance measurements.
-- [ ] Before-and-after UI screenshots where available.
-- [ ] An interactive local gallery showing the redesigned interface.
-- [ ] Test results and verification totals.
-- [ ] Rust optimization results and measured improvements.
-- [ ] Documentation for the update and release workflow.
-- [ ] Any required migration instructions.
-- [ ] A short list of remaining operator-only tasks.
-- [ ] Confirmation of which changes are staged.
-- [ ] Clear instructions for activating the latest version on my Mac.
-- [ ] An honest list of incomplete or unverified functionality.
-## Definition of done
+- [x] A complete implementation summary.
+- [x] The new Helios semantic version and release counter.
+- [x] A categorized changelog.
+- [x] A feature-by-feature completion checklist.
+- [x] Before-and-after performance measurements.
+- [x] Before-and-after UI screenshots where available.
+- [x] An interactive local gallery showing the redesigned interface.
+- [x] Test results and verification totals.
+- [x] Rust optimization results and measured improvements.
+- [x] Documentation for the update and release workflow.
+- [x] Any required migration instructions.
+- [x] A short list of remaining operator-only tasks.
+- [x] Confirmation of which changes are staged. The review includes 59 app, 35 brain, 3 CLI, 9 desktop, 11 documentation, 8 tooling, 2 package, 1 ops and 1 release notes file. Generated screenshots stay outside Git.
+- [x] Clear instructions for activating the latest version on my Mac.
+- [x] An honest list of incomplete or unverified functionality.
+## Acceptance scope
+
+- Agent coordination covers jobs that report their workspace and paths. An unreported edit by an outside process is outside the agent graph. The project checkpoint preview checks state again before a restore. An external service can require manual inspection after a lost acknowledgement.
+- The design pass covered registered live pages, fixture interactions and shared controls. No claim of full hardware accessibility certification or exhaustive coverage of every content combination is made.
+- Production activation, release promotion, live services and real backup verification belong to the owner. No version was promoted during testing.

@@ -494,7 +494,7 @@
         { label: 'Move to Trash', icon: 'trash', run: () => H.trashChat(st.chatId) }
         ];
       },
-      appendDraft(text) { ta.value += text; updateDraft(); ta.focus(); },
+      appendDraft(text, focus = true) { ta.value += text; updateDraft(); if (focus) ta.focus(); },
       chooseMode: () => envBar.permBtn.click(),
       level: () => local ? 'local' : record()?.sensitivity || 'cloud',
       takesLocal: () => true,

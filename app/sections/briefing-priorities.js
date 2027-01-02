@@ -11,35 +11,35 @@
   function refresh() {
     const mine = ++version;
     const get = path => H.call('GET', path).catch(() => null);
-    pending = Promise.all([get('/api/briefing/commitments'), get('/api/approvals'), get('/api/overnight'), get('/api/attention')])
-      .then(async ([tasks, asks, night, alerts]) => {
+    pending = Promise.all([get('/api/briefing/commitments'), get('/api/approvals'), get('/api/overnight'), get('/api/attention'), get('/api/missions')])
+      .then(async ([tasks, asks, night, alerts, missions]) => {
         const since = alerts?.checkedAt || new Date(Date.now() - DAY).toISOString();
         const changes = alerts && await H.call('POST', '/api/activity', { after: since, skip: QUIET }).catch(() => null);
         if (mine !== version) return;
         pending = null;
         // An older brain may not know these two: leave them out rather than break the page.
         const known = Array.isArray(alerts?.items);
-        snapshot = { tasks, asks, night, alerts: known ? alerts : null, changes: known && changes?.counts && changes.rows ? changes : null, since };
+        snapshot = { tasks, asks, night, missions, alerts: known ? alerts : null, changes: known && changes?.counts && changes.rows ? changes : null, since };
         if (here()) H.rerender();
       });
   }
   H.on('navigate', () => { version++; snapshot = pending = null; expanded = false; });
   H.on('source', ({type}) => {
-    if (here() && ['notes','jobs','approvals','overnight','reconnect'].includes(type)) refresh();
+    if (here() && ['notes','jobs','approvals','overnight','mail','events','projects','reconnect'].includes(type)) refresh();
   });
 
   function render() {
     if (!snapshot && !pending) refresh();
     if (!snapshot) return h.panel('Priorities', '', h.skeletonRows(2), { status: 'run' });
-    const { tasks, asks, night, alerts } = snapshot;
+    const { tasks, asks, night, alerts, missions } = snapshot;
     const now = new Date(), today = localDate(now), tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const rows = [], evening = now.getHours() >= 17, horizon = evening ? localDate(tomorrow) : today;
-    const row = (icon, title, detail, target, tone = '') => {
+    const row = (icon, title, detail, target, tone = '', rank = 3) => {
       const link = target.startsWith('#/');
       const opts = link ? { href: target } : { button: true, attrs: 'data-priority="' + esc(target) + '"' };
       const html = h.lrow(esc(title), esc(detail), '', { ...opts, cls: tone, lead: H.icon(icon) });
-      rows.push(link ? html : '<ui-button>' + html + '</ui-button>');
+      rows.push({html:link ? html : '<ui-button>' + html + '</ui-button>',rank});
     };
     // A date-only task is due at the end of its day, after any timed commitments.
     const deadline = task => !task.due ? '9999' : task.due.length === 10 ? task.due + ' 24:00' : task.due;
@@ -51,29 +51,29 @@
       const when = task.due?.slice(0, 10) === today ? 'today' : task.due?.slice(0, 10) === localDate(tomorrow) ? 'tomorrow' : day;
       const time = task.due?.slice(11);
       const label = !task.due ? 'Open task' : (overdue ? 'Overdue since ' : 'Due ') + when + (time ? ' at ' + time : '');
-      row('note', task.title, label + '. View in ' + task.source, 'task-' + tasks.items.indexOf(task), overdue ? 'br-late' : '');
+      row('note', task.title, label + '. View in ' + task.source, 'task-' + tasks.items.indexOf(task), overdue ? 'br-late' : '', overdue ? 0 : task.due ? 2 : 5);
     }
     if (open.length > 2) {
       const extra = rows.splice(2);
-      rows.push(`<ui-collapsible${expanded ? ' default-open' : ''}>
+      rows.push({rank:5,html:`<ui-collapsible${expanded ? ' default-open' : ''}>
         <ui-collapsible-trigger><button type="button" class="btn btn-ghost" data-more-tasks>
           ${H.icon('chevron-down')}${extra.length} more ${extra.length === 1 ? 'task' : 'tasks'}
         </button></ui-collapsible-trigger>
-        <ui-collapsible-panel${expanded ? '' : ' hidden'}><div class="br-more-tasks">${extra.join('')}</div></ui-collapsible-panel>
-      </ui-collapsible>`);
+        <ui-collapsible-panel${expanded ? '' : ' hidden'}><div class="br-more-tasks">${extra.map(x=>x.html).join('')}</div></ui-collapsible-panel>
+      </ui-collapsible>`});
     }
     // Overdue tasks and connector sign-ins are listed below from their own sources.
     for (const a of (alerts?.items || []).filter(a => a.kind !== 'job' && a.href !== '#/briefing/today').slice(0, 3))
-      row(a.kind === 'conflict' ? 'calendar' : 'clock', a.title, a.why + ' ' + a.next, a.href, a.urgent ? 'br-late' : '');
+      row(a.kind === 'conflict' ? 'calendar' : 'clock', a.title, a.why + ' ' + a.next, a.href, a.urgent ? 'br-late' : '', a.urgent ? 0 : 3);
     if (asks?.length) {
       const first = asks[0];
-      row('activity', 'Review ' + first.by + '’s request', first.detail + (asks.length > 1 ? ' and ' + (asks.length - 1) + ' more in Jobs' : ' in Jobs'), 'jobs', 'br-action');
+      row('activity', 'Review ' + first.by + '’s request', first.detail + (asks.length > 1 ? ' and ' + (asks.length - 1) + ' more in Jobs' : ' in Jobs'), 'jobs', 'br-action', 1);
     } else {
       const job = H.data.list('jobs').find(j => j.st === 'need');
-      if (job) row('activity', job.t, job.agent + ' is waiting for a decision in Jobs', 'jobs', 'br-action');
+      if (job) row('activity', job.t, job.agent + ' is waiting for a decision in Jobs', 'jobs', 'br-action', 1);
     }
     const proposals = H.data.list('proposals');
-    if (proposals.length) row('calendar', 'Review a calendar change', proposals[0].ev.title + ', proposed by ' + proposals[0].agent, '#/briefing/calendar', 'br-action');
+    if (proposals.length) row('calendar', 'Review a calendar change', proposals[0].ev.title + ', proposed by ' + proposals[0].agent, '#/briefing/calendar', 'br-action', 1);
     const next = H.calendarAgenda(today, localDate(tomorrow)).find(e => !e.prop && !e.allDay && Number.isFinite(e.s) &&
       (e.date > today || e.s > now.getHours() * 60 + now.getMinutes()));
     if (next) {
@@ -81,13 +81,24 @@
       const prep = String(next.notes || '').trim().split('\n')[0].slice(0, 140) ||
         (next.loc ? 'Check the location at ' + next.loc : 'Review the agenda and choose one outcome');
       snapshot.event = next;
-      row('calendar', 'Prepare for ' + next.title, time + '. ' + prep, 'calendar');
+      row('calendar', 'Prepare for ' + next.title, time + '. ' + prep, 'calendar', '', 2);
     }
+    const mail = H.data.list('mail').filter(m => (m.hand || m.urgent || m.due) && m.status !== 'sent' &&
+      Number.isFinite(Date.parse(m.when)) && Date.parse(m.when) <= +now && +now - Date.parse(m.when) < 3 * DAY)
+      .sort((a,b) => Number(!!b.urgent)-Number(!!a.urgent) || Date.parse(b.when)-Date.parse(a.when)).slice(0,2);
+    mail.forEach((m,i) => row('mail', m.subj || 'Email needing a reply', [m.from, m.sum || 'Review this email', m.due && 'Due '+m.due].filter(Boolean).join('. '), 'mail-'+i, m.urgent ? 'br-action' : '', m.urgent ? 1 : 3));
+    snapshot.mail = mail;
+    const mission = (missions?.missions || []).filter(m => m.status === 'active' && m.summary?.next && !m.summary?.blocked && !m.summary?.stalled)
+      .sort((a,b) => Number(b.priority === 'high') - Number(a.priority === 'high') || String(a.deadline || '9999').localeCompare(String(b.deadline || '9999')))[0];
+    if (mission) row('reticle', 'Continue ' + mission.title, `${mission.summary.done} of ${mission.summary.total} tasks done. Next: ${mission.summary.next}`, '#/command/missions?mission='+encodeURIComponent(mission.id), '', 3);
+    const recentProject = H.data.list('projects').filter(p => !p.past && Date.parse(p.updatedAt) <= +now && +now-Date.parse(p.updatedAt) < DAY)
+      .sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt))[0];
+    if (recentProject) row('projects', 'Project updated: '+recentProject.name, (recentProject.next ? 'Next: '+recentProject.next+'. ' : '') + 'Updated '+new Date(recentProject.updatedAt).toLocaleString()+'.', '#/projects/'+encodeURIComponent(recentProject.id), '', 4);
     const reports = (night?.items || []).filter(i => !i.reviewed && ['done', 'failed'].includes(i.state));
     if (reports.length) {
       const failed = reports.filter(i => i.state === 'failed').length;
       row('clock', 'Review overnight work', (failed ? failed + ' failed. ' : '') + reports.length + ' to review, including “' +
-        reports[0].task.slice(0, 90) + '”', '#/briefing/overnight', failed ? 'br-late' : '');
+        reports[0].task.slice(0, 90) + '”' + (reports[0].result ? '. ' + reports[0].result.replace(/\s+/g, ' ').slice(0, 140) : reports[0].detail ? '. ' + reports[0].detail.replace(/\s+/g, ' ').slice(0, 140) : ''), '#/briefing/overnight', failed ? 'br-late' : '');
     }
     const start = new Date(now), end = new Date(now);
     start.setDate(start.getDate() - 1); start.setHours(20, 0, 0, 0); end.setHours(8, 0, 0, 0);
@@ -108,9 +119,10 @@
     if (!asks) missing.push('Approvals');
     if (!night) missing.push('Overnight');
     if (!alerts) missing.push('Alerts');
+    if (!missions) missing.push('Missions'); else if (missions.unreadable) missing.push('Some missions');
     if (missing.length) row('refresh', 'Check again', 'Unavailable now — ' + missing.join(', '), 'refresh');
     const title = evening ? 'Tonight and tomorrow' : now.getHours() >= 12 ? 'This afternoon' : 'Priorities';
-    return rows.length ? h.group(title, rows.join(''), { id: 'briefing-priorities', actions: '<a class="btn sm" href="#/briefing/alerts">See everything</a>' }) : '';
+    return rows.length ? h.group(title, rows.sort((a,b)=>a.rank-b.rank).map(x=>x.html).join(''), { id: 'briefing-priorities', actions: '<a class="btn sm" href="#/briefing/alerts">See everything</a>' }) : '';
   }
 
   /* What happened since Daniel last pressed "Mark as seen", kept in the brain so the phone and the Mac agree. */
@@ -134,7 +146,11 @@
     el.addEventListener('click', e => {
       const action = e.target.closest('[data-priority]')?.dataset.priority;
       if (!action) return;
-      if (action.startsWith('task-')) {
+      if (action.startsWith('mail-')) {
+        const mail = snapshot?.mail?.[Number(action.slice(5))];
+        if (mail?.provenance?.ref) H.search.readNote({path:mail.provenance.ref,title:mail.subj || 'Email',snippet:mail.sum || ''});
+        else H.toast('The source email is unavailable.');
+      } else if (action.startsWith('task-')) {
         const note = snapshot?.tasks?.items?.[Number(action.slice(5))];
         if (note) H.search.readNote(note);
       } else if (action === 'jobs') {

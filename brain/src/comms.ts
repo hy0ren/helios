@@ -17,7 +17,7 @@ import { writeAtomic } from './write-atomic.ts';
 // subagents through job tools. Every rule lives here: hops, subagent limits, and which messages a cloud agent may read.
 export type Level = 'local' | 'cloud';
 export interface Channel { id: string; name: string; topic: string; kind: 'channel' | 'dm'; agent?: string; members?: string[]; created: string; archived?: boolean }
-export interface Message { id: string; ts: string; channel: string; from: string; name?: string; text: string; thread?: string; job?: string; sub?: string; hop: number; level: Level; deleted?: boolean; edited?: string; pinned?: boolean; reactions?: Record<string, string[]> }
+export interface Message { id: string; ts: string; channel: string; from: string; name?: string; text: string; thread?: string; job?: string; sub?: string; hop: number; level: Level; scope?: string; replyTo?: string; deleted?: boolean; edited?: string; pinned?: boolean; reactions?: Record<string, string[]> }
 interface Work { job: string; agent: AgentDef; channel: string; thread?: string; hop: number; sub: boolean; subs: number; since: string; parent?: string;
   // A crew job (crew.ts): its rank, the request it belongs to, whether it holds one of the running places, and how many hand-offs it waits on.
   rank?: Rank; tree?: Tree; held?: boolean; waits?: number; stop?: AbortController }
@@ -30,14 +30,14 @@ const isLocal = (a: AgentDef) => a.tool === 'local-coder' || a.tool === 'local-g
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'get' | 'load'>; runner: Pick<Runner, 'startDef' | 'waitEnd' | 'cancelJob'>; now?: () => Date;
-  outside?: Outside[]; log?: Pick<EventLog, 'append'>; agentControl?: AgentControl }) {
+  outside?: Outside[]; log?: Pick<EventLog, 'append'>; agentControl?: AgentControl; helios?: (text: string, channel: string, local: boolean, context: { history: { role: 'user' | 'assistant'; text: string }[]; scope?: string; previousOwnerText?: string; thread?: string }) => Promise<string> }) {
   const now = d.now ?? (() => new Date());
   const slots = createSlots(() => d.agentControl?.limits().crew ?? LIMITS.running), outsideState = createOutsideState(d.vault);
   d.agentControl?.onLimits(slots.sweep);
   // An agent of Daniel's with the same id wins.
   const outsiders = () => (d.outside ?? []).filter(o => !d.agents.get(o.id));
   const work = new Map<string, Work>(), subDefs = new Map<string, AgentDef>(), listeners: (() => void)[] = [];
-  const serial = createQueue();
+  const serial = createQueue(), heliosTurns = new Map<string, Promise<void>>();
   // Routing and posting already under way (a job still running is not waited for); idle() settles on it.
   const pending = new Set<Promise<unknown>>();
   const track = (p: Promise<unknown>) => { const q: Promise<unknown> = p.catch(() => {}).finally(() => pending.delete(q)); pending.add(q); };
@@ -49,6 +49,10 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     // #general and one DM per agent always exist; made on first read, never written until something changes.
     const want: Channel[] = [{ id: 'general', name: 'general', topic: 'Everyone, every agent', kind: 'channel', created: '' }];
     await d.agents.load();
+    if (d.helios) {
+      want.push({ id: 'dm-helios', name: 'Helios', topic: 'Personal orchestrator', kind: 'dm', agent: 'helios', created: '' });
+      want.push({ id: 'dm-duet', name: 'Duet', topic: 'Claude Duet — not connected', kind: 'dm', agent: 'duet', created: '' });
+    }
     for (const a of d.agents.list()) want.push({ id: `dm-${a.id}`, name: a.n, topic: a.role, kind: 'dm', agent: a.id, created: '' });
     for (const o of outsiders()) want.push({ id: `dm-${o.id}`, name: o.n, topic: o.role, kind: 'dm', agent: o.id, created: '' });
     return [...saved, ...want.filter(w => !saved.some(s => s.id === w.id))];
@@ -247,6 +251,35 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
     if (m.hop >= MAX_HOPS) return;
     const c = await channel(m.channel);
     const targets = new Map<string, AgentDef>();
+    if (c.id === 'dm-duet' && d.helios) return;
+    if (c.id === 'dm-helios') {
+      if (m.from !== 'daniel' || !d.helios) return;
+      const key = m.thread ?? '', previous = heliosTurns.get(key) ?? Promise.resolve();
+      const turn = previous.then(async () => {
+        const all = await messages(c.id), at = all.findIndex(x => x.id === m.id);
+        if (at < 0 || all[at].deleted) return;
+        const owners = all.slice(0, at).filter(x => (x.thread ?? '') === key && x.from === 'daniel' && !x.deleted);
+        const owner = owners.at(-1);
+        const previousOwnerText = owner && owner.scope === m.scope ? owner.text : undefined;
+        const history: { role: 'user' | 'assistant'; text: string }[] = [];
+        const replies = new Map(all.filter(y => y.from === 'helios' && y.replyTo && !y.deleted).map(y => [y.replyTo, y]));
+        for (const x of owners.slice(-12)) {
+          if (x.scope !== m.scope || /\b(remember|forget|memory|memories|recall|correct)\b/i.test(x.text)) continue;
+          history.push({ role: 'user', text: x.text });
+          const reply = replies.get(x.id);
+          if (reply && reply.scope === x.scope && !reply.text.includes('Memory supplied · ')) history.push({ role: 'assistant', text: reply.text });
+        }
+        try {
+          const answer = await d.helios!(m.text, c.id, true, { history: history.slice(-12), ...(m.scope ? { scope: m.scope } : {}), ...(previousOwnerText ? { previousOwnerText } : {}), ...(m.thread ? { thread: m.thread } : {}) });
+          await append({ channel: c.id, from: 'helios', text: answer, thread: m.thread, hop: MAX_HOPS, level: 'local', replyTo: m.id, ...(m.scope ? { scope: m.scope } : {}) });
+        } catch {
+          await append({ channel: c.id, from: 'helios', text: 'Helios could not answer. Please try again.', thread: m.thread, hop: MAX_HOPS, level: 'local', replyTo: m.id, ...(m.scope ? { scope: m.scope } : {}) });
+        }
+      });
+      heliosTurns.set(key, turn);
+      try { await turn; } finally { if (heliosTurns.get(key) === turn) heliosTurns.delete(key); }
+      return;
+    }
     // Muse and Dot hear only Daniel, by name: an agent's mention or an @channel never leaves this Mac.
     if (m.from === 'daniel') {
       const names = namesIn(m.text);
@@ -301,12 +334,17 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       const channels = await Promise.all(list.map(async c => { const ms = await messages(c.id); const last = ms.at(-1); return { ...c, count: ms.length, last: last ? { ts: last.ts, from: last.from, text: last.text.slice(0, 140) } : null }; }));
       return {
         channels,
-        agents: [...d.agents.list().map(a => ({ id: a.id, n: a.n, role: a.role, tool: a.tool as string, paused: a.paused, ...(a.id === 'hermes' ? { main: true } : {}) })),
+        agents: [...(d.helios ? [{ id: 'helios', n: 'Helios', role: 'Personal orchestrator', tool: 'Helios', paused: false, main: true }, { id: 'duet', n: 'Duet', role: 'Claude Duet — not connected', tool: 'Unavailable', paused: false, main: true, outside: true, ready: false }] : []), ...d.agents.list().map(a => ({ id: a.id, n: a.n, role: a.role, tool: a.tool as string, paused: a.paused, ...(a.id === 'hermes' ? { main: true } : {}) })),
           ...await Promise.all(outsiders().map(async o => ({ id: o.id, n: o.n, role: o.role, tool: o.tool, paused: false, main: true, outside: true, ready: await o.ready().catch(() => false) })))],
         working: [...work.values()].map(w => ({ job: w.job, agent: w.agent.id, name: w.agent.n, channel: w.channel, thread: w.thread ?? null, sub: w.sub, since: w.since, parent: w.parent ?? null, rank: w.rank ?? null })),
       };
     },
     messages: (id: string) => messages(id).then(ms => ms.slice(-500)),
+    async remind(item: { text: string; thread?: string }) {
+      if (!d.helios) throw new Error('Helios is unavailable');
+      const thread = await threadOf('dm-helios', item.thread);
+      return append({ channel: 'dm-helios', from: 'helios', text: text(item.text), thread, hop: MAX_HOPS, level: 'local' });
+    },
     async createChannel(input: { name?: unknown; topic?: unknown; members?: unknown }) {
       const name = typeof input?.name === 'string' ? slug(input.name) : '';
       if (!name || name.startsWith('dm-')) throw new Error('Give the channel a name');
@@ -400,14 +438,16 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
       return hits.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 50);
     },
     // Daniel posts.
-    async post(channelId: string, input: { text?: unknown; thread?: unknown }) {
+    async post(channelId: string, input: { text?: unknown; thread?: unknown; scope?: unknown }) {
       const ch = await channel(channelId);
+      if (channelId === 'dm-duet' && d.helios) throw new Error('Claude Duet is not connected');
       if (ch.archived) throw new Error('This channel is archived');
       const thread = await threadOf(channelId, input?.thread);
+      if (input?.scope !== undefined && (channelId !== 'dm-helios' || typeof input.scope !== 'string' || !/^project:[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(input.scope))) throw new Error('Invalid project scope');
       const dmAgent = ch.kind === 'dm' && ch.agent ? d.agents.get(ch.agent) : undefined;
       const threadLocal = thread ? (await messages(channelId)).some(x => (x.id === thread || x.thread === thread) && x.level === 'local') : false;
-      const level: Level = (dmAgent && isLocal(dmAgent)) || threadLocal ? 'local' : 'cloud';
-      const m = await append({ channel: channelId, from: 'daniel', text: text(input?.text), thread, hop: 0, level });
+      const level: Level = ch.id === 'dm-helios' || (dmAgent && isLocal(dmAgent)) || threadLocal ? 'local' : 'cloud';
+      const m = await append({ channel: channelId, from: 'daniel', text: text(input?.text), thread, hop: 0, level, ...(input.scope ? { scope: input.scope as string } : {}) });
       track(route(m));
       return m;
     },
@@ -454,6 +494,7 @@ export function createComms(d: { vault: Vault; agents: Pick<Agents, 'list' | 'ge
         if (w?.sub || subDefs.has(c.agent.id)) return { status: 'error', reason: 'A subagent can\'t post in Comms' };
         const ch = await named(a?.channel ?? w?.channel);
         if (ch.archived) return { status: 'error', reason: 'This channel is archived' };
+        if (ch.id === 'dm-helios' || ch.id === 'dm-duet') return { status: 'error', reason: 'That direct message belongs to Daniel' };
         if (ch.kind === 'dm' && ch.agent !== c.agent.id) return { status: 'error', reason: 'That direct message belongs to another agent' };
         const m = await append({ channel: ch.id, from: c.agent.id, name: c.agent.n, text: text(a?.text), thread: await threadOf(ch.id, a?.thread), hop: (w?.hop ?? 0) + 1, level: isLocal(c.agent) ? 'local' : 'cloud', job: c.jobId });
         track(route(m));

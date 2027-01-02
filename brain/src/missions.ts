@@ -10,7 +10,7 @@ const priorities = ['high','normal','low'] as const;
 const statuses = ['active','paused','cancelled','archived','completed'] as const;
 const states = ['todo','doing','blocked','done'] as const;
 const kinds = ['task','milestone'] as const;
-const linkTypes = ['project','agent','chat','note','file'] as const;
+const linkTypes = ['project','agent','chat','session','note','file'] as const;
 const pathFor = (id:string) => `${folder}/${id}.md`;
 const uuid = (v:unknown):v is string => typeof v==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const slug = (v:unknown):v is string => typeof v==='string' && /^[a-z0-9][a-z0-9._-]{0,179}$/i.test(v);
@@ -35,12 +35,22 @@ const date = (v:unknown) => {
   return v;
 };
 
-type Assignment = {id:string; agent:string; at:string};
+type ProjectHarness = Pick<import('./harness/session.ts').Harness,'get'|'events'|'send'>;
+type Assignment = {id:string; agent:string; at:string; session?:string};
 type QueueItem = ReturnType<Overnight['linked']>[number];
 type AssignmentView = Assignment & Pick<Partial<QueueItem>,'jobId'|'result'|'detail'> & { state:QueueItem['state']|'unscheduled'; };
 type Link = {type:typeof linkTypes[number]; ref:string};
 type Decision = {id:string; text:string; reason:string; at:string; supersedes?:string};
 type Activity = {id:string; text:string; at:string};
+type Origin = {channel:string; thread?:string};
+type Budget = {maxRuns?:number; deadlineAt?:string; maxCostUsd?:number};
+const validOrigin = (v:unknown):v is Origin => record(v) && Object.keys(v).every(k=>['channel','thread'].includes(k)) &&
+  typeof v.channel==='string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v.channel) &&
+  (v.thread===undefined || typeof v.thread==='string' && v.thread.startsWith('m-') && uuid(v.thread.slice(2)));
+const validBudget = (v:unknown):v is Budget => record(v) && Object.keys(v).every(k=>['maxRuns','deadlineAt','maxCostUsd'].includes(k)) &&
+  (v.maxRuns===undefined || Number.isSafeInteger(v.maxRuns) && (v.maxRuns as number)>=1 && (v.maxRuns as number)<=12000) &&
+  (v.deadlineAt===undefined || stamp(v.deadlineAt)) &&
+  (v.maxCostUsd===undefined || typeof v.maxCostUsd==='number' && Number.isFinite(v.maxCostUsd) && v.maxCostUsd>=0);
 export type MissionTask = {
   id:string; title:string; description:string; kind:typeof kinds[number]; state:typeof states[number];
   parent:string; depends:string[]; due:string; evidence:string; reason:string; completedAt:string; assignments:Assignment[];
@@ -50,6 +60,7 @@ export type MissionRecord = {
   priority:typeof priorities[number]; deadline:string; status:typeof statuses[number];
   createdAt:string; updatedAt:string; progressedAt:string; completionEvidence:string;
   tasks:MissionTask[]; links:Link[]; decisions:Decision[]; history:Activity[]; prerequisites:string[];
+  origin?:Origin; budget?:Budget;
 };
 type TaskView = Omit<MissionTask,'state'|'assignments'> & {
   state:MissionTask['state']|'waiting'; assignments:AssignmentView[];
@@ -72,12 +83,13 @@ export class MissionError extends Error {
 
 function validLink(v:unknown):v is Link {
   if (!record(v)||!member(linkTypes,v.type)||!bounded(v.ref,1000)||!v.ref.trim()) return false;
-  if (v.type==='chat') return v.ref.startsWith('chat-')&&uuid(v.ref.slice(5));
+  if (v.type==='chat'||v.type==='session') return v.ref.startsWith('chat-')&&uuid(v.ref.slice(5));
   if (v.type==='project'||v.type==='agent') return slug(v.ref);
   return !v.ref.startsWith('/')&&!/[:\\\r\n\x00-\x1f]/.test(v.ref)&&v.ref.split('/').every(part=>part&&part!=='.'&&part!=='..')&&
     (v.type==='file'||/\.md$/i.test(v.ref));
 }
-const validAssignment = (x:unknown):x is Assignment => record(x)&&uuid(x.id)&&slug(x.agent)&&stamp(x.at);
+const validAssignment = (x:unknown):x is Assignment => record(x)&&uuid(x.id)&&stamp(x.at)&&(x.session===undefined ? slug(x.agent) :
+  validLink({type:'session',ref:x.session})&&bounded(x.agent,120));
 const validDecision = (x:unknown):x is Decision => record(x)&&uuid(x.id)&&bounded(x.text,2000)&&bounded(x.reason,2000)&&stamp(x.at)&&
   (x.supersedes===undefined||uuid(x.supersedes));
 const validActivity = (x:unknown):x is Activity => record(x)&&uuid(x.id)&&bounded(x.text,1000)&&stamp(x.at);
@@ -93,12 +105,14 @@ function fromNote(note:Note):MissionRecord {
       !member(priorities,f.priority)||!isDay(f.deadline)||!member(statuses,f.status)||!stamp(f.openedAt)||
       !stamp(f.changedAt)||!stamp(f.progressedAt)||!bounded(f.completionEvidence,4000)||
       !arrayOf(f.tasks,120,validTask)||!arrayOf(f.links,150,validLink)||!arrayOf(f.decisions,500,validDecision)||
-      !arrayOf(f.history,500,validActivity)||!arrayOf(f.prerequisites??[],25,uuid)) throw Error('Unreadable mission');
+      !arrayOf(f.history,500,validActivity)||!arrayOf(f.prerequisites??[],25,uuid)||
+      (f.origin!==undefined&&!validOrigin(f.origin))||(f.budget!==undefined&&!validBudget(f.budget))) throw Error('Unreadable mission');
   return {
     id:f.id, title:f.title, description:note.body, objective:f.objective, criteria:f.criteria, priority:f.priority,
     deadline:f.deadline, status:f.status, createdAt:f.openedAt, updatedAt:f.changedAt, progressedAt:f.progressedAt,
     completionEvidence:f.completionEvidence, tasks:f.tasks, links:f.links, decisions:f.decisions, history:f.history,
-    prerequisites:(f.prerequisites??[]) as string[],
+    prerequisites:(f.prerequisites??[]) as string[], ...(f.origin ? {origin:f.origin as Origin} : {}),
+    ...(f.budget ? {budget:f.budget as Budget} : {}),
   };
 }
 
@@ -107,7 +121,7 @@ const revisionOf = (n:Note) =>
 const activeAssignment = (a:AssignmentView) => ['queued','starting','running'].includes(a.state);
 
 function view(m:MissionRecord, revision:string, now:number, queue:Map<string,QueueItem>,
-  prerequisites:ReadonlyMap<string,MissionRecord>):Mission {
+  prerequisites:ReadonlyMap<string,MissionRecord>, harness?:ProjectHarness):Mission {
   const plan=taskPlan(m.tasks), today=localDay(new Date(now));
   const blockedBy=m.prerequisites.flatMap((id):MissionPrerequisite[]=>{
     const dependency=prerequisites.get(id);
@@ -119,7 +133,19 @@ function view(m:MissionRecord, revision:string, now:number, queue:Map<string,Que
     const state=plan.done.get(task.id) ? 'done' : waitingFor.length ? 'waiting' : task.state;
     let depth=0;
     for (let parent=task.parent;parent;parent=plan.byId.get(parent)!.parent) depth++;
-    const assignments=task.assignments.map(a=>{
+    const assignments=task.assignments.map((a):AssignmentView=>{
+      if (a.session) {
+        try {
+          const events=harness?.events(a.session).filter(e=>e.turnId===a.id);
+          if (events?.length) {
+            const end=events.findLast(e=>e.t==='done'||e.t==='queue_cancelled');
+            if (!end) return {...a,state:'running'};
+            if (end.t==='queue_cancelled'||end.outcome==='interrupted') return {...a,state:'cancelled'};
+            return {...a,state:end.outcome==='success'?'done':'failed', detail:'Review the project transcript and independent checks.'};
+          }
+        } catch { /* A missing session must never cause a second launch. */ }
+        return {...a,state:'unscheduled',detail:'Delivery uncertain. Inspect the original project session.'};
+      }
       const run=queue.get(a.id);
       if (!run) return {...a,state:'unscheduled' as const};
       const { state, jobId, result, detail } = run;
@@ -179,7 +205,7 @@ function checkPlan(tasks:MissionTask[]) {
     throw new MissionError(409,'Reopen or reset dependent work before changing its prerequisites.');
 }
 
-export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number=Date.now) {
+export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number=Date.now, harness?:ProjectHarness) {
   const serial=createQueue();
   const items=()=>new Map((overnight?.linked()??[]).map(item=>[item.id,item]));
   const save=async (m:MissionRecord) => {
@@ -232,7 +258,7 @@ export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number
       catch { unreadable++; }
     }
     for (const m of records.values()) {
-      try { missions.push(view(m,revisions.get(m.id)!,current,queue,records)); }
+      try { missions.push(view(m,revisions.get(m.id)!,current,queue,records,harness)); }
       catch { unreadable++; }
     }
     missions.sort((a,b)=>Number(b.status==='active')-Number(a.status==='active')||
@@ -250,20 +276,26 @@ export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number
       const m:MissionRecord={id:randomUUID(),title:goal.title.slice(0,240),objective:title,description:'',criteria:'',
         priority:'normal',deadline:date(goal.deadline),status:'active',createdAt:at,updatedAt:at,progressedAt:at,completionEvidence:'',
         tasks:[],links:[],decisions:[],history:[],prerequisites:[]};
+      if (v.project!==undefined) {
+        if (!slug(v.project)) throw new MissionError(400,'Choose a valid project.');
+        m.links.push({type:'project',ref:v.project});
+      }
+      if (v.origin!==undefined) { if (!validOrigin(v.origin)) throw new MissionError(400,'Choose a valid conversation.'); m.origin=v.origin; }
+      if (v.budget!==undefined) { if (!validBudget(v.budget)) throw new MissionError(400,'Choose a valid mission budget.'); m.budget=v.budget; }
       editFields(m,{...v,title:undefined,deadline:v.deadline||undefined});
       const prerequisites=v.prerequisites===undefined ? new Map() : await editPrerequisites(m,v.prerequisites);
       if (!m.title) throw new MissionError(400,'Enter the result you want to achieve.');
       if (v.plan===true) initialPlan(m,today,seed=>{ const task=newTask(seed); m.tasks.push(task); return task.id; });
       addActivity(m,at,v.plan===true?'Created mission and drafted a plan.':'Created mission.');
       const note=await save(m);
-      return {mission:view(m,revisionOf(note),current,items(),prerequisites)};
+      return {mission:view(m,revisionOf(note),current,items(),prerequisites,harness)};
     }
 
     const {note,mission:m}=await find(v.id);
     const oldRevision=revisionOf(note);
     if (v.revision!==oldRevision) throw new MissionError(409,'This mission has changed. Refresh and try again.');
     let prerequisites=await linked(m.prerequisites);
-    const before=view(m,oldRevision,current,items(),prerequisites);
+    const before=view(m,oldRevision,current,items(),prerequisites,harness);
     const findTask=(id:unknown)=> {
       const entry=m.tasks.find(t=>t.id===id);
       if (!entry) throw new MissionError(404,'Task could not be found.');
@@ -273,6 +305,11 @@ export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number
     const unblocked=()=>{ if (before.blockedBy.length) throw new MissionError(409,'Finish the prerequisite missions before proceeding.'); };
     switch (v.action) {
       case 'edit':
+        if (v.budget!==undefined) {
+          if (!validBudget(v.budget)) throw new MissionError(400,'Choose a valid mission budget.');
+          if (before.tasks.some(t=>t.assignments.some(activeAssignment))) throw new MissionError(409,'Finish or cancel active assignments before changing the budget.');
+          m.budget=v.budget;
+        }
         editFields(m,v);
         if (v.prerequisites!==undefined) {
           const proposed=await editPrerequisites(m,v.prerequisites);
@@ -353,6 +390,8 @@ export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number
         if (v.action==='unlink') m.links=m.links.filter(x=>x.type!==link.type||x.ref!==link.ref);
         if (v.action==='link'&&!existing) {
           if (m.links.length>=150) throw new MissionError(409,'This mission has 150 links.');
+          if (link.type==='session'&&!(await vault.list('Chats',()=>{})).some(n=>n.fm.id===link.ref&&n.fm.type==='harness'))
+            throw new MissionError(400,'Choose a saved project session.');
           if (link.type==='chat'&&!(await vault.list('Chats',()=>{})).some(n=>n.fm.id===link.ref&&n.fm.type==='chat'))
             throw new MissionError(400,'Choose a reference to a saved chat.');
           m.links.push(link);
@@ -373,32 +412,56 @@ export function createMissions(vault:Vault, overnight?:Overnight, now:()=>number
         addActivity(m,at,`Accepted a date proposal for ${before.replan.length} items.`);
         break;
       }
+      case 'project':
       case 'assign': {
         working();
         unblocked();
-        if (!overnight) throw new MissionError(503,'Overnight is unavailable.');
+        if (v.action==='assign'&&!overnight) throw new MissionError(503,'Overnight is unavailable.');
+        if (m.budget?.maxRuns!==undefined && m.tasks.reduce((n,t)=>n+t.assignments.length,0)>=m.budget.maxRuns)
+          throw new MissionError(409,'The mission run budget is exhausted.');
+        if (m.budget?.deadlineAt && Date.parse(m.budget.deadlineAt)<=current)
+          throw new MissionError(409,'The mission time budget is exhausted.');
+        if (m.budget?.maxCostUsd!==undefined)
+          throw new MissionError(409,'The provider cannot enforce a cost budget; this assignment cannot start.');
         if (v.confirm!==true) throw new MissionError(400,'Confirm the brief is safe to share with the selected agent.');
         const task=findTask(v.task), selected=before.tasks.find(t=>t.id===task.id)!;
         if (selected.group||!['todo','doing'].includes(selected.state))
           throw new MissionError(409,'Choose a ready task before assigning it.');
         if (selected.assignments.some(activeAssignment)) throw new MissionError(409,'This task already has an active assignment.');
         if (task.assignments.length>=100) throw new MissionError(409,'This task has 100 assignments.');
+        if (v.action==='project') {
+          if (!harness || typeof v.session!=='string' || !m.links.some(l=>l.type==='session'&&l.ref===v.session))
+            throw new MissionError(400,'Choose a linked project session.');
+          if (m.budget?.deadlineAt) throw new MissionError(409,'Use Overnight for a timed assignment.');
+          const session=harness.get(v.session);
+          if (session.backend!==v.backend || session.updatedAt!==v.updatedAt || session.state!=='idle'||session.archived||session.openedBy)
+            throw new MissionError(409,'Review the current project session before sending.');
+          const brief=text(v.brief,'a project brief',4000,true), turnId=randomUUID();
+          task.assignments.push({id:turnId,agent:session.backend,at,session:v.session});
+          addActivity(m,at,`Requested a project turn for “${task.title}”.`);
+          const saved=await save(m);
+          try { await harness.send(v.session,brief,undefined,false,undefined,{turnId,updatedAt:session.updatedAt,backend:session.backend}); }
+          catch { throw new MissionError(409,'Delivery uncertain. Check the project session before starting another turn.'); }
+          return {mission:view(m,revisionOf(saved),current,items(),prerequisites,harness)};
+        }
         if (!slug(v.agent)) throw new MissionError(400,'Choose an agent.');
         const brief=text(v.brief,'an agent brief',4000,true);
         if (typeof v.at!=='string'||!Number.isFinite(Date.parse(v.at))||Date.parse(v.at)<=current||Date.parse(v.at)>current+31*DAY)
           throw new MissionError(400,'Choose a time within the next 31 days.');
+        if (m.budget?.deadlineAt && Date.parse(v.at)>=Date.parse(m.budget.deadlineAt))
+          throw new MissionError(409,'The assignment must start before the mission time budget expires.');
         const assignment={id:randomUUID(),agent:v.agent,at:new Date(v.at).toISOString()};
         task.assignments.push(assignment);
         addActivity(m,at,`Requested an Overnight assignment for “${task.title}”.`);
         const saved=await save(m);
-        try { await overnight.add({agent:assignment.agent,at:assignment.at,task:brief},{id:assignment.id}); }
+        try { await overnight!.add({agent:assignment.agent,at:assignment.at,task:brief},{id:assignment.id,...(m.budget?.deadlineAt ? {deadlineAt:m.budget.deadlineAt} : {}),...(m.budget?.maxCostUsd!==undefined ? {maxCostUsd:m.budget.maxCostUsd} : {})}); }
         catch(error) { throw new MissionError(409,(error as NodeJS.ErrnoException).code?'Could not schedule the assignment.':(error as Error).message); }
-        return {mission:view(m,revisionOf(saved),current,items(),prerequisites)};
+        return {mission:view(m,revisionOf(saved),current,items(),prerequisites,harness)};
       }
       default: throw new MissionError(400,'Unknown mission change.');
     }
     const saved=await save(m);
-    return {mission:view(m,revisionOf(saved),current,items(),prerequisites)};
+    return {mission:view(m,revisionOf(saved),current,items(),prerequisites,harness)};
   });
   return {list,apply};
 }

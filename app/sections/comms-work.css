@@ -1,0 +1,10 @@
+.sec-comms .cm-work-panel { overflow-wrap:anywhere; color:var(--ink); }
+.sec-comms .cm-work-panel :is(form,article) { border-top:1px solid var(--line); margin:12px 0; padding:12px 0; }
+.sec-comms .cm-work-panel :is(label,ui-select,ui-select-label) { display:block; margin:8px 0; }
+.sec-comms .cm-work-panel .input { box-sizing:border-box; width:100%; min-width:0; }
+.sec-comms .cm-work-panel textarea { height:auto; resize:vertical; }
+.sec-comms .cm-work-panel .btn { margin:4px 4px 4px 0; white-space:normal; }
+.sec-comms .cm-work-panel p { white-space:pre-wrap; margin:8px 0; }
+.sec-comms .cm-work-panel [data-found] pre { max-height:42vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.sec-comms .cm-work-panel [data-found] button { max-width:100%; overflow-wrap:anywhere; }
+.sec-comms .cm-work-panel [data-session] { margin:12px 0; }

@@ -4,7 +4,7 @@
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
   const {
-    esc, BASE, carryEditsField, openBesideProject, folder, cap,
+    esc, BASE, carryEditsField, openBesideProject, cap,
     displayTitle, el, downloadPatch, patchCard, diffFind, openHistoricalFile
   } = wsp;
 
@@ -1154,7 +1154,68 @@
     });
   }
 
-  function openGitReview(id, addDraft, linked, worktree, openFile, initialRepository) {
+  function bindProjectChecks(dialog, panel, id, draft) {
+    const url = `${BASE}/${id}/checks`, list = panel.querySelector('[data-check-list]'), status = panel.querySelector('[role="status"]');
+    const fields = Object.fromEntries([...panel.querySelectorAll('input')].map(input => [input.name,input]));
+    let snapshot;
+    const act = (label, fn) => {
+      const control = el('ui-button'), button = el('button','btn sm',label);
+      button.type = 'button';
+      control.append(button);
+      control.addEventListener('action',event=>event.detail.waitUntil(fn()));
+      return control;
+    };
+    async function start(input) {
+      try {
+        await H.call('POST',url,input);
+        if (dialog.open) dialog.close();
+        H.toast('Review the command in the project conversation to allow it once.');
+      } catch (error) { status.textContent = error.message; }
+    }
+    async function load() {
+      try {
+        const {checks} = await H.call('GET',url);
+        if (!dialog.open) return;
+        status.textContent = checks.length ? '' : 'No checks run for this session.';
+        const next = JSON.stringify(checks);
+        if (next === snapshot) return;
+        snapshot = next;
+        list.replaceChildren();
+        for (const check of checks) {
+          const item = el('details'), label = el('summary',null,check.command), last = check.attempts.at(-1);
+          item.append(label,el('p','faint',`${check.attempts.length} of ${check.maxAttempts} attempts · ${check.timeoutSeconds}s per run`));
+          if (check.stopReason) item.append(el('p',null,check.stopReason));
+          if (check.guardPaths.length) item.append(el('p','faint','Protected check files · '+check.guardPaths.join(', ')));
+          for (const attempt of check.attempts) {
+            const row = el('details'), heading = cap(attempt.state)+(attempt.exitCode===undefined?'':' · Exit '+attempt.exitCode);
+            row.append(el('summary',null,heading));
+            if (attempt.output) row.append(el('pre',null,attempt.output));
+            item.append(row);
+          }
+          if (!check.stopReason && last.state==='failed') {
+            const actions = el('div','ws-git-actions');
+            actions.append(act('Draft repair',async()=>{
+              const text = 'Plan a focused repair for the failed project check '+JSON.stringify(check.command)+
+                '. Preserve the tests, expected results, runner configuration, and existing staged files. Summarize the files changed so I can review and rerun the check.';
+              dialog.addEventListener('close',()=>draft(text),{once:true});
+              dialog.close();
+            }),act('Run again after review',()=>start({checkId:check.id})));
+            item.append(actions);
+          } else if (!check.stopReason && last.state==='interrupted') item.append(act('Run again',()=>start({checkId:check.id})));
+          list.append(item);
+        }
+      } catch (error) { status.textContent = error.message; }
+    }
+    panel.querySelector('[data-check-start]').addEventListener('action',event=>{
+      if (!Object.values(fields).every(field=>field.reportValidity())) return;
+      event.detail.waitUntil(start({command:fields.command.value,timeoutSeconds:Number(fields.timeout.value),
+        maxAttempts:Number(fields.attempts.value),guardPaths:fields.guards.value.split(',').map(file=>file.trim()).filter(Boolean)}));
+    });
+    panel.querySelector('[data-check-refresh]').addEventListener('action',event=>event.detail.waitUntil(load()));
+    panel.addEventListener('toggle',()=>{if (panel.open) void load();});
+  }
+
+  function openGitReview(id, addDraft, linked, worktree, openFile, initialRepository, repairDraft, openChecks) {
     const url = `${BASE}/${id}/git`;
     const companionFolders = !linked && !worktree ? wsp.list.find(session=>session.id===id)?.dirs || [] : [];
     function startWorktreeSession(path) {
@@ -1238,6 +1299,15 @@
         '<button class="btn sm" type="button" data-git-publish hidden>Publish to GitHub</button> ' +
         '<button class="btn sm" type="button" data-git-pull-creation hidden>Create pull request</button> ' +
         '<button class="btn sm" type="button" data-git-commit-worktree hidden>Create worktree from commit</button></div><div class="ws-git-files"></div>' +
+        (repairDraft && !linked && !worktree ? '<details class="ws-project-checks"><summary>Project checks</summary>' +
+          '<p class="faint">Checks run in the main checkout with read-only access and require permission each time.</p>' +
+          '<ui-field class="field"><ui-field-label>Check command</ui-field-label><ui-input><input class="input" name="command" maxlength="2000" required autocomplete="off" spellcheck="false" placeholder="node --test"></ui-input></ui-field>' +
+          '<ui-field class="field"><ui-field-label>Seconds per attempt</ui-field-label><ui-input><input class="input" name="timeout" type="number" min="1" max="300" value="60" required></ui-input></ui-field>' +
+          '<ui-field class="field"><ui-field-label>Maximum attempts</ui-field-label><ui-input><input class="input" name="attempts" type="number" min="1" max="5" value="3" required></ui-input></ui-field>' +
+          '<ui-field class="field"><ui-field-label>Protect check files</ui-field-label><ui-input><input class="input" name="guards" maxlength="4096" autocomplete="off" spellcheck="false"></ui-input>' +
+          '<ui-field-description>Optional. Enter up to eight paths separated by commas, including tests and runner configuration.</ui-field-description></ui-field>' +
+          '<div class="ws-git-actions"><ui-button data-check-start><button class="btn sm btn-primary" type="button">Run baseline</button></ui-button>' +
+          '<ui-button data-check-refresh><button class="btn sm" type="button">Refresh checks</button></ui-button></div><p role="status"></p><div class="ws-git-files" data-check-list></div></details>' : '') +
         '<details class="ws-git-worktrees" hidden><summary>Other worktrees</summary><p class="faint" aria-live="polite"></p><div class="ws-git-worktree-controls" hidden>' +
         '<select class="input" aria-label="Worktree"></select><button class="btn sm" type="button">Open worktree</button>' +
         '<button class="btn sm" type="button" data-worktree-review>Review changes</button><button class="btn sm" type="button" data-worktree-cleanup>Check cleanup</button>' +
@@ -1269,6 +1339,14 @@
         const repository = d.querySelector('[data-git-repository] select');
         for (const path of companionFolders) repository.add(new Option(path,path));
         if (companionFolders.includes(initialRepository)) repository.value = initialRepository;
+        const checks = d.querySelector('.ws-project-checks');
+        if (checks) {
+          bindProjectChecks(d,checks,id,repairDraft);
+          const show = () => { checks.hidden = !!repository.value; };
+          repository.addEventListener('change',show);
+          show();
+          if (openChecks) checks.open = true;
+        }
         repository.parentElement.hidden = !companionFolders.length;
         const source = d.querySelector('.ws-git-source select');
         const historyBase = d.querySelector('.ws-git-history-base select'), commit = d.querySelector('.ws-git-commit select');

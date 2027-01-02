@@ -1,4 +1,4 @@
-import { createUpdates } from './update.mjs';
+import { createUpdates, acquireUpdateLock } from './update.mjs';
 import { identify } from '../tools/release/build.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -39,8 +39,8 @@ async function running() {
 
 await mkdir(dist, { recursive: true });
 if (!(await lstat(dist)).isDirectory() || (await lstat(dist)).isSymbolicLink()) throw Error('Refusing a symlink or non-directory ~/Applications.');
-const lock = join(dist, '.helios-build.lock');
-await mkdir(lock).catch(error => { if (error.code === 'EEXIST') throw Error('Another Helios.app build is in progress.'); throw error; });
+const releaseBuild = await acquireUpdateLock(join(dist,'.helios-build-lease'));
+if (!releaseBuild) throw Error('Another Helios.app build is in progress.');
 let work;
 try {
   await ownedOutput();
@@ -98,7 +98,7 @@ try {
       ['CFBundleIdentifier', 'string', 'com.helios.desktop'], ['CFBundleIconFile', 'string', 'helios.icns'],
       ['CFBundleVersion', 'string', String(build.number || build.latest)], ['CFBundleShortVersionString', 'string', build.version],
       ['LSUIElement', 'bool', 'false'], ['LSBackgroundOnly', 'bool', 'false'],
-      ['NSMicrophoneUsageDescription', 'string', 'Helios uses the microphone only when you start dictation.'],
+      ['NSMicrophoneUsageDescription', 'string', 'Helios uses the microphone when you start voice, dictation or a meeting recording.'],
       ['NSLocationUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
       ['NSLocationWhenInUseUsageDescription', 'string', 'Helios uses your location to show the weather where you are.'],
       ['CFBundleDocumentTypes', 'json', JSON.stringify([{ CFBundleTypeName: 'Project folder', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.folder'] }])],
@@ -115,22 +115,30 @@ try {
     } else {
       if (await running()) throw Error('Quit the generated Helios.app before rebuilding it.');
       const replace = await ownedOutput();
-      const previous = join(work,'previous.app');
-      await updates.trust(bundle);
-      if (replace) await rename(output,previous);
-      try {
-        await rename(bundle,output);
-        await updates.activate();
-      } catch (error) {
-        if (await exists(output)) await rename(output,bundle);
-        if (replace) await rename(previous,output);
-        throw error;
+      const active = await exists(join(updates.store,'active'));
+      if (replace && active) {
+        // An upgrade of a managed installation retains the signed rollback copy.
+        await updates.verified(output);
+        const prepared = await updates.prepare(bundle);
+        await updates.apply('install', async () => {}, prepared.artifact);
+      } else {
+        const previous = join(work,'previous.app');
+        await updates.trust(bundle);
+        if (replace) await rename(output,previous);
+        try {
+          await rename(bundle,output);
+          await updates.activate();
+        } catch (error) {
+          if (await exists(output)) await rename(output,bundle);
+          if (replace) await rename(previous,output);
+          throw error;
+        }
       }
       console.log('Built '+output);
       if (open) await run('/usr/bin/open',[output]);
     }
   }
 } finally {
-  if (work) await rm(work, { recursive: true, force: true });
-  await rm(lock, { recursive: true, force: true });
+  try { if (work) await rm(work, { recursive: true, force: true }); }
+  finally { await releaseBuild(); }
 }

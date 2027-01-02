@@ -6,14 +6,12 @@
   'use strict';
   const H = window.Helios;
   if (!H || !H.toast) return;
-  let seq = 0;
   const make = (n) => Object.assign({ createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),provenance:{kind:'user',ref:'notifications'}, id: 'n-' + crypto.randomUUID(), day: 'Today', time: 'Just now', tone: 'info', source: 'system', by: 'Helios', read: false }, n);
 
   /* newest first; the prototype clock is 9:52 AM, Tuesday Oct 20 */
   const LIST = H.data.collection('notifications', H.fixtures.notifications);
 
   /* an approval Daniel already gave elsewhere (Overview, Jobs, Plugins) no longer needs him */
-  seq = LIST.length;
   const resolved = (n) => n.approve === 'mcp' && !!(H.state.command && H.state.command.mcpApproved);
   const unread = () => LIST.filter(n => !n.read && !resolved(n)).length;
 

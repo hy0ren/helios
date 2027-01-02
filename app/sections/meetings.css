@@ -23,3 +23,6 @@
 .meet-work ui-toggle-group { display: flex; gap: 8px; }
 .meet-work ui-toggle .btn[aria-pressed="true"] { color: var(--arc-hi); border-color: currentColor; }
 .meet-work .night-form label.br-check { display: flex; width: fit-content; align-items: center; gap: 8px; min-height: 44px; }
+.meet-work [data-mic] [hidden] { display: none; }
+.meet-work [data-mic] [role=status]:empty { display: none; }
+.meet-work [data-recording] [role=status] { color: var(--ember); font-weight: 600; }

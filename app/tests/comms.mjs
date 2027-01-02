@@ -157,11 +157,9 @@ try {
   await box.press('Enter');
   assert.equal(await page.locator('.cm-state', { hasText: 'Sending' }).count(), 1, 'a live send shows at once as Sending');
   await page.locator('.cm-unsent').waitFor();
-  assert.match(await page.locator('.cm-unsent').innerText(), /Didn't send/, 'a failed send says so');
+  assert.match(await page.locator('.cm-unsent').innerText(), /Delivery uncertain/, 'a lost response is not treated as a failed delivery');
   assert.equal(await page.locator('.cm-log', { hasText: 'Saved while offline' }).count(), 1, 'a failed send keeps its text');
-  await page.locator('[data-retry]').click();
-  await page.locator('.cm-unsent').waitFor();
-  assert.equal(await page.locator('[data-retry]').count(), 1, 'Retry sends again without duplicating the message');
+  assert.equal(await page.locator('[data-retry]').count(), 0, 'an uncertain delivery cannot be blindly retried');
   await page.locator('[data-remove]').click();
   assert.equal(await page.locator('.cm-unsent').count(), 0, 'Remove drops the failed message');
   await page.evaluate(() => { window.__net = 'ok'; });
@@ -268,13 +266,19 @@ try {
 
   // Hermes, Muse and Dot have their own group; a crew nests as deep as it goes and a big one is cut to a count
   const main = tree.locator('.tree-group', { hasText: 'Main' });
-  assert.deepEqual(await main.locator('[data-page]').evaluateAll(xs => xs.map(x => x.dataset.page)), ['dm-hermes', 'dm-muse', 'dm-dot'], 'the main three sit together');
+  assert.deepEqual(await main.locator('[data-page]').evaluateAll(xs => xs.map(x => x.dataset.page)), ['dm-helios', 'dm-duet', 'dm-hermes', 'dm-muse', 'dm-dot'], 'the main recipients sit together');
   await page.evaluate(() => Helios.navigate('comms', 'dm-hermes'));
   const crew = page.locator('.cm-log .cm-work');
   await crew.first().waitFor();
   assert.equal(await page.locator('.cm-log .cm-work-kids .cm-work-kids .cm-work-kids .cm-work-kids', { hasText: 'Price checker is working' }).count(), 1, 'a subagent nests under its agent, lead, orchestrator and Hermes');
   assert.equal(await crew.count(), 10, 'three leaders, six of the eight agents and one subagent');
   assert.equal((await page.locator('.cm-log .cm-work-more').innerText()).trim(), '2 more working');
+  await page.evaluate(() => Helios.navigate('comms', 'dm-helios'));
+  await page.waitForFunction(() => Helios.current.page === 'dm-helios');
+  assert.equal(await page.getByRole('button', { name: 'Memory', exact: true }).count(), 1, 'Helios offers Memory in its conversation');
+  await page.evaluate(() => Helios.navigate('comms', 'dm-muse'));
+  await page.waitForFunction(() => Helios.current.page === 'dm-muse');
+  assert.equal(await page.getByRole('button', { name: 'Memory', exact: true }).count(), 0, 'external conversations do not expose Helios memory');
   await page.evaluate(() => Helios.navigate('comms', 'dm-muse'));
   await page.locator('.cm-intro', { hasText: 'Only what you write here is sent' }).waitFor();
   await page.evaluate(() => Helios.navigate('comms', 'general'));
@@ -716,6 +720,77 @@ try {
   assert.equal(await page.locator('.cm-side-toggle').innerText(), 'Profile', 'a DM names its pane Profile');
   assert.equal(await page.locator('.cm-prof-n').innerText(), 'Scout', 'a DM shows its agent beside the conversation');
   assert.equal(await page.locator('[data-profile-back]').count(), 0, 'a DM profile has no way back to members');
+
+  // Mission panel keeps plans in the originating conversation and cleans up on close.
+  await page.evaluate(() => {
+    window.__originalCall = Helios.call; window.__missions = []; window.__reminders = []; window.__cleanup = 0;
+    const mount = Helios.commsWork.mount;
+    Helios.commsWork.mount = (...args) => { const dispose = mount(...args); return () => { window.__cleanup++; dispose(); }; };
+    Helios.call = async (method, path, body) => {
+      if (path === '/api/comms/follow-ups') {
+        if (method === 'POST') {
+          if (body.action === 'create') window.__reminders.push({...body,id:'r1'});
+          else if (body.action === 'remove') window.__reminders = window.__reminders.filter(r => r.id !== body.id);
+          else window.__reminders[0].paused = body.action === 'pause';
+        }
+        return window.__reminders;
+      }
+      if (path !== '/api/missions') return { choices: [] };
+      if (method === 'POST') {
+        if (body.action === 'create') window.__missions.push({ id: 'ms-1', title: body.title, origin: body.origin, status: 'active', revision: 1, blockedBy: [], summary: {done:0,total:1,next:'Verify'}, tasks: [{id:'t1',title:'Verify',state:'todo',group:false,assignments:[]}] });
+        if (body.action === 'status') window.__missions[0].status = body.status;
+        if (body.action === 'move') window.__missions[0].tasks[0].state = 'done';
+      }
+      return { missions: window.__missions };
+    };
+  });
+  await page.evaluate(() => Helios.navigate('comms', 'dm-muse'));
+  await page.locator('.cm-title', {hasText:'Muse'}).waitFor();
+  await page.locator('.cm-compose textarea').fill('An editable external brief');
+  await page.locator('.cm-compose textarea').press('Enter');
+  const sourceMessage = page.locator('.cm-msg', {hasText:'An editable external brief'}).first();
+  const sourceText = await sourceMessage.locator('.cm-text').innerText();
+  await sourceMessage.hover();
+  await sourceMessage.getByRole('button', {name:'Plan a mission from this message'}).click();
+  assert.equal(await page.getByLabel('Mission brief').inputValue(), sourceText, 'selected message is editable in the local brief');
+  assert.equal(await page.evaluate(() => window.__missions.length), 0, 'opening the brief starts no mission');
+  await page.getByRole('button', {name:'Dismiss'}).click();
+  await page.getByRole('button', {name:'Close missions'}).click();
+  await page.getByRole('button', {name:'Missions', exact:true}).click();
+  await page.getByRole('button', {name:'Start a Helios mission'}).click();
+  await page.getByLabel('Mission brief').fill('Build a plan');
+  await page.getByLabel('Success criteria').fill('Tests pass');
+  await page.getByRole('button', {name:'Review and create plan'}).click();
+  await page.getByRole('button', {name:'Pause', exact:true}).click();
+  await page.getByRole('button', {name:'Resume', exact:true}).click();
+  await page.getByRole('button', {name:'Record evidence'}).click();
+  await page.getByLabel('Completion evidence').fill('Tests pass');
+  await page.getByRole('button', {name:'Complete task'}).click();
+  assert.equal(await page.evaluate(() => window.__missions[0].origin.channel), 'dm-muse');
+  await page.getByRole('button', {name:'Close missions'}).click();
+  assert.equal(await page.evaluate(() => window.__cleanup), 2);
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button', {name:'Missions', exact:true}).click();
+  assert.equal(await page.getByRole('button', {name:'Start a Helios mission'}).isVisible(), true, 'mission panel opens on a narrow screen');
+  await page.getByRole('button', {name:'Close missions'}).click();
+  await page.evaluate(() => Helios.navigate('comms', 'dm-helios'));
+  await page.locator('.cm-title', {hasText:'Helios'}).waitFor();
+  await page.getByRole('button', {name:'Missions', exact:true}).click();
+  await page.getByText('Reminders and routines', {exact:true}).click();
+  await page.getByLabel('Reminder', {exact:true}).fill('Review tomorrow');
+  await page.getByLabel('First delivery').fill('2030-01-01T10:00');
+  await page.getByRole('button', {name:'Schedule reminder'}).click();
+  await page.getByRole('button', {name:'Pause', exact:true}).click();
+  await page.getByRole('button', {name:'Resume', exact:true}).click();
+  await page.getByRole('button', {name:'Remove', exact:true}).click();
+  assert.equal(await page.evaluate(() => window.__reminders.length), 0, 'reminder removed on narrow screen');
+  await page.getByRole('button', {name:'Close missions'}).click();
+  await page.setViewportSize({width:1440,height:900});
+  await page.getByRole('button', {name:'Missions', exact:true}).click();
+  await page.getByText('Reminders and routines', {exact:true}).click();
+  assert.equal(await page.getByRole('button', {name:'Schedule reminder'}).isVisible(), true, 'reminders open on wide screen');
+  await page.getByRole('button', {name:'Close missions'}).click();
+  await page.evaluate(() => { Helios.call = window.__originalCall; });
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('comms: all checks passed');

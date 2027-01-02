@@ -123,3 +123,13 @@ test('Dot: a deleted Slack thread is replaced by a new one, without sending twic
   await assert.rejects(createDot(late.deps).send('hi', y.turn), /thread was deleted/);
   assert.deepEqual([posts(late), y.saved], [['1.0'], [{ room: 'C0ROOM' }]]);
 });
+
+test('a future external adapter receives only owner-addressed text and never wakes agents', async () => {
+  const f = await comms({ id: 'grok', n: 'Grok', tool: 'unconfigured' });
+  await f.c.post('dm-grok', { text: 'Project brief' }); await f.settle();
+  assert.deepEqual(f.sent, ['Project brief']);
+  assert.deepEqual(f.started, []);
+  await f.c.agentPost({ jobId: 'job-9', agent: f.list[0] as never, target: 'claude' }, { channel: 'general', text: '@grok private agent output' });
+  await f.settle();
+  assert.deepEqual(f.sent, ['Project brief']);
+});

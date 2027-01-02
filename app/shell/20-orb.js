@@ -159,12 +159,18 @@
 
   if (!reduced) requestAnimationFrame(loop);
   else setInterval(function () {   /* reduced motion: 8fps only while listening or speaking (FLIGHTDECK.md, Motion) */
+    // The normal render loop prunes detached canvases. Still mode needs cleanup even while idle.
+    for (var i = Orbs.length - 1; i >= 0; i--) {
+      if (Orbs[i].canvas.isConnected) continue;
+      if (ro) ro.unobserve(Orbs[i].canvas);
+      Orbs.splice(i, 1);
+    }
     var live = orb.state === 'talking' || orb.state === 'listening';
     if (!live) {   /* back to one still frame once it stops */
       if (Orbs.some(function (o) { return o.amp > .05; })) Orbs.forEach(function (o) { o.amp = .04; drawOrb(o, 12.4, .04); });
       return;
     }
     var t = now(), target = voiceAmplitude(Math.max(0, .55 + .35 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + .25 * Math.sin(t * 17.7)));
-    for (var i = Orbs.length - 1; i >= 0; i--) { if (!Orbs[i].canvas.isConnected) { Orbs.splice(i, 1); continue; } drawOrb(Orbs[i], t, target); }
+    Orbs.forEach(function (o) { drawOrb(o, t, target); });
   }, 125);
 })();

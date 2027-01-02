@@ -108,3 +108,16 @@ test('the Model dialog builds from the capabilities when given, keeping ultra on
   const empty = await modelOptions('/nonexistent', { all: async () => ({ claude: {}, codex: {}, codexDefault: '' }) } as never);
   assert.ok(empty.claude.models.some(m => m.id === 'claude-opus-5-6' && m.efforts.join() === LEVELS.join()), 'an empty probe keeps the table with every level');
 });
+
+test('provider completion usage is validated and never invents costs', () => {
+  assert.deepEqual((parseEvent('claude', { type: 'result', subtype: 'success', usage: { input_tokens: 120, output_tokens: 35 }, total_cost_usd: 0.24 } as never) as any).usage,
+    { input: 120, output: 35, costUsd: 0.24 });
+  assert.deepEqual((parseEvent('codex', { type: 'turn.completed', usage: { input_tokens: 90, output_tokens: 12 } } as never) as any).usage,
+    { input: 90, output: 12 });
+  for (const usage of [{ input_tokens: -1, output_tokens: 2 }, { input_tokens: '4', output_tokens: 2 }, { input_tokens: 1.5, output_tokens: 2 }, { input_tokens: 1, output_tokens: Infinity }]) {
+    assert.equal((parseEvent('claude', { type: 'result', subtype: 'success', usage } as never) as any).usage, undefined);
+    assert.equal((parseEvent('codex', { type: 'turn.completed', usage } as never) as any).usage, undefined);
+  }
+  assert.deepEqual((parseEvent('claude', { type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 2 }, total_cost_usd: -1 } as never) as any).usage, { input: 1, output: 2 });
+  assert.equal((parseEvent('codex', { type: 'turn.completed' } as never) as any).usage, undefined);
+});

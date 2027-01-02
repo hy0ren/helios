@@ -39,6 +39,7 @@ export const FOLDERS: Record<string, Sensitivity> = {
   'Watches': 'cloud',
   'System/Log': 'cloud',
   'System/Missions': 'local',
+  'System/Decisions': 'local',
   'System/Intelligence': 'local',
   'System/Meetings': 'local',
   'System/Scenarios': 'local',

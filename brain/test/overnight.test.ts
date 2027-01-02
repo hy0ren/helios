@@ -40,6 +40,24 @@ test('queued work survives a restart, claims once and records the report private
   assert.equal((await stat(join(deps.dataDir,'overnight.json'))).mode & 0o777,0o600);
 });
 
+test('mission cost ceilings fail closed and deadlines stop queued and running work', async t => {
+  const {deps, task, advance} = await setup(t);
+  const cancelled:string[] = [];
+  const queue = await overnightQueue({...deps, cancel:async id => { cancelled.push(id); return true; }});
+  const id = '12345678-1234-1234-1234-123456789abc';
+  await assert.rejects(queue.add(task, {id, maxCostUsd: 1}), /cost/i);
+  const deadlineAt = new Date(deps.now()+90000).toISOString();
+  await queue.add(task, {id, deadlineAt});
+  advance(); await queue.tick();
+  assert.equal(queue.linked()[0].state, 'running');
+  advance(); await queue.tick();
+  assert.deepEqual(cancelled, ['job-1']);
+  assert.notEqual(queue.linked()[0].state, 'running');
+  await queue.tick();
+  assert.deepEqual(cancelled, ['job-1']);
+  await assert.rejects(queue.add({...task, at:new Date(deps.now()+60000).toISOString()}, {id:'22345678-1234-1234-1234-123456789abc', deadlineAt}), /deadline|time|budget/i);
+});
+
 test('rejects untrusted fields, changed assignments and stale replay', async t=>{
   const {queue, deps, choices, task, advance, starts} = await setup(t);
   await assert.rejects(queue.add({...task,approved:true}));

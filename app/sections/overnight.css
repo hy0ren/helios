@@ -24,3 +24,10 @@
 .night-patch [role="status"]:empty { display: none; }
 .night-work .lrow-title { overflow-wrap: anywhere; }
 .night-work [data-night][aria-disabled="true"] { cursor: progress; }
+
+.night-suggestions ui-collapsible-panel { padding:10px 0 }
+.night-suggestions :is(p,h3,ul) { margin:0 }
+.night-suggestions :is(p,li span) { color:var(--ink-2);font-size:var(--t-sm) }
+.night-suggestions section { display:grid;gap:8px;margin-block:12px }
+.night-suggestions ul { display:grid;gap:6px;padding:0;list-style:none }
+.night-suggestions li { display:flex;flex-wrap:wrap;align-items:center;gap:8px }

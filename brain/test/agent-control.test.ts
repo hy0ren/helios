@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -108,11 +108,38 @@ test('workspace jobs serialize, while an unrelated workspace can work and a queu
   assert.equal(launches.length, 2);
   assert.equal((await control.report()).nodes.find(row => row.id === b.id)?.status, 'queued');
   assert.ok((await control.report()).nodes.find(row => row.id === b.id)?.reason?.includes('workspace'));
+  assert.equal((await control.report()).nodes.find(row => row.id === b.id)?.blockedBy,a.id);
   assert.deepEqual(await control.act({ action: 'stop', jobId: b.id }), { ok: true });
   await runner.cancelJob(a.id);
   await runner.cancelJob(c.id);
   assert.equal(launches.length, 2, 'cancelled queued work never launched');
   assert.equal((await control.report()).nodes.find(row => row.id === b.id)?.status, 'cancelled');
+});
+
+test('queued work updates its blocker and refuses a workspace that changes before launch', async t=>{
+  const {dir,log,control} = await fixture(t);
+  const workspace = join(dir,'common'), alias = join(dir,'alias');
+  const left = agent('left',join(workspace,'left')), right = agent('right',join(workspace,'right')), wide = agent('wide',alias);
+  await mkdir(left.realm.workspace,{recursive:true});
+  await mkdir(right.realm.workspace,{recursive:true});
+  await symlink(workspace,alias);
+  const {runner,launches} = controlledRunner({dir,log,control},[left,right,wide]);
+  const first = await runner.createJob({agent:left.id,task:'Inspect left'});
+  const second = await runner.createJob({agent:right.id,task:'Inspect right'});
+  const queued = await runner.createJob({agent:wide.id,task:'Inspect all'});
+  const current = async () => (await control.report()).nodes.find(n=>n.id===queued.id)!;
+  assert.equal((await current()).blockedBy,first.id);
+  await runner.cancelJob(first.id);
+  for (let attempt=0; attempt<40 && (await current()).blockedBy!==second.id; attempt++)
+    await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal((await current()).blockedBy,second.id);
+  await unlink(alias);
+  await symlink(dir,alias);
+  const end = runner.waitEnd(queued.id);
+  await runner.cancelJob(second.id);
+  assert.equal((await end).outcome,'fail');
+  assert.match((await current()).reason!,/workspace changed/);
+  assert.equal(launches.length,2);
 });
 
 test('a watch neither waits for a workspace nor holds one, and its question stays private', async t => {
@@ -206,6 +233,24 @@ test('different calls that share a label are not repetition, and the same call i
   await runner.cancelJob(b.id);
 });
 
+test('provider usage and routing survive job reporting and restart', async t => {
+  const { dir, log, control } = await fixture(t);
+  const build = agent('builder', dir), { runner, launches } = controlledRunner({ dir, log, control }, [build]);
+  const job = await runner.createJob({ agent: build.id, task: 'Inspect fixture' });
+  const waited = runner.waitEnd(job.id);
+  launches[0].send({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 25 } });
+  launches[0].done();
+  await waited;
+  const row = (await control.report()).nodes.find(n => n.id === job.id)!;
+  assert.deepEqual(row.usage, { input: 100, output: 25 });
+  assert.equal(row.usage?.costUsd, undefined);
+  assert.ok(row.tool);
+  assert.equal(row.routeReason, 'Selected agent provider');
+  const recovered = (await (await createAgentControl(dir, log)).report()).nodes.find(n => n.id === job.id)!;
+  assert.deepEqual(recovered.usage, row.usage);
+  assert.equal(recovered.routeReason, row.routeReason);
+});
+
 test('a restarted job requires an operator checkpoint and retries preserve earlier evidence', async t => {
   const { dir, log } = await fixture(t);
   const build = agent('builder', dir), jobId = id();
@@ -218,6 +263,7 @@ test('a restarted job requires an operator checkpoint and retries preserve earli
   assert.equal(launches.length, 0);
   const stopped = (await control.report()).nodes[0];
   assert.equal(stopped.interrupted, true);
+  assert.equal(await runner.resumeJob(jobId),false,'an interrupted attempt cannot replay its original task');
   assert.ok('error' in await control.act({ action: 'retry', jobId, detail: '' }));
   assert.deepEqual(await control.act({ action: 'retry', jobId, detail: 'Finish the remaining tests', version: stopped.version }), { ok: true });
   assert.equal(launches.length, 1);
@@ -233,6 +279,31 @@ test('a restarted job requires an operator checkpoint and retries preserve earli
   assert.equal(row.previous?.[0].status, 'failed');
   assert.deepEqual(row.previous?.[0].paths, ['kept.txt']);
   assert.ok('error' in await control.act({ action: 'review', jobId, detail: 'Stale review', review: 'accepted', version: stopped.version }));
+});
+
+test('retry refuses moved workspaces, private-to-cloud changes and reviews updated during dispatch', async t => {
+  const { dir, log, control } = await fixture(t);
+  const build = agent('builder', dir), workspace = workspaceScope(workspacePath(dir));
+  const { runner, launches, registry } = controlledRunner({ dir, log, control }, [build]);
+  const record = async (tool: string) => {
+    const jobId = id(), event = {type:'run' as const,jobId,agent:build.id,title:'Implement review notes',tool,
+      execution:{origin:'job' as const,scope:workspace}};
+    await log.append({...event,outcome:'run'});
+    await log.append({...event,outcome:'fail'});
+    return jobId;
+  };
+  const jobId = await record('codex');
+  build.realm.workspace = join(dir,'moved');
+  assert.ok('error' in await control.act({action:'retry',jobId,detail:'Check the existing file'}));
+  build.realm.workspace = dir;
+  const localId = await record('local-coder');
+  assert.ok('error' in await control.act({action:'retry',jobId:localId,detail:'Check the private results'}));
+  registry.load = async () => {
+    await control.act({action:'review',jobId,review:'reverted',detail:'New review while loading agent'});
+  };
+  const before = (await control.report()).nodes.find(n=>n.id===jobId)!.version;
+  assert.ok('error' in await control.act({action:'retry',jobId,version:before,detail:'Use superseded review'}));
+  assert.equal(launches.length,0);
 });
 
 function agent(id: string, workspace: string): AgentDef {
@@ -278,4 +349,23 @@ test('two agents reporting the same file in one project are flagged, others are 
   }
   const { conflicts } = await control.report();
   assert.deepEqual(conflicts.map(x => [new Set([x.id, x.other]), x.path]), [[new Set([a, b]), 'index.html']]);
+});
+
+test('assignment suggestions require five independent reviews for the eligible agent, exact tool and model',async t=>{
+  const {log,control}=await fixture(t);
+  async function completed(agent:string,model:string,review?:'accepted'|'reverted') {
+    const jobId=id(), task={type:'run' as const,jobId,agent,tool:'codex',model,title:'Implement keyboard controls'};
+    await log.append({...task,outcome:'run'});
+    await log.append({...task,outcome:'done'});
+    if (review) await log.append({type:'job.review',jobId,review,title:'Job review'});
+  }
+  for (let n=0;n<5;n++) {
+    await completed('eligible','mini',n ? 'accepted' : 'reverted');
+    await completed('changed','mini','accepted');
+    await completed('unavailable','mini','accepted');
+    await completed('self-reported','mini');
+    if (n<4) await completed('small-sample','mini','accepted');
+  }
+  const choices = ['eligible','changed','self-reported','small-sample'].map(agent=>({agent,tool:'codex',model:agent==='changed'?'large':'mini'}));
+  assert.deepEqual(await control.recommend(choices),[{agent:'eligible',kind:'code',accepted:4,reviewed:5,rank:1}]);
 });

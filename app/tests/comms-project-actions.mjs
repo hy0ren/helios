@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadChromium, launchChrome } from './lib.mjs';
+const app = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const output = join(await mkdtemp(join(tmpdir(), 'helios-project-ui-')), 'index.html');
+const build = spawnSync('python3', [join(app, 'assemble.py'), '--out', output], {encoding:'utf8'});
+assert.equal(build.status, 0, build.stderr);
+const browser = await launchChrome(await loadChromium());
+try {
+  const page = await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
+  await page.goto(pathToFileURL(output).href + '#/comms/general');
+  await page.waitForFunction(() => !!Helios.commsWork);
+  await page.evaluate(() => {
+    const session='chat-11111111-1111-4111-8111-111111111111', updatedAt='2027-01-01T00:00:00.000Z';
+    window.requests=[]; window.fixtureTitle='Build';
+    Helios.call=async (method,path,body)=>{
+      window.requests.push({method,path,body});
+      if(path==='/api/missions' && method==='GET')return {missions:[{id:'m1',title:window.fixtureTitle,revision:'r1',status:'active',origin:{channel:'dm-muse'},links:[{type:'session',ref:session}],tasks:[{id:'t1',title:'Fix',state:'todo',assignments:[]}],blockedBy:[],summary:{done:0,total:1,next:'Fix'}}]};
+      if(path==='/api/missions')return {};
+      if(path.endsWith('/checks'))return {checks:[]};
+      if(path.endsWith('/files') && method==='POST')return {paths:['file.ts'],capped:false};
+      if(path.includes('/files?'))return {text:'const x = 1;',revision:'sha',binary:false};
+      if(path.includes('/sessions/'))return {id:session,title:'Project',backend:'Codex',state:'idle',updatedAt};
+      throw Error('Unexpected fixture request '+path);
+    };
+    const root=document.createElement('div'); root.id='work-fixture';document.body.append(root);
+    const interval=window.setInterval; window.setInterval=fn=>{window.refreshWork=fn; return 0;};
+    window.disposeWork=Helios.commsWork.mount(root,{channel:'dm-muse'}); window.setInterval=interval;
+  });
+  const root=page.locator('#work-fixture');
+  await root.locator('[data-work=project]').click();
+  await root.locator('textarea[name=brief]').fill('Implement the reviewed fix');
+  await page.evaluate(()=>{window.fixtureTitle='Changed mission'; window.refreshWork();});
+  await root.getByText('Changed mission',{exact:true}).waitFor();
+  assert.equal(await root.locator('textarea[name=brief]').inputValue(),'Implement the reviewed fix', 'refresh preserves the editable brief');
+  assert.equal(await page.evaluate(()=>window.requests.filter(r=>r.method==='POST'&&r.path==='/api/missions').length),0);
+  await root.getByRole('button',{name:'Confirm project brief'}).click();
+  await page.waitForFunction(()=>window.requests.some(r=>r.path==='/api/missions'&&r.body?.action==='project'));
+  const request=await page.evaluate(()=>window.requests.find(r=>r.body?.action==='project').body);
+  assert.equal(request.brief,'Implement the reviewed fix'); assert.equal(request.confirm,true);
+  await root.locator('[data-work=files]').click();
+  await root.locator('input[name=q]').fill('file');
+  await root.locator('input[name=q]').press('Enter');
+  await root.getByText('file.ts',{exact:true}).click();
+  await root.getByText('const x = 1;',{exact:true}).waitFor();
+  await page.evaluate(()=>window.disposeWork());
+  console.log('comms-project-actions: PASS');
+} finally { await browser.close(); }

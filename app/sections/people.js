@@ -387,7 +387,7 @@
       h.button(lv(c).btn, { variant: 'quiet', attrs: `data-pp="log" data-id="${sel || ''}"` }) +
       h.button(ADD[c], { variant: 'primary', icon: 'plus', attrs: 'data-pp="add"' }));
     const rhythm = contactPlot(shown, c, sel);
-    if (!inCircle.length) return head + rhythm + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`, `<button type="button" class="btn sm" data-pp="add">${ADD[c]}</button>`), { status: 'none' });
+    if (!inCircle.length) return head + rhythm + h.panel('', '', h.empty(`No one in ${esc(c)} yet. Add someone, or move them here from another circle.`), { status: 'none' });
     if (inCircle.length === 1) return head + rhythm + detail;
     /* one-group circles (Family, Mentorship, Network) get no filter; friend groups get one select, not a wall of chips */
     const single = groups.length <= 1;

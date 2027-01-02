@@ -58,7 +58,7 @@ try {
     }
     return true;
   }));
-  await page.locator('#tb-search').focus();await page.keyboard.press('Control+k');const dialog=page.locator('dialog.global-search'),input=dialog.locator('input');await input.fill('pause Recruiter');await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>Helios.agents.get('recruiter').paused),true);
+  await page.locator('#tb-search').focus();await page.keyboard.press('Control+k');const dialog=page.locator('dialog.global-search'),input=dialog.locator('#global-search-input');await input.fill('pause Recruiter');await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>Helios.agents.get('recruiter').paused),true);
   await page.keyboard.press('Meta+k');await input.fill('Recruiter');assert.match(await dialog.textContent(),/Paused/);await page.keyboard.press('Escape');assert.equal(await page.locator('#tb-search').evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Control+k');await input.fill('open Alex');await page.keyboard.press('Enter');await page.waitForFunction(()=>Helios.current.page==='romantic:Alex');
   await page.keyboard.press('Control+k');await input.fill('Live panel conversation');assert.equal(await dialog.locator('[role=option]').count(),1);await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>Helios.panel.tabs.list().find(t=>t.title==='Live panel conversation').active),true);

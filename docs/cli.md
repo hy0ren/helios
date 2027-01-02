@@ -8,6 +8,10 @@ The CLI uses the owner-only brain socket. An explicit `HELIOS_SOCKET` can select
 
 ```sh
 helios                      # open a session in this folder
+helios updates              # inspect the local brain, UI and helper versions
+helios missions             # list progress, deadlines and IDs
+helios missions <id>        # show the plan, blockers and next action
+helios briefing             # read the latest daily note and commitments
 helios open                 # open project setup for this folder in the Mac app
 helios open ../my-repo      # open project setup for a different folder
 helios -c                   # continue the newest session here

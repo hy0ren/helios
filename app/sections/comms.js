@@ -52,7 +52,7 @@
   const chanLabel = c => (c.kind === 'dm' ? agentName(c.agent) : '#' + c.name);
   /* a channel's agents: its list, or every agent when it has none (an empty list counts as none; #general and DMs never have one) */
   const hasList = c => !!c && c.kind !== 'dm' && Array.isArray(c.members) && c.members.length > 0;
-  const membersOf = c => (hasList(c) ? C.agents.filter(a => c.members.includes(a.id)) : C.agents);
+  const membersOf = c => (hasList(c) ? C.agents.filter(a => c.members.includes(a.id)) : C.agents).filter(a => a.id !== 'helios' && a.id !== 'duet');
   const listable = c => c.kind !== 'dm' && c.id !== 'general';
   const msgPath = (c, m) => `/api/comms/${encodeURIComponent(c.id)}/messages/${encodeURIComponent(m.id)}`;
   /* saving every agent means no list at all */
@@ -157,10 +157,11 @@
     return `<div class="cm-acts" role="group" aria-label="Message actions">${btn('thread', 'Reply in thread', 'message')}` +
       (live ? btn('react', 'Add reaction', 'smile') + btn('pin', m.pinned ? 'Unpin' : 'Pin to channel', 'pin', !!m.pinned) +
         btn('save', sv ? 'Remove from saved' : 'Save for later', 'bookmark', sv) + btn('quote', 'Quote', 'lines') + btn('link', 'Copy link', 'link') + btn('copy', 'Copy text', 'copy') : '') +
+      (live && !m.queued ? btn('plan', 'Plan a mission from this message', 'flag') : '') +
       (mine ? btn('edit', 'Edit', 'pen') + btn('delete', 'Delete message', 'trash') : '') + '</div>';
   }
-  /* a message still on its way reads Sending; one that failed keeps its text and offers Retry or Remove */
-  const stateHtml = m => (m.queued ? `<div class="cm-unsent wait"><span>Sends when the Mac Studio is back</span><button type="button" class="btn btn-ghost sm" data-remove="${esc(m.id)}">Remove</button></div>` : m.failed ? `<div class="cm-unsent"><span>Didn't send</span><button type="button" class="btn btn-ghost sm" data-retry="${esc(m.id)}">Retry</button>` +
+  /* A lost response can follow a successful delivery. */
+  const stateHtml = m => (m.queued ? `<div class="cm-unsent wait"><span>Sends when the Mac Studio is back</span><button type="button" class="btn btn-ghost sm" data-remove="${esc(m.id)}">Remove</button></div>` : m.failed ? `<div class="cm-unsent"><span>Delivery uncertain. Check the conversation before sending again.</span>` +
     `<button type="button" class="btn btn-ghost sm" data-remove="${esc(m.id)}">Remove</button></div>` : m.pending ? '<span class="cm-state">Sending</span>' : '');
   /* a reply count shows up to three distinct repliers as tiny tiles before the count */
   function msgHtml(m, list, cont) {
@@ -225,7 +226,8 @@
       const a = agentOf(c.agent), nm = esc(agentName(c.agent)), sub = a ? [a.role, a.tool].filter(Boolean).join(', ') : '';
       return `<div class="cm-intro dm"><span class="${tileOf({ cls: 'ai' }, { from: c.agent })} lg" aria-hidden="true">${esc(ini(agentName(c.agent)))}</span>` +
         `<h2>${nm}</h2>${sub ? `<p class="cm-intro-sub">${esc(sub)}</p>` : ''}<p>This is the start of your conversation with ${nm}. ` +
-        (a && a.outside ? `${nm} is outside your Mac. Only what you write here is sent, and ${nm} can’t see your notes or your other agents.${a.ready ? '' : ` ${nm} isn’t set up yet. Send a message to see what’s missing.`}`
+        (c.agent === 'duet' ? 'Claude Duet is not connected. No messages can be sent.' : a && a.outside ? `${nm} is outside your Mac. Only what you write here is sent, and ${nm} can’t see your notes or your other agents.${a.ready ? '' : ` ${nm} isn’t set up yet. Send a message to see what’s missing.`}`
+          : c.agent === 'helios' ? 'Your messages and memory stay local. Ask for a morning digest or select a message to plan a mission. You choose the executor and confirm each brief.'
           : a && a.main ? `${nm} answers here and can hand big jobs to the orchestrator, which runs a lead and a crew of agents.` : `${nm} answers here and can start subagents for parts of a job.`) + '</p>' +
         (n ? '' : '<div class="cm-intro-row">' + SUGGEST.map(s => `<button type="button" class="btn btn-ghost sm cm-suggest" data-suggest="${esc(s)}">${esc(s)}</button>`).join('') + '</div>') + '</div>';
     }
@@ -244,10 +246,16 @@
     const wc = top && C.channels.find(ch => ch.id === top.channel);
     const st = isWorking(a.id) ? `<span class="dot run" aria-hidden="true"></span>Working${wc ? ' in ' + esc(chanLabel(wc)) : ''}`
       : a.outside && !a.ready ? '<span class="dot off" aria-hidden="true"></span>Not set up'
+      : a.outside ? 'Configured' : a.id === 'helios' ? 'Local model required'
       : a.paused ? '<span class="dot off" aria-hidden="true"></span>Paused' : '<span class="dot ok" aria-hidden="true"></span>Available';
     const recent = Object.values(C.msgs).flat().filter(m => m.from === a.id && !m.sub && !m.deleted).sort(byTs).slice(-4).reverse();
     const rooms = C.channels.filter(ch => ch.kind !== 'dm' && (!hasList(ch) || ch.members.includes(a.id)));
     const facts = [['Handle', '@' + a.id], ['Role', a.role], ['Runs on', a.tool]].filter(f => f[1]);
+    if (a.id === 'helios') facts.push(['Privacy','Local model and scoped memory'],['Work','Plans, reminders and reviewed assignments']);
+    else if (a.id === 'hermes') facts.push(['Work','Crew delegation and progress in this conversation']);
+    else if (a.id === 'duet') facts.push(['Connection','Empty preview. Sending is disabled.']);
+    else if (a.outside) facts.push(['Connection',a.ready ? 'Configured. Reachability checked when sending.' : 'Setup required'],
+      ['Privacy','Only messages you address directly'],['Work','External replies. No control of local agents.']);
     const head = (t, x) => `<h3 class="cm-prof-h">${t}${x != null ? `<span class="ro">${x}</span>` : ''}</h3>`;
     return `<div class="cm-side-head">${inDm ? '' : `<button type="button" class="btn btn-icon" data-profile-back aria-label="Back to members" data-tip="Back to members">${H.icon('chevron-left')}</button>`}` +
       `<h2>Profile</h2><button type="button" class="btn btn-icon cm-close-narrow" data-cm="close-drawer" aria-label="Close profile">${H.icon('x')}</button></div>` +
@@ -299,9 +307,11 @@
       paintSide(null, []);
       paintJump();
       root.querySelector('.cm-pins').hidden = true;
+      root.querySelector('.cm-memory-button').hidden = true;
       return;
     }
     captureUnread(c);
+    root.querySelector('.cm-memory-button').hidden = c.agent !== 'helios';
     const dm = c.kind === 'dm', ag = dm ? agentOf(c.agent) : null, list = (C.msgs[c.id] || []).slice().sort(byTs);
     const name = dm ? (ag ? ag.n : c.agent) : c.name, place = dm ? `Message ${name}` : `Message #${name}`;
     title.textContent = dm ? name : '#' + name;
@@ -309,8 +319,19 @@
     if (w) topic.innerHTML = `<span class="dot run" aria-hidden="true"></span>Working${prog ? ': ' + esc(prog) : ''}`;
     else if (dm && ag && ag.paused) topic.innerHTML = '<span class="dot off" aria-hidden="true"></span>Paused';
     else topic.textContent = c.topic || (dm && ag ? [ag.role, ag.tool].filter(Boolean).join(', ') : '');
+    const select = root.querySelector('.cm-scope');
+    select.hidden = c.agent !== 'helios';
+    if (!select.hidden && !select.dataset.loaded) {
+      const projects = (H.data?.list('projects') || []).filter(p => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(p.id));
+      select.items = [{ value: 'personal', label: 'Personal' }, ...projects.map(p => ({ value: 'project:' + p.id, label: p.name || p.title || p.id }))];
+      select.querySelector('ui-select-content').insertAdjacentHTML('beforeend', projects.map(p => `<ui-select-item value="project:${esc(p.id)}">${esc(p.name || p.title || p.id)}</ui-select-item>`).join(''));
+      select.dataset.loaded = 'true';
+    }
     const input = root.querySelector('.cm-compose textarea');
-    input.placeholder = place; input.setAttribute('aria-label', place);
+    input.disabled = c.agent === 'duet';
+    if (c.agent === 'duet') root.querySelector('.cm-compose .cm-send').disabled = true;
+    else input._sync?.();
+    input.placeholder = c.agent === 'duet' ? 'Claude Duet is not connected' : place; input.setAttribute('aria-label', place);
     const keep = log.scrollTop;
     /* arrivals since the last paint of this channel: each enters once, and counts while the user is scrolled up */
     const prev = !C.search && seenFor === c.id ? seenIds : null, news = prev ? list.filter(m => !prev.has(m.id) && !m.thread) : [];
@@ -336,8 +357,32 @@
     j.hidden = !chanOf(page) || C.stick || !!C.search;
     j.querySelector('span').textContent = C.fresh ? `${C.fresh} new ${C.fresh === 1 ? 'message' : 'messages'}` : 'Jump to latest';
   }
+  let memoryOpen = false, workOpen = false, workCleanup;
   function paintSide(c, list) {
     const body = root.querySelector('.cm-side-body'), tf = root.querySelector('.cm-thread');
+    if (!c || c.agent !== 'helios') memoryOpen = false;
+    const scope = c?.agent === 'helios' ? root.querySelector('.cm-scope').value : '';
+    const project = scope?.startsWith('project:') ? scope.slice(8) : undefined;
+    const workKey = c && workOpen ? c.id + ':' + (project || '') + ':' + (C.thread?.ch === c.id ? C.thread.root : '') : '';
+    if (body.dataset.workKey && body.dataset.workKey !== workKey) { workCleanup?.(); workCleanup = null; delete body.dataset.workKey; }
+    if (workKey) {
+      tf.hidden = true;
+      if (body.dataset.workKey !== workKey) {
+        body.dataset.mode = 'work'; body.dataset.workKey = workKey;
+        body.innerHTML = `<div class="cm-side-head"><h2>Missions</h2><button type="button" class="btn btn-icon" data-cm="work-close" aria-label="Close missions">${H.icon('x')}</button></div><div class="cm-work-panel"></div>`;
+        workCleanup = H.commsWork?.mount(body.querySelector('.cm-work-panel'), { channel: c.id, project, thread: C.thread?.ch === c.id ? C.thread.root : undefined });
+      }
+      return;
+    }
+    if (memoryOpen) {
+      tf.hidden = true;
+      if (body.dataset.mode !== 'memory') {
+        body.dataset.mode = 'memory';
+        body.innerHTML = `<div class="cm-side-head"><h2>Memory</h2><button type="button" class="btn btn-icon" data-cm="memory-close" aria-label="Close memory">${H.icon('x')}</button></div><div class="cm-memory"></div>`;
+        if (H.commsMemory) H.commsMemory.mount(body.querySelector('.cm-memory'));
+      }
+      return;
+    }
     const th = c && C.thread && C.thread.ch === c.id ? list.find(m => m.id === C.thread.root) : null;
     if (C.thread && !th) C.thread = null;
     /* a DM's pane is its agent's profile; in a channel a member's name opens theirs */
@@ -406,7 +451,7 @@
     });
   }
   /* the right pane folds away on a wide canvas when Members is closed for this channel, unless a thread is open in it */
-  const folded = () => { const c = chanOf(page); return !!c && !C.thread && !C.profile && !!sideMap()[c.id]; };
+  const folded = () => { const c = chanOf(page); return !!c && !C.thread && !C.profile && !memoryOpen && !workOpen && !!sideMap()[c.id]; };
   function apply() {
     if (!root) return;
     const cm = root.querySelector('.cm');
@@ -451,7 +496,7 @@
         return;
       }
       /* the channel's agents come first, then the rest; a channel also offers @channel */
-      const mem = membersOf(c), pool = (c && c.kind !== 'dm' ? [EVERYONE] : []).concat(mem, C.agents.filter(a => !mem.includes(a)));
+      const mem = membersOf(c), pool = (c && c.kind !== 'dm' ? [EVERYONE] : []).concat(mem, C.agents.filter(a => !mem.includes(a))).filter(a => a.id !== 'helios' && a.id !== 'duet');
       const found = at && !off ? pool.filter(a => !at.q || a.id.toLowerCase().startsWith(at.q) || a.n.toLowerCase().startsWith(at.q)) : [];
       if (!found.length) return hide();
       list = found; i = 0;
@@ -487,14 +532,15 @@
     pop.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) pick(b.dataset.pick); });
     ta._sync();
   }
-  async function send(text, thread, cid) {
+  async function send(text, thread, cid, savedScope) {
     const c = cid ? C.channels.find(x => x.id === cid) : chanOf(page); if (!c) return;
     if (!cid) C.stick = true;
-    const wait = held(), local = { id: (H.live ? 'pending-' : 'local-') + (++seq), ts: Date.now(), channel: c.id, from: 'daniel', text, thread: thread || undefined, hop: 0, level: 'local', pending: H.live && !wait, queued: wait };
+    const scope = c.agent === 'helios' ? (savedScope ?? root.querySelector('.cm-scope')?.value) : '';
+    const wait = held(), local = { id: (H.live ? 'pending-' : 'local-') + (++seq), ts: Date.now(), channel: c.id, from: 'daniel', text, thread: thread || undefined, hop: 0, level: 'local', scope, pending: H.live && !wait, queued: wait };
     addMsg(c.id, local); markRead(c.id); paint();
     if (!H.live || wait) return;
     try {
-      const m = await H.call('POST', `/api/comms/${encodeURIComponent(c.id)}/messages`, thread ? { text, thread } : { text });
+      const m = await H.call('POST', `/api/comms/${encodeURIComponent(c.id)}/messages`, { text, ...(thread ? { thread } : {}), ...(scope && scope !== 'personal' ? { scope } : {}) });
       C.msgs[c.id] = (C.msgs[c.id] || []).filter(x => x !== local);
       if (m && m.id) addMsg(c.id, m);
       paint();
@@ -503,7 +549,7 @@
   /* messages held while the Studio was unreachable go out, oldest first, once it is back */
   function flushQueued() {
     if (held()) return;
-    Object.values(C.msgs).flat().filter(m => m.queued).sort(byTs).forEach(m => { dropMsg(m.channel, m.id); send(m.text, m.thread || null, m.channel); });
+    Object.values(C.msgs).flat().filter(m => m.queued).sort(byTs).forEach(m => { dropMsg(m.channel, m.id); send(m.text, m.thread || null, m.channel, m.scope); });
   }
   function addMsg(cid, m) { C.msgs[cid] = (C.msgs[cid] || []).filter(x => x.id !== m.id).concat(m).sort(byTs); }
   function dropMsg(cid, id) { const m = (C.msgs[cid] || []).find(x => x.id === id); C.msgs[cid] = (C.msgs[cid] || []).filter(x => x.id !== id); return m; }
@@ -521,6 +567,19 @@
     const m = (C.msgs[c.id] || []).find(x => x.id === id);
     if (!m) return;
     if (kind === 'thread') { C.thread = { ch: c.id, root: m.thread || m.id }; C.drawer = true; paint(); apply(); root.querySelector('.cm-thread textarea').focus(); }
+    else if (kind === 'plan') {
+      C.thread = m.thread ? {ch:c.id,root:m.thread} : null;
+      memoryOpen = false; workOpen = true; C.drawer = true; paint(); apply();
+      const panel = root.querySelector('.cm-work-panel');
+      panel?.querySelector('[data-work=create]')?.click();
+      const brief = panel?.querySelector('textarea[name=title]');
+      if (brief) {
+        brief.value = m.text.slice(0,4000);
+        panel.querySelector('[role=status]').textContent = (m.text.length > 4000 ? 'First 4,000 characters copied. ' : '') +
+          'Review the selected text and remove any instructions you do not trust.';
+        brief.focus();
+      }
+    }
     else if (kind === 'copy') copyText(m.text, 'Copied message');
     else if (kind === 'link') copyText(location.origin + location.pathname + '#/comms/' + encodeURIComponent(pageIdOf(c)) + '?m=' + encodeURIComponent(m.id) + (m.thread ? '&thread=' + encodeURIComponent(m.thread) : ''), 'Copied link');
     else if (kind === 'save') toggleSave(c, m);
@@ -835,14 +894,17 @@
     if (react && c) { const m = (C.msgs[c.id] || []).find(x => x.id === react.dataset.id); return m && toggleReact(c, m, react.dataset.react); }
     if (t.closest('[data-edit-save]')) return saveEdit();
     if (t.closest('[data-edit-cancel]')) return cancelEdit();
+    if (t.closest('[data-cm="work"]') && c) { memoryOpen = false; workOpen = true; C.drawer = true; paint(); apply(); return; }
+    if (t.closest('[data-cm="work-close"]')) { workOpen = false; C.drawer = false; paint(); apply(); root.querySelector('.cm-work-button').focus(); return; }
+    if (t.closest('[data-cm="memory"]') && c?.agent === 'helios') { workOpen = false; memoryOpen = true; C.drawer = true; paint(); apply(); return; }
+    if (t.closest('[data-cm="memory-close"]')) { memoryOpen = false; C.drawer = false; paint(); apply(); root.querySelector('.cm-memory-button').focus(); return; }
     if (t.closest('[data-cm="pins"]') && c) return togglePins();
     if (t.closest('[data-cm="agents"]') && c) return editAgents(c);
     const rmm = t.closest('[data-remove-member]');
     if (rmm && c) return removeMember(c, rmm.dataset.removeMember);
     const hit = t.closest('[data-hit]');
     if (hit) return openHit(hit.dataset.hit, hit.dataset.ch, hit.dataset.thread);
-    const retry = t.closest('[data-retry]'), rm = t.closest('[data-remove]');
-    if (retry && c) { const m = dropMsg(c.id, retry.dataset.retry); return m && send(m.text, m.thread || null); }
+    const rm = t.closest('[data-remove]');
     if (rm && c) { dropMsg(c.id, rm.dataset.remove); return paint(); }
     if (t.closest('[data-jump]') && c) {
       const log = root.querySelector('.cm-log');
@@ -1029,6 +1091,8 @@
       Object.assign({ id, channel, from, ts: at(min), text, hop: 0, level: 'cloud' }, extra);
     const SUB = 'Scout › researcher';
     C.agents = [
+      { id: 'helios', n: 'Helios', role: 'Personal orchestrator', tool: 'Helios', paused: false, main: true },
+      { id: 'duet', n: 'Duet', role: 'Claude Duet — not connected', tool: 'Unavailable', paused: false, main: true, outside: true, ready: false },
       { id: 'scout', n: 'Scout', role: 'Market research', tool: 'Claude Code', paused: false },
       { id: 'ledger', n: 'Ledger', role: 'Suppliers and unit costs', tool: 'Codex', paused: false },
       { id: 'builder', n: 'Builder', role: 'Portfolio and booking site', tool: 'Claude Code', paused: false },
@@ -1038,6 +1102,7 @@
       { id: 'dot', n: 'Dot', role: 'OpenAI’s assistant', tool: 'Slack', paused: false, main: true, outside: true, ready: true }
     ];
     C.channels = [
+      { id: 'dm-helios', kind: 'dm', agent: 'helios' }, { id: 'dm-duet', kind: 'dm', agent: 'duet' },
       { id: 'general', name: 'general', topic: 'The VYCE / Solace line and the photography business. Ask the team here.', kind: 'channel' },
       { id: 'launch', name: 'launch', topic: 'Shoot dates, studio and the first drop.', kind: 'channel', members: ['scout', 'ledger'] },
       { id: 'dm-scout', kind: 'dm', agent: 'scout' }, { id: 'dm-ledger', kind: 'dm', agent: 'ledger' },
@@ -1102,7 +1167,7 @@
   function render() {
     return `<div class="cm" id="cm">` +
       `<section class="cm-main" aria-labelledby="cm-title"><header class="cm-head"><div class="cm-id"><h1 class="cm-title" id="cm-title"></h1><p class="cm-topic"></p></div>` +
-      `<div class="cm-tools"><input type="search" class="input cm-find" placeholder="Search" aria-label="Search Comms" autocomplete="off" data-tip="Search" data-keys="/">` +
+      `<div class="cm-tools"><button type="button" class="btn sm cm-work-button" data-cm="work">Missions</button><button type="button" class="btn sm cm-memory-button" data-cm="memory" hidden>Memory</button><input type="search" class="input cm-find" placeholder="Search" aria-label="Search Comms" autocomplete="off" data-tip="Search" data-keys="/">` +
       `<button type="button" class="btn btn-icon cm-saved" data-cm="saved" aria-label="Saved items" aria-pressed="false" data-tip="Saved items">${H.icon('bookmark')}</button>` +
       `<button type="button" class="btn btn-icon cm-pins" data-cm="pins" aria-label="Pinned messages" aria-pressed="false" data-tip="Pinned messages" hidden>${H.icon('pin')}<span class="cm-pin-n"></span></button>` +
       `<button type="button" class="btn btn-icon cm-more" data-cm="more" aria-label="Channel actions" aria-haspopup="menu" data-tip="Channel actions">${H.icon('more')}</button>` +
@@ -1112,7 +1177,7 @@
       `<p class="cm-offline" role="status" hidden>Can’t reach the Mac Studio. What you send now goes out when it’s back.</p><div class="cm-box"><div class="cm-pop liquid thick" id="cm-pop" role="listbox" aria-label="Agents" hidden></div>` +
       `<textarea class="cm-input" rows="1" placeholder="Message" aria-label="Message" aria-autocomplete="list" aria-controls="cm-pop" aria-haspopup="listbox"></textarea>` +
       `<button type="submit" class="round-btn send cm-send" aria-label="Send" data-tip="Send">${H.icon('arrow-up')}</button></div>` +
-      `<div class="cm-bar"><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><p class="cm-hint" hidden>Shift+Enter for a new line</p><span class="cm-count num" aria-live="polite" hidden></span></div></form></section>` +
+      `<div class="cm-bar"><ui-select class="cm-scope" default-value="personal" hidden><ui-select-label>Memory scope</ui-select-label><ui-select-trigger><button type="button" class="btn sm"><ui-select-value></ui-select-value></button></ui-select-trigger><ui-select-content hidden><ui-select-item value="personal">Personal</ui-select-item></ui-select-content></ui-select><ui-toolbar class="cm-tb" aria-label="Formatting">${toolbarHtml()}</ui-toolbar><p class="cm-hint" hidden>Shift+Enter for a new line</p><span class="cm-count num" aria-live="polite" hidden></span></div></form></section>` +
       `<div class="cm-scrim" data-cm="close-drawer" aria-hidden="true"></div>` +
       `<aside class="cm-side" id="cm-side" aria-label="Thread and members"><div class="cm-side-body"></div>` +
       `<form class="cm-thread" data-cm="thread" hidden><div class="cm-box"><div class="cm-pop liquid thick" id="cm-tpop" role="listbox" aria-label="Agents" hidden></div>` +
@@ -1140,6 +1205,7 @@
       if (e.key === 'Escape') { e.preventDefault(); find.focus(); }
       else if (hs[k] && k !== hs.indexOf(hit)) { e.preventDefault(); hs[k].focus(); }
     });
+    el.querySelector('.cm-scope').addEventListener('valuechange', () => { if (workOpen) paint(); });
     bindComposer(main, el.querySelector('#cm-pop'), el.querySelector('.cm-compose'), page, SLASH);
     bindComposer(el.querySelector('.cm-thread textarea'), el.querySelector('#cm-tpop'), el.querySelector('.cm-thread'), null);
     /* ArrowUp in an empty main composer edits Daniel's last message in the channel */
@@ -1220,7 +1286,7 @@
     document.addEventListener('keydown', onNav);
     const timer = setInterval(tick, 1000), offConn = H.on('conn', () => { flushQueued(); apply(); });
     apply(); paint(); refresh();   /* refresh ends by painting and then jumping, so a copied link's highlight survives the repaint */
-    return () => { offConn(); clearInterval(timer); clearTimeout(searchTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNav); };
+    return () => { workCleanup?.(); workCleanup = null; workOpen = false; memoryOpen = false; offConn(); clearInterval(timer); clearTimeout(searchTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNav); };
   }
   /* fresh shared data repaints the log for a working agent's progress; a full render would take focus and an unsent thread reply with it */
   const VIEW = { live: true, render, mount, refresh: () => { if (C.working.length) paint(); } };

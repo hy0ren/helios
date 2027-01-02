@@ -223,7 +223,7 @@
 
     const cats = [['Groceries', 86, 90], ['Dining out', 74, 60], ['VYCE / Solace samples', 76, 100], ['Fun', 45, 60], ['Running gear', 39, 40], ['Transport', 22, 40]];
     const spending = h.panel('Spending', '$342 of $390', `<div class="br-spend">${cats.map(([n, s, p]) => {
-      const over = s > p, w = Math.min(s / p, 1.5) / 1.5 * 100;
+      const over = s > p;
       return spendRow(n, s, p, `${n}\n$${s} spent of a $${p} weekly plan${over ? `, $${s - p} over` : ''}.`);
     }).join('')}</div>`, { foot: 'The tick marks each plan. Dining ran <b class="down">$14 over</b>; everything else came in under.' });
 

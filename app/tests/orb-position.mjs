@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {fixture} from './support/fixture.mjs';
+
+await fixture(async({page,main})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{Helios.panel.close();Helios.navigate('command','about')});
+  await main.locator('[data-build-label] strong').waitFor();
+  const orb=page.locator('#orb-fab');
+  await orb.waitFor();
+  const overlap=await page.evaluate(async()=>{
+    const b=document.querySelector('#orb-fab'), r=b.getBoundingClientRect();
+    const save=document.createElement('button');
+    save.textContent='Save';
+    Object.assign(save.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+    document.querySelector('#main-scroll').append(save);
+    save.focus({preventScroll:true});
+    await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+    const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+    save.remove();
+    return b.contains(hit);
+  });
+  assert.equal(overlap,false,'a focused action remains usable under the floating button');
+  await page.evaluate(()=>Helios.openSettings('appearance'));
+  const hide=page.getByRole('switch',{name:'Hide floating button'});
+  await hide.press('Space');
+  await page.keyboard.press('Escape');
+  await orb.waitFor({state:'hidden'});
+  await page.reload();
+  await page.waitForFunction(()=>window.Helios && !Helios.booting && Helios.current.section);
+  await page.evaluate(()=>Helios.navigate('command','about'));
+  await main.locator('[data-build-label] strong').waitFor();
+  assert.equal(await main.locator('[data-build-label] strong').textContent(), 'Helios ' + await page.evaluate(()=>Helios.build.version));
+  assert.ok(!await orb.isVisible());
+  await page.evaluate(()=>Helios.openSettings('appearance'));
+  await hide.press('Space');
+  await page.getByRole('switch',{name:'Keep button on left'}).press('Space');
+  await page.keyboard.press('Escape');
+  await orb.waitFor();
+  assert.ok((await orb.boundingBox()).x<100);
+});

@@ -106,3 +106,9 @@
   .sec-briefing.view-calendar .cal-main .mfd-actions{flex-wrap:wrap;min-width:0;margin-left:0}
   .sec-agents .bd-ctl{flex-wrap:wrap}
 }
+
+/* The floating shortcut yields when both corners contain controls. */
+#orb-fab[hidden] { display:none }
+#orb-fab.orb-left { right:auto; left:14px }
+#orb-fab.orb-yield { pointer-events:none; visibility:hidden; transition:none }
+#orb-fab.orb-small canvas { width:28px; height:28px }

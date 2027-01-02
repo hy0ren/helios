@@ -23,7 +23,7 @@ interface Running {
   phase: 'starting' | 'waiting' | 'workspace' | 'slot' | 'running' | 'ending';
   target?: AgentTool; child?: ChildProcess; closed?: Promise<void>; token?: string; end?: Promise<void>;
   user?: string; parent?: string; final?: string; jobDir?: string;   // team runs (CLI Task 12): run-as user, the orchestrator's job, the last answer
-  execution: Execution; title: string; workspace: string; beforeStart?: StartOptions['beforeStart']; timer?: NodeJS.Timeout;
+  execution: Execution; title: string; workspace: string; workspaceBlocker?: string; beforeStart?: StartOptions['beforeStart']; timer?: NodeJS.Timeout;
 }
 export interface JobEnd { outcome: 'done' | 'fail' | 'cancel'; detail?: string; text?: string }
 export interface RunnerDeps {
@@ -145,8 +145,9 @@ export function createRunner(d: RunnerDeps) {
     }
     const blocker = busy(r);
     if (blocker) {
-      if (r.phase !== 'workspace') {
+      if (r.phase !== 'workspace' || r.workspaceBlocker !== blocker.id) {
         r.phase = 'workspace';
+        r.workspaceBlocker = blocker.id;
         try { await event(r, { outcome: 'run', prog: 'Waiting for workspace', proj: r.proj, tool: t, execution: { blockedBy: blocker.id } }); }
         catch (error) { if (!r.end) active.delete(r.id); throw error; }
       }
@@ -166,6 +167,8 @@ export function createRunner(d: RunnerDeps) {
         r.beforeStart = undefined;
         r.phase = 'starting';
       }
+      r.execution.routeReason = r.needs ? 'Required provider' : r.agent.grp === 'always' ? 'Local background work' :
+        t !== r.agent.tool ? 'Provider limit reached. Using local coder.' : 'Selected agent provider';
       await event(r, { outcome: 'run', tool: t, model: selectedModel(r.agent, t), proj: r.proj, needs: r.needs });
       const endpoint = t === 'local-coder' || t === 'local-general' ? d.localEndpoint?.(t === 'local-coder' ? 'coder' : 'general') : undefined;
       // Job prompts can grow to include private workspace files and tool results.
@@ -188,6 +191,9 @@ export function createRunner(d: RunnerDeps) {
       r.jobDir = jobDir;
       for (const [name, text] of Object.entries(spec.files)) await writeFile(join(jobDir, name), text, { mode: 0o644, flag: 'wx' });
       if (r.end) { const dir = r.jobDir; r.jobDir = undefined; await rm(dir, { recursive: true, force: true }).catch(() => {}); return r.end; }
+      if (workspacePath(r.agent.realm.workspace) !== r.workspace) {
+        return finish(r, 'fail', 'The workspace changed while this job was waiting. Check the agent’s workspace before retrying.');
+      }
       child = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ['pipe', 'pipe', 'pipe'] });
       input = spec.input; missing = notInstalled(spec);
     } catch {
@@ -240,6 +246,7 @@ export function createRunner(d: RunnerDeps) {
           return;
         }
       }
+      if (parsed.usage) r.execution.usage = parsed.usage;
       if (parsed.text) r.final = parsed.text.slice(0, 100_000);
       if (parsed.end) {
         ended = parsed.end;
@@ -285,21 +292,28 @@ export function createRunner(d: RunnerDeps) {
     return true;
   }
 
-  async function resumeJob(id: string, remaining?: string): Promise<boolean> {
+  async function resumeJob(id: string, remaining?: string, version?: string): Promise<boolean> {
     if (active.has(id) || resuming.has(id)) return false;
     resuming.add(id);
     try {
       const job = foldJobs(await d.log.history('jobs')).jobs.get(id);
+      const previous = await d.agentControl?.get(id);
+      const expected = version ?? previous?.version;
+      await d.agents.load();
       const checkpoint = await d.agentControl?.get(id);
+      if (checkpoint?.version !== expected) return false;
       if (!job || job.overnight || job.watch || !['fail', 'cancel'].includes(job.out) && !(remaining && checkpoint?.review === 'reverted')) return false;
       if (checkpoint && (checkpoint.parent || checkpoint.origin && checkpoint.origin !== 'job' || checkpoint.attempt > d.agentControl!.limits().retries)) return false;
-      await d.agents.load();
+      if (checkpoint?.interrupted && !remaining?.trim()) return false;
       const agent = d.agents.get(job.agentId);
       if (!agent || agent.paused) return false;
+      const scope = workspaceScope(workspacePath(agent.realm.workspace));
+      if (checkpoint?.scope && checkpoint.scope !== scope) return false;
+      if (checkpoint?.tool?.startsWith('local-') && (job.needs || !agent.tool.startsWith('local-'))) return false;
       const paths = checkpoint ? [...checkpoint.paths.keys()].slice(-20) : [];
       const task = remaining || checkpoint ? [remaining ?? job.t,
         'Review the current work before editing. Preserve completed work. Continue only unfinished work. Do not repeat any earlier outward action.',
-        ...(paths.length && checkpoint?.tool === agent.tool && checkpoint.scope === workspaceScope(workspacePath(agent.realm.workspace)) ?
+        ...(paths.length && checkpoint?.tool === agent.tool && checkpoint.scope === scope ?
           [`Recently reported workspace paths:\n${paths.map(p => JSON.stringify(p)).join('\n')}`] : [])].join('\n\n') : job.t;
       await start(running(agent, task, { id, title: job.t, proj: job.proj || undefined, needs: job.needs as Running['needs'], attempt: (checkpoint?.attempt ?? 1) + 1 }));
       return true;

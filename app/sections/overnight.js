@@ -57,6 +57,20 @@
     }
   }
 
+  const reviewKinds = {code:'Implementation',review:'Review',research:'Research',writing:'Writing'};
+  function suggestions(choices) {
+    const kinds = Object.entries(reviewKinds);
+    const display = kinds.map(([key,label])=>{
+      const candidates = choices.flatMap(choice=>(choice.recommendations || []).filter(n=>n.kind===key).map(n=>({...n,choice})))
+        .sort((a,b)=>a.rank-b.rank);
+      if (!candidates.length) return '';
+      return `<section><h3>${label}</h3><ul>${candidates.map(({choice,accepted,reviewed})=>
+        `<li><ui-button><button type="button" class="btn" data-night-assignee="${esc(choice.agent)}" aria-label="Choose ${esc(choice.label)} for ${label.toLowerCase()}">Choose ${esc(choice.label)}</button></ui-button>
+          <span>${accepted} of ${reviewed} accepted · ${esc(choice.tool)}${choice.model ? ' / '+esc(choice.model) : ' / default model'}</span></li>`).join('')}</ul></section>`;
+    }).join('');
+    return display || '<p>No available agent has enough eligible reviews to suggest an assignment.</p>';
+  }
+
   function form(choices) {
     const next = new Date();
     next.setHours(23, 0, 0, 0);
@@ -71,6 +85,10 @@
         <ui-select-content>${choices.map(c => `<ui-select-item value="${esc((c.team ? 'team:' : '') + (c.agent || c.team))}">${esc(c.label + ' (' + c.tool + ')')}</ui-select-item>`).join('')}</ui-select-content></ui-select>
         <label>Start in your time zone<input class="input" type="datetime-local" name="start" required value="${value}"></label>
       </div>
+      <ui-collapsible class="night-suggestions">
+        <ui-collapsible-trigger><button type="button" class="btn btn-ghost">Choose using review history ${H.icon('chevron-down','s12')}</button></ui-collapsible-trigger>
+        <ui-collapsible-panel hidden><p>Suggestions use at least five independent reviews for the same work type, tool and model setting.</p><div data-night-suggestions></div></ui-collapsible-panel>
+      </ui-collapsible>
       <label hidden>Project folder on the Mac<input class="input" name="folder" placeholder="/Users/…"></label>
       <div>${h.button('Schedule task', {variant:'primary', attrs:'data-schedule-task disabled'})}</div>
     </form>`;
@@ -86,7 +104,7 @@
     mount(el) {
       const planner = el.querySelector('[data-planner]'), reports = el.querySelector('[data-reports]'), status = el.querySelector('[data-night-status]');
       if (!H.live) { status.textContent = 'Connect to the brain to schedule tasks.'; return; }
-      let version = 0;
+      let version = 0, displayed = new Set(), recommendations = '';
       const fail = e => { status.textContent = e.message; };
       async function refresh() {
         const n = ++version;
@@ -103,6 +121,7 @@
               editor.elements.task.value = H.state.overnightDraft;
               delete H.state.overnightDraft;
             }
+            displayed = new Set(choices.map(c=>c.agent).filter(Boolean));
             const select = editor.querySelector('ui-select'), folder = editor.elements.folder, button = editor.querySelector('[data-schedule-task]');
             const showFolder = value => { folder.required = String(value).startsWith('team:'); folder.parentElement.hidden = !folder.required; };
             customElements.whenDefined('ui-select').then(() => {
@@ -111,6 +130,12 @@
               button.disabled = false;
             });
             select.addEventListener('valuechange', e => showFolder(e.detail.value));
+            editor.addEventListener('click', event=>{
+              const choice = event.target.closest('[data-night-assignee]');
+              if (!choice || !select.api) return;
+              select.api.setValue(choice.dataset.nightAssignee,{source:'user'});
+              select.querySelector('ui-select-trigger button')?.focus({preventScroll:true});
+            });
             button.type = 'submit';
             editor.onsubmit = async e => {
               e.preventDefault();
@@ -127,6 +152,12 @@
               } catch (error) { fail(error); } finally { button.disabled = false; }
             };
           }
+        }
+        const panel = planner.querySelector('[data-night-suggestions]');
+        const next = panel && suggestions(choices.filter(c=>displayed.has(c.agent)));
+        if (next && next!==recommendations && !panel.contains(document.activeElement)) {
+          panel.innerHTML = next;
+          recommendations = next;
         }
         history(reports, items);
       }

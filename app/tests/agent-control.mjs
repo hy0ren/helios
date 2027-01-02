@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { Vault } from '../../brain/src/vault.ts';
 import { Index } from '../../brain/src/index-db.ts';
 import { EventLog } from '../../brain/src/log.ts';
 import { createPolicy } from '../../brain/src/policy.ts';
+import { overnightQueue } from '../../brain/src/jobs/overnight.ts';
 import { createAgentControl } from '../../brain/src/agent-control.ts';
 import { startServer } from '../../brain/src/server.ts';
 
@@ -24,7 +26,7 @@ try {
   const parent = 'job-00000000-0000-0000-0000-000000000001', child = 'job-00000000-0000-0000-0000-000000000002';
   const row = { type: 'run', by: 'Builder', title: 'Assemble the checkout', agent: 'builder', jobId: parent, tool: 'codex', model: 'mini', proj: 'Shop' };
   await log.append({ ...row, outcome: 'run', execution: { requester: 'Daniel' } });
-  await log.append({ ...row, outcome: 'done', execution: { passed: 1, toolSteps: 2 } });
+  await log.append({ ...row, outcome: 'done', execution: { passed: 1, toolSteps: 2, usage: { input: 100, output: 25, costUsd: 0.24 }, routeReason: 'Owner selected Codex' } });
   await log.append({ ...row, title: 'Inspect tests', by: 'Reviewer', agent: 'reviewer', jobId: child, outcome: 'run',
     execution: { requester: 'Builder', parent } });
   await index.rebuild(vault, log);
@@ -33,8 +35,12 @@ try {
     await log.append({ ...row, jobId: child, title: 'Inspect tests', by: 'Reviewer', agent: 'reviewer', outcome: 'cancel' });
     return true;
   }, resumeJob: async () => false });
+  const overnight = await overnightQueue({dataDir:dir,now:Date.now,
+    choices:async()=>[{agent:'builder',label:'Builder',tool:'codex',model:'mini',fingerprint:'builder-fixture'},
+      {agent:'scout',label:'Scout',tool:'codex',model:'mini',fingerprint:'scout-fixture'}],
+    cancel:async()=>false,start:async()=>{ throw Error('Unexpected start'); },recommend:control.recommend});
   server = await startServer({ config: { vault: join(dir, 'vault'), root: vault.root, port: 0, dataDir: join(dir, 'data'), owner: '', hosts: [] },
-    vault, index, log, policy: createPolicy(log), agentControl: control, appDir, probe: async () => true });
+    vault, index, log, policy: createPolicy(log), agentControl: control, overnight, appDir, probe: async () => true });
   const anonymous = await fetch(server.url + '/api/agent-control');
   assert.equal(anonymous.status, 401);
   browser = await launchChrome(await loadChromium());
@@ -53,6 +59,10 @@ try {
   await page.getByRole('option', { name: 'Completed', exact: true }).click();
   assert.equal(await main.getByRole('button', { name: 'Inspect Assemble the checkout by Builder' }).count(), 1);
   assert.equal(await main.getByRole('button', { name: 'Inspect Inspect tests by Reviewer' }).count(), 0);
+  await main.getByRole('button', { name: 'Inspect Assemble the checkout by Builder' }).press('Enter');
+  await main.getByText('100 / 25', { exact: true }).waitFor();
+  await main.getByText('$0.24', { exact: true }).waitFor();
+  await main.getByText('Owner selected Codex', { exact: true }).waitFor();
 
   await statusFilter.click();
   await page.getByRole('option', { name: 'Active', exact: true }).click();
@@ -85,8 +95,34 @@ try {
     await ranking.focus();
     assert.ok(await ranking.evaluate(n => n === document.activeElement && n.scrollWidth > n.clientWidth), 'the ranking scrolls from the keyboard');
   }
+  for (let i=0;i<5;i++) {
+    const task = {...row,jobId:'job-'+randomUUID(),agent:'scout',by:'Scout',title:'Implement keyboard controls'};
+    await log.append({...task,outcome:'run'});
+    await log.append({...task,outcome:'done'});
+    await log.append({type:'job.review',jobId:task.jobId,review:'accepted',detail:'Verified the controls',title:'Job review'});
+  }
+  await page.goto(server.url+'/#/briefing/overnight');
+  const chooser = page.getByRole('button',{name:'Choose using review history'});
+  const assignee = page.getByRole('combobox',{name:'Assign to',exact:true});
+  const editor = page.getByRole('textbox',{name:'Task',exact:true});
+  await editor.fill('Implement new form controls');
+  await chooser.press('Enter');
+  await page.getByText('5 of 5 accepted · codex / mini',{exact:true}).waitFor();
+  const recommended = page.getByRole('button',{name:'Choose Scout for implementation',exact:true});
+  assert.equal(await assignee.evaluate(n=>n.closest('ui-select').value),'builder');
+  assert.equal(overnight.list().length,0);
+  await recommended.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('ui-select[name="assignee"]')?.value==='scout');
+  await assignee.and(page.locator(':focus')).waitFor();
+  assert.equal(await editor.inputValue(),'Implement new form controls');
+  assert.equal(overnight.list().length,0,'choosing a recommendation never schedules work');
+  assert.equal(await assignee.evaluate(n=>n.closest('ui-select').api.setValue('builder',{source:'agent'})),true);
+  assert.equal(await assignee.evaluate(n=>n.closest('ui-select').api.setValue('scout',{source:'agent'})),true);
+  await page.getByRole('button',{name:'Schedule task',exact:true}).click();
+  await page.getByText('Task scheduled.',{exact:true}).waitFor();
+  assert.equal(overnight.list()[0]?.agent,'scout');
   assert.deepEqual(errors, []);
-  console.log('PASS agent command center filters, cancellation, focus, limits and seven viewport widths');
+  console.log('PASS agent command center filters, cancellation, focus, limits, reviewed assignment choice and seven viewport widths');
 } finally {
   await browser?.close();
   await server?.close();

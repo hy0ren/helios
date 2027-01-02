@@ -17,7 +17,7 @@ button:disabled,select:disabled{opacity:.45;cursor:default}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}canvas{width:100%;height:100%}
 
 /* Collapsed orb */
-#launcher{width:42px;height:42px;border-radius:50%;padding:0;background:var(--bezel);border:1px solid var(--line-2)}
+#launcher{width:100%;height:100%;border-radius:50%;padding:0;background:var(--bezel);border:1px solid var(--line-2)}
 #launcher:hover{border-color:var(--arc)}
 
 /* Expanded window drops from the top centre: the orb leads, chats and projects sit left of the conversation */
@@ -68,3 +68,12 @@ select{min-width:0;height:28px;border:0;border-radius:6px;background:transparent
 .win.lead{right:auto;left:6px}#invisible[aria-pressed=true]{background:var(--arc-wash);color:var(--arc-hi)}
 #unseen{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;flex-shrink:0;padding:6px 14px;border-bottom:1px solid var(--line);font-size:11px;color:var(--ink-3)}
 #unseen p{margin:0;flex-basis:100%;text-wrap:pretty}#unseen #unseen-keys{flex:1 1 0;min-width:0}#unseen button{height:24px;margin-right:-6px;padding:0 6px;font-size:11px;font-weight:500;color:var(--arc-hi)}
+
+/* State is conveyed by a steady outline as well as the accessible name. */
+body[data-state="listening"] #launcher,body[data-state="listening"] #talk{box-shadow:inset 0 0 0 2px var(--arc-hi)}
+body[data-state="thinking"] #launcher,body[data-state="thinking"] #talk{box-shadow:inset 0 0 0 2px var(--ink-2)}
+body[data-state="speaking"] #launcher,body[data-state="speaking"] #talk{box-shadow:inset 0 0 0 2px var(--ember)}
+body[data-state="working"] #launcher,body[data-state="working"] #talk{box-shadow:inset 0 0 0 2px var(--arc)}
+body[data-state="waiting"] #launcher,body[data-state="waiting"] #talk{box-shadow:inset 0 0 0 2px var(--ember-hi)}
+body[data-state="success"] #launcher,body[data-state="success"] #talk{box-shadow:inset 0 0 0 2px #80c99b}
+body[data-state="error"] #launcher,body[data-state="error"] #talk{box-shadow:inset 0 0 0 2px var(--stop)}

@@ -27,7 +27,11 @@ try {
   await page.goto(`http://localhost:${port}/`); await page.locator('.signin-go').click(); await page.locator('.signin').waitFor({ state: 'detached' });
   await page.waitForFunction(() => Helios.current.section && !Helios.booting);
   const main = page.locator('#main-scroll');
-  const go = (section, p) => page.evaluate(([s, p]) => Helios.navigate(s, p), [section, p]);
+  const go = async (section, p) => {
+    await page.evaluate(([s, p]) => Helios.navigate(s, p), [section, p]);
+    // The outgoing tree also has an Add favorite button until the new section loads.
+    await page.waitForFunction(([s, p]) => Helios.current.section === s && Helios.current.page === p, [section, p]);
+  };
   await page.addScriptTag({ path: axe });
   const reload = async () => { await page.reload(); await page.waitForFunction(() => Helios.current?.section && !Helios.booting); };
   const button = name => main.getByRole('button', { name, exact: true }), widget = id => main.locator(`[data-widget="${id}"]`);

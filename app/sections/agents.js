@@ -289,7 +289,7 @@
   const pc = (v, of) => f1(v / of * 100) + '%';
   /* tiers from the ground up: footprint (w x d with corner radius r, or c = round), base z, height h, lobby, agent floors n */
   /* by day (Apollo) the daytime sprite set, when it has loaded; same keys, tiers and beacons, only the images differ */
-  const ART = () => (window.HeliosTheme && HeliosTheme.resolved() === 'apollo' && window.HeliosCityArtDay) || window.HeliosCityArt || {};
+  const ART = () => (window.HeliosTheme && window.HeliosTheme.resolved() === 'apollo' && window.HeliosCityArtDay) || window.HeliosCityArt || {};
   const MODELS = ART;
   const model = (bid) => MODELS()[B[bid].model];
   const floorsOf = (mid) => MODELS()[mid].tiers.reduce((n, t) => n + t.n, 0);
@@ -319,7 +319,7 @@
   /* city space to stage space (the table itself never scales) */
   const sx = (v) => CX + CK * (v - CX), sy = (v) => CY + CK * (v - CY);
   /* colours from the --cv- / --bd- tokens in agents.css, by key: wallL reads --bd-wall-l. Read at render, since pages draw again on a theme change */
-  const tones = (pre, keys) => Object.fromEntries(keys.split(' ').map(k => [k, HeliosTheme.css(pre + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()))]));
+  const tones = (pre, keys) => Object.fromEntries(keys.split(' ').map(k => [k, window.HeliosTheme.css(pre + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()))]));
   let BODY, GLASS, CV;
   const tint = () => {
     BODY = tones('--cv-body-', 'l r'); CV = tones('--cv-', 'rimL rimR dome domeShade edge');

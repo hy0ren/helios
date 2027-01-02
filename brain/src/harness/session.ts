@@ -40,6 +40,7 @@ export type { HarnessEvent, WireEvent } from './events.ts';
 export type { Choice, Mode, Effort, HarnessConfig, PermissionCall, Decision, HistoryMessage, HarnessContext, Subs, Backend } from './session-model.ts';
 export { PRIVATE_TITLE, titleFor } from './session-model.ts';
 import { githubMethods, type LogAction, type LogApproval } from './session-github.ts';
+import { checkDigest, nextProjectCheck, projectCheckRecords, validProjectCheck, type CheckResult, type CheckRevision, type ProjectCheck } from './project-checks.ts';
 const projectUploadIds=(text:string)=>[...new Set([...text.matchAll(/^@upload:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]*$/gm)].map(match=>match[1]))];
 const uploadFilename=(id:string,name:string)=>id+(/\.[a-z0-9]{1,10}$/i.exec(name)?.[0].toLowerCase()??'');
 export async function createHarness(deps: Dependencies) {
@@ -503,6 +504,20 @@ export async function createHarness(deps: Dependencies) {
       await emit(s,{t:'status',state:'idle'},a.id);
     }else await save(s);
   });
+  const decidePermission=(id:string,pid:string,decision:Decision)=>mutate(async()=>{
+    if(!['allow','always','deny'].includes(decision))throw Error('Invalid decision');
+    const s=getSession(id), active=s.active, pending=active?.permission;
+    if(!active||!pending||pending.call.id!==pid)throw Error('Permission not pending');
+    if(decision==='always'){
+      if(pending.call.once)throw Error('A project check needs permission for each run.');
+      if(!deps.rememberPermission)throw Error('Persistent permission unavailable');
+      await deps.rememberPermission(pending.call,pending.config);
+    }
+    await emit(s,{t:'permission_resolved',id:pid,decision},active.id);
+    active.permission=undefined;
+    pending.resolve(decision);
+    await emit(s,{t:'status',state:'running'},active.id);
+  });
   async function requestSteering(id:string,turnId:string,read:(s:Session)=>Omit<SteeringRequest,'resolve'>|undefined) {
     const request=await mutate(async()=>{
       const s=getSession(await requireSavedSession(id)), a=s.active;
@@ -662,7 +677,50 @@ export async function createHarness(deps: Dependencies) {
     await compact(s,job,backend,true,AbortSignal.any([signal,job.controller.signal]),m);
     return true;
   }
+  async function checkRevision(config:Readonly<HarnessConfig>,check:ProjectCheck,signal:AbortSignal):Promise<CheckRevision> {
+    const scope=projectScope(config.cwd), cwd=await resolveProjectPath('.',scope);
+    if((await protectedRoots(scope)).some(root=>inside(cwd,root)))throw Error('The project contains protected Helios data.');
+    const git=await worktreeBases(scope);
+    const snapshot=git?.hasHead?await captureGitCheckpoint(scope):undefined;
+    signal.throwIfAborted();
+    const definitions=await Promise.all(check.guardPaths.map(async path=>{
+      const file=await projectFiles({kind:'file',path},{...scope,signal});
+      if(!('revision' in file)||!file.revision||file.truncated)throw Error('Could not fingerprint a protected check file.');
+      return file.revision;
+    }));
+    return {...(snapshot?{index:checkDigest([snapshot.repository,git?.branch,snapshot.commit,snapshot.staged]),
+      source:checkDigest([snapshot.working,snapshot.newFiles])}:{}),...(definitions.length?{definitions:checkDigest(definitions)}:{})};
+  }
+  async function runProjectCheck(s:Session,check:ProjectCheck,ctx:HarnessContext):Promise<CheckResult> {
+    const blocked=(output:string):CheckResult=>({state:'blocked',output:output.slice(0,8000)});
+    if(!deps.runProjectCheck)return blocked('The project check runner is unavailable.');
+    const approvedRevision=await checkRevision(ctx.session,check,ctx.signal);
+    const row=projectCheckRecords(s.records).find(item=>item.id===check.id);
+    const baseline=row?.attempts.find(attempt=>attempt.state==='failed');
+    if(baseline?.state==='failed'&&baseline.revision?.definitions!==approvedRevision.definitions)
+      return blocked('A protected check file changed after the baseline. Restore it before verifying a repair.');
+    if(baseline?.state==='failed'&&baseline.revision?.index!==approvedRevision.index)
+      return blocked('The branch, HEAD or staged files changed after the baseline. Review the changes before starting a new baseline.');
+    const guardedCtx={...ctx,history:[],session:{...ctx.session,dirs:[]},waitPermission:async(call:Parameters<HarnessContext['waitPermission']>[0])=>{
+      const answer=await ctx.waitPermission(call);
+      if(answer==='deny')return answer;
+      const latest=await checkRevision(ctx.session,check,ctx.signal);
+      if(checkDigest(latest)!==checkDigest(approvedRevision))throw Error('The checkout changed while waiting for permission. Review it before starting a new baseline.');
+      return answer;
+    }};
+    const result=await deps.runProjectCheck({command:check.command,timeout_s:check.timeoutSeconds},guardedCtx);
+    const {exitCode}=result, output=result.output.slice(0,8000);
+    if(exitCode===undefined||!Number.isInteger(exitCode)||exitCode<0||exitCode>125||result.ok!==(exitCode===0))
+      return blocked(output||'The command did not return a check result.');
+    const finishedRevision=await checkRevision(ctx.session,check,ctx.signal);
+    if(checkDigest(finishedRevision)!==checkDigest(approvedRevision))return blocked('The checkout changed during the check. Review it before starting a new baseline.');
+    if(exitCode===0&&baseline?.state==='failed'&&approvedRevision.source!==undefined&&baseline.revision?.source===approvedRevision.source)
+      return blocked('The check passed on the same files as the failure. Review a possible flaky check before starting a new baseline.');
+    const evidence={output,revision:approvedRevision};
+    return exitCode===0?{...evidence,state:'passed',exitCode}:{...evidence,state:'failed',exitCode};
+  }
   async function runTurn(s:Session,{m,active,config,screenshot,started}:NonNullable<Awaited<ReturnType<typeof claimTurn>>>) {
+    let checkResult:CheckResult|undefined;
     const current=()=>!closed&&s.active===active&&!active.controller.signal.aborted;
     // A window tool's call and prompt carry the target window's title, so the app never looks it up: an opened window
     // is titled by its task; wait, read and stop name only windows this one opened.
@@ -680,7 +738,7 @@ export async function createHarness(deps: Dependencies) {
     }});
     // A team session's turns are its runs: team proposals (Task 11) rank teams by how these went.
     // An external harness's turn is logged with its tool and folder.
-    const teamRun=async(outcome:Exclude<Outcome,'interrupted'>)=>{if(config.team)await deps.log.append({type:'team-run',title:'Team turn',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});
+    const teamRun=async(outcome:Exclude<Outcome,'interrupted'>)=>{if(config.team&&!m.projectCheck)await deps.log.append({type:'team-run',title:'Team turn',team:config.team,kind:taskKind(m.text),outcome}).catch(()=>{});
       if(isExternal(config.backend))await deps.log.append({type:'run',agent:'Helios',title:`${config.backend} turn`,tool:config.backend,detail:config.cwd,outcome:outcome==='success'?'done':'fail',link:['Chat',config.id]}).catch(()=>{});};
     async function finish(outcome: Exclude<Outcome, 'interrupted'>) {
       const completed = await mutate(async () => {
@@ -774,7 +832,10 @@ export async function createHarness(deps: Dependencies) {
           await notifyProject(config.id, 'need');
           return {answer};
         });
-        return answer;
+        if(!m.projectCheck||!call.once)return answer;
+        const expires=setTimeout(()=>void decidePermission(config.id,call.id,'deny').catch(()=>{}),10*60_000);
+        expires.unref();
+        try{return await answer;}finally{clearTimeout(expires);}
       },
       updateSensitivity:level=>mutate(async()=>{if(!levels.includes(level))throw Error('Invalid sensitivity');if(!current())throw Error('Turn interrupted');if(levels.indexOf(level)>levels.indexOf(s.config.sensitivity)){s.config={...s.config,sensitivity:level};s.records.push({kind:'config',config:s.config,title:s.title});await save(s);}}),
       readNote:async path=>{const level=await deps.vault.sensitivityFor(path);await ctx.updateSensitivity(level);if(config.sensitivity!==level&&levels.indexOf(level)>levels.indexOf(config.sensitivity))throw Error('Sensitivity changed; start a new turn');return deps.vault.read(path);},
@@ -801,7 +862,15 @@ export async function createHarness(deps: Dependencies) {
         } catch { /* A missing snapshot leaves the conversation-only rewind available. */ }
         if(!current())return;
       }
-      if(m.sub){if(!deps.subs)throw Error(GONE);await deps.subs.followUp(ctx,m.sub,m.text);}
+      if(m.projectCheck){
+        const result=await runProjectCheck(s,m.projectCheck,ctx).catch((error:Error):CheckResult=>({state:'blocked',output:error.message.slice(0,8000)}));
+        checkResult=result;
+        const earlierFailure=projectCheckRecords(s.records).find(item=>item.id===m.projectCheck!.id)?.attempts.some(attempt=>attempt.state==='failed');
+        await publish({t:'text',v:result.state==='blocked'?'Project check blocked. See the result in Git changes.':
+          result.state==='passed'?(earlierFailure?'The repair passed the same project check that failed in the baseline.':'The project check passed on the baseline.'):
+            'The project check failed with exit code '+result.exitCode+'. See the result in Git changes.'});
+        if(result.state!=='passed'&&!active.denied.length)active.failed=true;
+      } else if(m.sub){if(!deps.subs)throw Error(GONE);await deps.subs.followUp(ctx,m.sub,m.text);}
       else {
         const uploads=ownPrompt(m) ? await uploadsFor(config,m.text) : [];
         let prompt=m.text;
@@ -852,6 +921,7 @@ export async function createHarness(deps: Dependencies) {
           active.permission.resolve('deny');
         }
         s.active=undefined;
+        if(checkResult)await emit(s,{t:'project_check',result:checkResult},m.id);
         if(config.autoCheckpoint&&ownPrompt(m)&&s.events.some(e=>e.t==='done'&&e.turnId===m.id)){
           s.checkpointing=m.id;
           return true;
@@ -976,10 +1046,11 @@ export async function createHarness(deps: Dependencies) {
       }else if(r.kind==='message'){
         const m=r.message;
         if(m&&typeof m==='object'&&typeof m.id==='string'&&/^[0-9a-f-]{36}$/.test(m.id)&&!recoveredIds.has(m.id)&&typeof m.text==='string'&&m.text.trim()&&m.text.length<=200_000&&(m.localOnly===undefined||m.localOnly===true)&&typeof m.at==='string'&&Number.isFinite(Date.parse(m.at))&&(m.from===undefined||typeof m.from?.id==='string'&&typeof m.from?.title==='string')&&(m.sub===undefined||typeof m.sub==='string')){
-          const {chatReferences,...message}=m;
+          const {chatReferences,projectCheck,...message}=m;
+          if(projectCheck!==undefined&&!validProjectCheck(projectCheck))continue;
           if(ownPrompt(m)&&validProjectReferences(chatReferences,m.text))recoveredReferences.set(m.id,chatReferences);
           const refs=recoveredReferences.get(m.id);
-          records.push({kind:'message',message:{...message,...(refs?{chatReferences:refs}:{})}});
+          records.push({kind:'message',message:{...message,...(projectCheck?{projectCheck}:{}),...(refs?{chatReferences:refs}:{})}});
           recoveredIds.add(m.id);
         }
       }else if(r.kind==='event'&&validRecoveredEvent(r.event,nextSeq,recoveredIds)){
@@ -1849,10 +1920,35 @@ export async function createHarness(deps: Dependencies) {
       trackTurn(run.then(()=>{},()=>{}));
       return {ok:true as const,...await run};
     },
-    send:async(id:string,text:string,image?:unknown,localOnly=false,chatReferences?:unknown):Promise<{turnId:string}>=>{
+    projectChecks:(id:string)=>mutate(async()=>structuredClone(projectCheckRecords(getSession(await requireSavedSession(id)).records))),
+    startProjectCheck:async(id:string,input:unknown)=>{
+      const result=await mutate(async()=>{
+        const s=getSession(await requireSavedSession(id));
+        await requireSideParent(s);
+        const {config}=s;
+        if(!deps.runProjectCheck||config.mode==='plan'||config.noninteractive||config.openedBy||isExternal(config.backend))
+          throw Error('Open an interactive Helios project session with execution enabled to run checks.');
+        if(s.worktreeCleanup||s.organization?.archived||s.worktreeSetup==='pending'||s.worktreeSetup==='failed'||s.compacting)
+          throw Error('The project session is unavailable for checks.');
+        requireIdleCheckout(config.cwd,'starting a project check');
+        const check=nextProjectCheck(input,projectCheckRecords(s.records));
+        const turnId=randomUUID(), text=Object.hasOwn(input as object,'checkId')?'Verify a project repair':'Run a project baseline check';
+        const m:Message={id:turnId,text,at:new Date(now()).toISOString(),projectCheck:check};
+        await enqueue(s,m,{t:'user',v:text,projectCheck:true,...(s.queuePaused?{queueResumed:true as const}:{})});
+        return {turnId,checkId:check.id};
+      });
+      start(getSession(id));
+      return result;
+    },
+    send:async(id:string,text:string,image?:unknown,localOnly=false,chatReferences?:unknown,mission?:{turnId:string;updatedAt:string;backend:string}):Promise<{turnId:string}>=>{
       const turnId=await mutate(async()=>{
         if(closed||!validPrompt(text)||typeof localOnly!=='boolean')throw Error('Invalid harness message');
         const s=getSession(id), backend=s.config.backend;
+        if(mission){
+          if(s.updatedAt!==mission.updatedAt||backend!==mission.backend||working(s)||s.queuePaused||s.queue.length||
+             s.config.openedBy||s.organization?.archived||s.worktreeCleanup||s.compacting||
+             s.messages.some(m=>m.id===mission.turnId))throw Error('Project changed. Review the session again.');
+        }
         if(chatReferences!==undefined&&(!validProjectReferences(chatReferences,text)||chatReferences.includes(id)))throw Error('Invalid project chat references');
         if(chatReferences&&(s.config.noninteractive||s.config.openedBy||isExternal(backend)))throw Error('Project chat references require an interactive Helios model');
         await uploadsFor(s.config,text);
@@ -1866,7 +1962,7 @@ export async function createHarness(deps: Dependencies) {
           if(s.config.sensitivity!=='cloud'||!['Claude','Codex'].includes(backend)||await deps.vault.sensitivityFor(s.path)!=='cloud')throw Error('Choose Claude or Codex in a cloud-level project chat to send an image');
           if(working(s))throw Error('Wait for the current turn to finish before sending an image');
         }
-        const m:Message={id:randomUUID(),text,at:new Date().toISOString(),...(localOnly?{localOnly:true}:{}),...(chatReferences?{chatReferences:[...chatReferences]}:{})};
+        const m:Message={id:mission?.turnId??randomUUID(),text,at:new Date().toISOString(),...(localOnly?{localOnly:true}:{}),...(chatReferences?{chatReferences:[...chatReferences]}:{})};
         await enqueue(s,m,{t:'user',v:text,...(s.queuePaused?{queueResumed:true as const}:{}),...(images?{screenshot:true as const,...(images.length>1?{imageCount:images.length}:{})}:{})});
         if(images)screenshots.set(m.id,{data:[...images],backend});
         return m.id;
@@ -2032,7 +2128,7 @@ export async function createHarness(deps: Dependencies) {
     },
     events:(id:string,after=0)=>{if(!Number.isSafeInteger(after)||after<0)throw Error('Invalid event cursor');return structuredClone(getSession(id).events.filter(e=>e.seq>after));},
     subscribe:(id:string,fn:(e:WireEvent)=>void)=>{const s=getSession(id);s.listeners.add(fn);return ()=>s.listeners.delete(fn);},
-    permission:(id:string,pid:string,decision:Decision)=>mutate(async()=>{if(!['allow','always','deny'].includes(decision))throw Error('Invalid decision');const s=getSession(id),p=s.active?.permission;if(!p||p.call.id!==pid)throw Error('Permission not pending');if(decision==='always'){if(!deps.rememberPermission)throw Error('Persistent permission unavailable');await deps.rememberPermission(p.call,p.config);}await emit(s,{t:'permission_resolved',id:pid,decision},s.active!.id);s.active!.permission=undefined;p.resolve(decision);await emit(s,{t:'status',state:'running'},s.active!.id);}),
+    permission:decidePermission,
     interrupt,
     close:async()=>{
       closed=true;

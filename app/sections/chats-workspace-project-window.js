@@ -493,8 +493,9 @@
       } else dockedFiles = openProjectFiles(id,attachProjectExcerpt,focusProjectDraft,'search',source,s?.dirs,{mount,attachPath:draft});
       if (source) dockedFiles.focus(source);
     }
-    function showGitReview(linked,repository) {
-      openGitReview(id, addReviewDraft, linked, undefined, source => showProjectFiles('search',source),repository);
+    function showGitReview(linked,repository,openChecks) {
+      openGitReview(id, addReviewDraft, linked, undefined, source => showProjectFiles('search',source),repository,
+        openChecks || !s?.openedBy && !s?.noninteractive && !['Cursor','OpenCode','Hermes','Antigravity'].includes(s?.backend) ? draft : undefined,openChecks);
     }
     function readGitReview(query = {},repository) {
       const params = new URLSearchParams({...query,...(repository ? {repository} : {})});
@@ -963,6 +964,7 @@
       const box = el('div', 'ws-ask'), acts = el('div', 'acts');
       box.append(el('p', null, `${e.sub || 'Helios'} wants to use ${e.name}`), el('pre', null, JSON.stringify(e.input ?? {}, null, 2)), el('p', 'faint', e.reason));
       for (const [decision, label] of [['allow', 'Allow'], ['always', 'Always allow'], ['deny', 'Deny']]) {
+        if (e.once && decision==='always') continue;
         const b = el('button', 'btn sm' + (decision === 'allow' ? ' btn-primary' : ''), label);
         b.type = 'button';
         b.onclick = () => {
@@ -1062,7 +1064,7 @@
             if (s?.settled || s?.snoozedUntil) void load();
             turn.prompt = out.entry('me', e.v, e.from ? `From ${e.from.title}` : '');
             if (e.screenshot) turn.prompt.append(el('p','faint',e.imageCount > 1 ? `${e.imageCount} images attached` : 'Image attached'));
-            turn.ownPrompt = !e.from;
+            turn.ownPrompt = !e.from&&!e.projectCheck;
             turn.promptText = e.v;
             renderPromptReferences(turn,e.chatReferences,e.v);
             turn.prompt.tabIndex = -1;
@@ -1127,6 +1129,14 @@
           case 'tool_result': {
             const role = tasks.get(e.id);
             if (role) { step(turn, role, e.summary); subRow(turn, role).dataset.s = ''; } else out.result(e);
+            break;
+          }
+          case 'project_check': {
+            const control = el('ui-button'), button = el('button','btn sm','View check evidence');
+            button.type = 'button';
+            button.onclick = () => showGitReview(undefined,undefined,true);
+            control.append(button);
+            out.add(control);
             break;
           }
           case 'permission': ask(e, out); break;

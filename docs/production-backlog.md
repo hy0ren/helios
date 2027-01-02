@@ -21,7 +21,7 @@ GitHub Actions runs the full suite on macOS. The local commit hook is optional.
 - [ ] **Pre-commit hook.** Run the fast part (brain tests, build, smoke check) before each commit, since commits are made by hand. `.githooks/pre-commit` is written and runs `npm run check:fast`; it takes effect once Daniel enables it with `git config core.hooksPath .githooks`.
 - [x] **CI on GitHub.** The Helios checks workflow runs `npm run check` on macOS for pushes, pull requests and manual runs.
 - [x] **Typecheck.** `tsconfig.json` plus `typescript` as a dev dependency; `npm run typecheck` (`tsc --noEmit`) checks `brain/src` and `cli/src`.
-- [ ] **Linter (Daniel's call: adds a dev dependency).** No ESLint or Biome. Catches unused variables, unreachable code and accidental globals in the app's plain JavaScript.
+- [x] **Browser lint.** Both check commands run `npm run lint`. The pinned TypeScript compiler checks JavaScript syntax, unused locals, unreachable code and undeclared names. The vendored WebAuthn script is excluded.
 - [x] **Notification cleanup.** The live test disables external probes and stops the fixture process group before deleting its temporary home.
 - [x] **Pull request watch state.** Discard stale responses when the linked request changes. The workspace test delays a refresh until after unlink and checks the button state.
 - [x] **Studio voice tests.** `brain/src/voice/studio.ts` exists and `brain/test/studio-voice.test.ts` includes a Python listener test against the live fixture server.
@@ -34,12 +34,12 @@ Backups and logs now look after themselves nightly; what remains is proving a re
 - [ ] **Real restore drill.** Follow `ops/README.md` on the Studio and record the snapshot ID and comparison counts. The offline suite verifies snapshot selection, byte comparisons, missing files and linked paths with test fixtures.
 - [x] **Brain restarts shown in the app.** Uncaught brain crashes land in `~/Library/Logs/Helios/brain.err.log` and launchd restarts the brain silently. Show the last restart time and reason on Studio health, so a crash loop is visible.
 - [x] **Backup failures shown in the app.** `/api/health` carries `backup` and Settings shows its state and last time ("Backup verified", "Backup failed", "Backup overdue").
-- [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Last run Dec 29: `semver` (desktop), `@modelcontextprotocol/sdk`, `fast-xml-parser` and `typescript` updated within their ranges, 0 vulnerabilities in both lock files. Still open: majors `ink` 6 to 8 (CLI), `web-push` 3 to 4 and `diff` 9 to 10; Electron 45.0.0 to 45.8.2 (test the window on the Mac); `@ui-sdk/web` beta 24 to 26; `@simplewebauthn/server` 14.0.3 to 14.2.1 (pinned on purpose: bump with its tests).
+- [ ] **Dependency upkeep.** Run `npm audit` and `npm outdated` monthly. Jan 1 audit fixed the CLI dependency `ws` at 8.23.4. Both lock files then reported zero known vulnerabilities. Repeat monthly. Dec 29 history: `semver` (desktop), `@modelcontextprotocol/sdk`, `fast-xml-parser` and `typescript` updated within their ranges, 0 vulnerabilities in both lock files. Still open: majors `ink` 6 to 8 (CLI), `web-push` 3 to 4 and `diff` 9 to 10; Electron 45.0.0 to 45.8.3 (test the window on the Mac); `@ui-sdk/web` beta 24 to 26; `@simplewebauthn/server` 14.0.3 to 14.2.1 (pinned on purpose: bump with its tests).
 - [x] **Team runs leave workspaces behind.** Team workspaces and staged tars are never cleaned up, and a brain restart in the middle of a run marks it failed without collecting its patch (CLI harness Task 12 ledger).
 
 ## Performance on the phone
 
-The app is one 4.9 MB page; gzip now sends it as 2.3 MB and an unchanged page as an empty 304, but the first load over cellular is still heavy.
+The original 4.9 MB page is now split into the initial shell and lazy section bundles. See [current phone measurements](upgrade/performance.md).
 
 - [x] **Move the inline images out.** `app/assemble.py` writes the city WebPs to `dist/assets/` and the page references them; the built page is 2.1 MB, down from 4.9 MB.
 - [x] **Load section code on demand.** `assemble.py` emits `Helios.sectionScripts`; `route()` in `app/shell/10-core.js` loads a section's bundle the first time that section opens.
@@ -51,7 +51,7 @@ The browser audit uses a temporary vault and simulated desktop and phone viewpor
 
 - [x] **Desktop and phone screenshot sweep.** `app/tests/visual-audit.mjs` checks over 100 live routes at 1440 and 390 px with fixture data, including baseline comparisons for Helios, Luna and Apollo on recommended connectors.
 - [x] **Phone layouts.** Checked connectors, inbox, log, settings, usage, pillars, plots, wellness and real estate at 390 px. Settings switches have 44 px tap targets.
-- [x] **Automated accessibility scan.** `axe-core` is a dev dependency; `app/tests/visual-audit.mjs` runs it (WCAG 2.0/2.1 A and AA plus best practice) over every page at both widths and in all three themes.
+- [x] **Automated accessibility scan.** `axe-core` is a dev dependency; `app/tests/visual-audit.mjs` runs it (WCAG 2.0/2.1 A and AA plus best practice) over registered pages at both widths, with extra palette coverage on Recommended.
 - [x] **Connectors on the utility layout.** `connectors.js` renders `h.group` rows (spec `docs/superpowers/specs/2026-11-22-utility-pages-cleanup.md`).
 - [x] **Calendar feed names.** Long feed names wrap in full. The connector contract test checks for clipping.
 - [x] **Agent City inputs.** Checked 28 px desktop and 40 px phone select controls.

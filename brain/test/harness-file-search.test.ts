@@ -144,3 +144,16 @@ test('the Rust searcher answers grep, glob and project search exactly as the Nod
   assert.equal(content.status, 0, String(content.stderr));
   assert.deepEqual(JSON.parse(String(content.stdout)).matches, [{ path: 'wide/searchable.txt', line: 70_001, text: 'Large file match' }]);
 });
+
+test('a cancelled file search stops and the next search can use the helper or fallback', { skip }, async t => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'helios-cancel-search-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, 'fixture.txt'), 'fresh result\n');
+  const input = { path: '.', pattern: 'fresh' };
+  const ctx = { cwd, dirs: [], signal: new AbortController().signal };
+  for (const searcher of [helper, join(cwd, 'missing-helper')]) {
+    await assert.rejects(filesystem('grep', input, { ...ctx, signal: AbortSignal.abort() }, searcher), /Aborted/);
+    const result = await filesystem('grep', input, ctx, searcher);
+    assert.match(result.output, /fresh result/);
+  }
+});

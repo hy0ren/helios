@@ -45,7 +45,7 @@ BUNDLES = {
     "overnight": (["briefing/overnight"], ["overnight"]),
     "watches": (["briefing/watches"], ["watches"]),
     "alerts": (["briefing/alerts"], ["alerts"]),
-    "planning": (["briefing/meetings", "briefing/scenarios"], ["meetings", "scenarios"]),
+    "planning": (["briefing/meetings", "briefing/scenarios"], ["meeting-audio", "meetings", "scenarios"]),
     "weather": (["briefing/weather"], ["weather-map"]),
     "markets": (["briefing/" + page for page in (
         "markets", "heatmap", "real-estate", "domestic", "international", "oil", "materials", "metals", "crypto", "quote")],
@@ -53,7 +53,7 @@ BUNDLES = {
     "connectors": (["connectors"], ["connectors"]),
     "plugins": (["plugins"], ["plugins"]),
     "map": (["map"], ["map", "map-graph"]),
-    "history": (["command/inbox", "command/trash", "command/usage", "command/log", "command/timeline"], ["inbox", "trash", "usage", "log", "timeline"]),
+    "history": (["command/inbox", "command/trash", "command/usage", "command/log", "command/timeline"], ["inbox", "trash", "usage", "log", "history-details", "timeline"]),
 }
 # npm browser scripts a bundle starts with, in the order they need each other.
 VENDOR = {"map": ["d3-dispatch", "d3-quadtree", "d3-timer", "d3-force"]}
@@ -114,10 +114,18 @@ def main() -> int:
     groups = {unit: group for group, (_, names) in BUNDLES.items() for unit in names}
     bundles, routes = {}, {}
     css, js, used = [], [], []
+    # Leave the insertion point in the cascade. Deliver page-only styles in
+    # the same content-addressed request as the matching view.
+    deferred = {**groups, "chats-workspace": "chats"}
     for u in units:
         c, j = sec / f"{u}.css", sec / f"{u}.js"
         if c.exists():
-            css.append(style(c, f"sections/{u}.css"))
+            if u in deferred and u not in {"overnight", "inbox", "log"}:
+                css.append(f'</style><style id="lazy-{u}"></style><style>')
+                content = json.dumps(c.read_text(encoding="utf-8"), ensure_ascii=False)
+                bundles.setdefault(deferred[u], []).append(f'document.getElementById("lazy-{u}").textContent = {content};')
+            else:
+                css.append(style(c, f"sections/{u}.css"))
         if j.exists():
             if u in groups:
                 bundles.setdefault(groups[u], []).append(j.read_text(encoding="utf-8"))

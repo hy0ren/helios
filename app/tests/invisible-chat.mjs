@@ -62,6 +62,9 @@ try {
   assert.doesNotMatch(await onDisk(), /ZEBRA/);
   assert.equal((await vault.list('Chats', () => {})).length, 0);
   assert.equal(index.list('chats').length, 0);
+  const history=await page.evaluate(()=>Helios.call('POST','/api/activity',{q:'ZEBRA'}));
+  assert.equal(history.total,0,'invisible chats leave no Time Machine activity');
+  assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>Helios.call('GET','/api/decisions'))),/ZEBRA/);
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href])), /ZEBRA|"invisible/);
 
   // Stop ends the reply at the brain; closing the window during a reply does too.

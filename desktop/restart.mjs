@@ -15,10 +15,10 @@ export function brain(socket, method, path, body, headers = {}, timeout = 10_000
   });
 }
 
-export async function restartBrain({ socket, ownSocket, timeout = 60000 }) {
+export async function restartBrain({ socket, ownSocket, timeout = 60000, update = false, onAccepted }) {
   const call = async (path, method = 'GET') => {
     if (!ownSocket()) throw Error('The brain is offline. Start it from the repository with npm start.');
-    const { status, json, valid } = await brain(socket, method, path, undefined, method === 'POST' ? { 'x-helios-control': 'restart' } : {}, 2500, 65536)
+    const { status, json, valid } = await brain(socket, method, path, undefined, method === 'POST' ? { 'x-helios-control': update ? 'update-restart' : 'restart' } : {}, 2500, 65536)
       .catch(error => { throw error.message === 'timeout' ? Error('The brain is not responding.') : error; });
     if (status === 404 || status === 503) throw Error('This brain needs a one-time manual restart to enable menu bar restarts.');
     if (status < 200 || status >= 300) throw Error('The brain could not accept the restart.');
@@ -28,6 +28,7 @@ export async function restartBrain({ socket, ownSocket, timeout = 60000 }) {
   const before = await call('/api/health');
   if (typeof before.brainStartedAt !== 'string') throw Error('Could not identify the running brain.');
   await call('/api/restart', 'POST');
+  onAccepted?.();
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     await delay(500);

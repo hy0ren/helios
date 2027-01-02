@@ -9,7 +9,7 @@
   const S = () => H.state.map ||= { data: null, text: '', at: 0, selected: null, focus: null, all: false, query: '', show: { projects: true, people: true, chats: true, unconnected: false }, positions: new Map() };
   const count = (n, word) => n.toLocaleString('en-US') + ' ' + word + (n === 1 ? '' : 's');
   const box = (id, label, on) => `<label class="map-check"><ui-checkbox data-map-show="${id}" aria-label="${label}"${on ? ' default-checked' : ''}><ui-checkbox-indicator aria-hidden="true">${h.icon('check', 's14')}</ui-checkbox-indicator></ui-checkbox>${label}</label>`;
-  const row = (n, act = '') => `<li><button type="button" class="map-note" data-path="${esc(n.path)}"><span>${esc(n.title)}</span><small>${KIND[n.kind]}</small></button>${act}</li>`;
+  const row = (n, act = '') => `<li><button type="button" class="map-note" data-path="${esc(n.path)}"><span>${esc(n.title)}</span><small>${esc(n.record || KIND[n.kind])}</small></button>${act}</li>`;
   const fix = (act, label, n) => h.button(label, { variant: 'ghost', size: 'sm', attrs: `data-map-fix="${act}" data-to="${esc(n.path)}" aria-label="${label}: ${esc(n.title)}"` });
 
   function page() {
@@ -70,9 +70,9 @@
       for (const [from, to] of s.data.hidden || []) if (from === n || to === n) (groups['Hidden by you'] ||= new Set()).add(from === n ? to : from);
       const act = { 'Added by you': ['part', 'Remove'], Mentions: ['hide', 'Not related'], 'Mentioned in': ['hide', 'Not related'], 'Hidden by you': ['show', 'Show again'] };
       const byTitle = set => [...set].map(i => s.data.nodes[i]).sort((a, b) => a.title.localeCompare(b.title) || (a.path < b.path ? -1 : 1));
-      fill($('.map-about'), `<h2 tabindex="-1">${esc(note.title)}</h2><p class="map-kind">${KIND[note.kind]}</p>
+      fill($('.map-about'), `<h2 tabindex="-1">${esc(note.title)}</h2><p class="map-kind">${esc(note.record || KIND[note.kind])}</p>
         <div class="map-acts">${h.button('Open', { size: 'sm', attrs: 'data-map="open"' })}${h.button('Focus', { size: 'sm', attrs: `data-map="focus" aria-pressed="${!!s.focus}"` })}${h.button(s.joining ? 'Cancel' : 'Connect', { size: 'sm', attrs: 'data-map="join"' })}</div><p class="map-hint" role="status" data-map-note>${esc(s.note || '')}</p>` +
-        (Object.entries(groups).filter(([, set]) => set.size).map(([name, set]) => `<h3>${name} <span class="num">(${set.size.toLocaleString('en-US')})</span></h3>${/^Mention/.test(name) ? '<p class="map-hint">Found by name, so it can be wrong.</p>' : ''}<ul class="map-list">${byTitle(set).map(n => row(n, act[name] ? fix(...act[name], n) : '')).join('')}</ul>`).join('')
+        (Object.entries(groups).filter(([, set]) => set.size).map(([name, set]) => `<h3>${name} <span class="num">(${set.size.toLocaleString('en-US')})</span></h3>${/^Mention/.test(name) ? '<p class="map-hint">Found by name, so it can be wrong. Low confidence until you verify the connection.</p>' : ''}<ul class="map-list">${byTitle(set).map(n => row(n, act[name] ? fix(...act[name], n) : '')).join('')}</ul>`).join('')
           || '<p class="map-hint">Nothing connects to this yet.</p>'));
     }
 
@@ -116,7 +116,9 @@
       if (move) { graph.center(chosen()); $('.map-about h2').focus(); }
     }
     function open() {
-      const { path, title, kind, id } = s.data.nodes[chosen()];
+      const { path, title, kind, id, record } = s.data.nodes[chosen()];
+      const route = { Mission:'command/missions?mission=', Decision:'command/timeline?decision=', Meeting:'briefing/meetings?meeting=' }[record];
+      if (route) { location.hash = '/' + route + encodeURIComponent(path.split('/').pop().slice(0,-3)); return; }
       if (!id || !H.data.list(TYPE[kind]).some(r => r.id === id)) return H.readNote({ path, title, snippet: '' });
       if (kind === 'person') H.people.open(id); else H.navigate(TYPE[kind], id);
     }

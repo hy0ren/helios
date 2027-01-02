@@ -40,6 +40,33 @@ test('natural goals form a dated plan persisted as a local note, recoverable aft
   assert.deepEqual(restart.missions,[m]);
 });
 
+test('conversation origin is validated and survives a restart', async t => {
+  const { create, vault, now } = await fixture(t);
+  const origin = { channel: 'dm-hermes', thread: 'm-12345678-1234-1234-1234-123456789abc' };
+  const mission = await create({ origin });
+  assert.deepEqual(mission.origin, origin);
+  assert.deepEqual((await createMissions(vault, undefined, now).list()).missions[0].origin, origin);
+  await assert.rejects(create({ origin: { channel: '../private' } }), /conversation/i);
+  await assert.rejects(create({ origin: { channel: 'dm-hermes', thread: 'bad' } }), /conversation/i);
+});
+
+test('mission budgets survive restart and prevent extra or expired assignments', async t => {
+  const { create, change, vault, now } = await fixture(t);
+  let m = await create({ budget: { maxRuns: 1, deadlineAt: new Date(now() + 86400000).toISOString() } });
+  m = await change(m, 'task', { title: 'First' });
+  m = await change(m, 'task', { title: 'Second' });
+  m = await change(m, 'assign', { task: m.tasks[0].id, agent: 'scout', brief: 'Inspect', confirm: true, at: new Date(now() + 3600000).toISOString() });
+  await assert.rejects(change(m, 'assign', { task: m.tasks[1].id, agent: 'scout', brief: 'Inspect', confirm: true, at: new Date(now() + 3600000).toISOString() }), /budget/i);
+  await assert.rejects(change(m, 'edit', { budget: { maxRuns: 2 } }), /assignment/i);
+  assert.deepEqual((await createMissions(vault, undefined, now).list()).missions[0].budget, m.budget);
+  await assert.rejects(create({ budget: { maxRuns: -1 } }), /budget/i);
+  let cost = await create({ budget: { maxRuns: 1, maxCostUsd: 2 } });
+  cost = await change(cost, 'task', { title: 'Cost limited' });
+  await assert.rejects(change(cost, 'assign', { task:cost.tasks[0].id, agent:'scout', brief:'Inspect', confirm:true, at:new Date(now()+3600000).toISOString() }), /cost/i);
+  const restored = (await createMissions(vault, undefined, now).list()).missions.find(item=>item.id===cost.id);
+  assert.equal(restored.tasks[0].assignments.length, 0);
+});
+
 test('nested milestones gate work, dependencies survive edits and completions require proof', async t => {
   const { create,change }=await fixture(t);
   let m=await create();
@@ -165,4 +192,15 @@ test('only a fresh explicit brief reaches Overnight, never the local plan or aut
   assert.equal(m.tasks[0].assignments[0].jobId,id);
   assert.equal(m.tasks[0].assignments[0].state,'done');
   assert.equal(m.summary.done,0);
+});
+
+test('mission session links require an existing harness conversation', async t => {
+  const {create,change,vault}=await fixture(t);
+  const id='chat-11111111-1111-4111-8111-111111111111';
+  await vault.write('Chats/project.md', {id,type:'harness',sensitivity:'local',source:{kind:'user',ref:id}} as never, 'Project window');
+  let mission=await create();
+  mission=await change(mission,'link',{type:'session',ref:id});
+  assert.ok(mission.links.some(link=>link.type==='session'&&link.ref===id));
+  await assert.rejects(change(mission,'link',{type:'session',ref:'chat-22222222-2222-4222-8222-222222222222'}),/session|reference/i);
+  await assert.rejects(change(mission,'link',{type:'session',ref:'../bad'}),/session|reference/i);
 });

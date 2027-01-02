@@ -18,9 +18,10 @@ type Status = 'active' | 'queued' | 'blocked' | 'completed' | 'failed' | 'cancel
 type Origin = NonNullable<HeliosEvent['execution']>['origin'];
 type Review = 'accepted' | 'reverted';
 type Work = {
+  usage?: NonNullable<HeliosEvent['execution']>['usage']; routeReason?: string;
   id: string; parent?: string; parentAttempt?: number; requestedByJob?: string; requester?: string; title: string; agent: string; agentId: string; tool?: string; model?: string; project?: string;
   origin?: Origin; scope?: string; claims?: string[]; attempt: number; status: Status; created: string; started?: string; updated: string;
-  reason?: string; steps: number; passed: number; failed: number; last: string; paths: Map<string, string>;
+  reason?: string; blockedBy?: string; steps: number; passed: number; failed: number; last: string; paths: Map<string, string>;
   review?: Review; reviewDetail?: string; interrupted?: boolean; queueId?: string; version?: string;
   previous?: { attempt: number; status: Status; steps: number; passed: number; failed: number; ended: string; paths: string[]; review?: Review }[];
 };
@@ -50,7 +51,7 @@ export async function createAgentControl(dir: string, log: EventLog) {
   }
   const listeners = new Set<() => void>(), pending = new Map<string, Work>(), waiting = new Set<string>(), work = new Map<string, Work>();
   let loaded: Promise<void> | undefined, ready = false, recorded: HeliosEvent[] = [];
-  let stop: ((id: string) => Promise<boolean>) | undefined, retry: ((id: string, detail: string) => Promise<boolean>) | undefined;
+  let stop: ((id: string) => Promise<boolean>) | undefined, retry: ((id: string, detail: string, version?: string) => Promise<boolean>) | undefined;
 
   function ingest(e: HeliosEvent) {
     if (e.type === 'job.review' && e.jobId) {
@@ -81,6 +82,8 @@ export async function createAgentControl(dir: string, log: EventLog) {
     row.project = clean(e.proj, 200) ?? row.project;
     row.tool = clean(e.tool, 80) ?? row.tool;
     row.model = clean(e.model, 120) ?? row.model;
+    row.routeReason = clean(ex?.routeReason, 160) ?? row.routeReason;
+    if (ex?.usage) row.usage = ex.usage;
     row.parent = clean(ex?.parent, 80) ?? row.parent;
     row.parentAttempt = ex?.parentAttempt ?? row.parentAttempt;
     row.requestedByJob = clean(ex?.requestedByJob, 80) ?? row.requestedByJob;
@@ -92,6 +95,8 @@ export async function createAgentControl(dir: string, log: EventLog) {
     if (row.origin === 'comms' || /^You are [^\n]+ in Helios Comms/.test(row.title)) row.title = 'Comms request';
     row.updated = e.at;
     row.version = e.id;
+    if (ex?.blockedBy && JOB.test(ex.blockedBy)) row.blockedBy = ex.blockedBy;
+    else if (e.outcome) row.blockedBy = undefined;
     row.interrupted ||= ex?.interrupted === true || e.detail === 'Interrupted when Helios restarted';
     if (e.outcome === 'run') {
       row.reason = e.prog === 'Waiting on limit' ? 'Waiting for the requested model’s usage limit to reset.' :
@@ -198,7 +203,7 @@ export async function createAgentControl(dir: string, log: EventLog) {
     });
     const conflicts = findConflicts(rows.values());
     return { limits: { ...limits }, ceiling: CEILING, warning, counts, total: nodes.length, nodes: formats,
-      conflicts, ranking: ranking(rows.values()), updated: time };
+      conflicts, ranking: ranking(rows.values()).map(({agentId:_,...row})=>row), updated: time };
   }
 
   const canRetry = (row: Work) => (row.status === 'failed' || row.status === 'cancelled' || row.review === 'reverted') &&
@@ -229,7 +234,7 @@ export async function createAgentControl(dir: string, log: EventLog) {
     if (a.action === 'retry' && retry) {
       if (!canRetry(row)) return { error: 'Use the original workflow to continue this job, or check its retry budget.' };
       if (!detail) return { error: 'Describe the remaining work before starting another attempt.' };
-      return await retry(id, detail) ? { ok: true } : { error: 'That job cannot be resumed.' };
+      return await retry(id, detail, row.version) ? { ok: true } : { error: 'This attempt could not resume. Verify the current review, agent and workspace before starting new work.' };
     }
     if (a.action !== 'review' || !terminal(row) || (a.review !== 'accepted' && a.review !== 'reverted') || !detail) {
       return { error: 'Choose a finished job and add independent review evidence.' };
@@ -259,6 +264,17 @@ export async function createAgentControl(dir: string, log: EventLog) {
       pending.set(id, { ...blank(id, now, role, role, 'queued'), origin: 'crew', parent, requester, tool, model, reason: 'Waiting for a crew slot.' });
       return () => pending.delete(id);
     },
+    async recommend(choices: {agent?: string; tool: string; model?: string}[]) {
+      if (!choices.length) return [];
+      await load();
+      const eligible = new Map(choices.filter(c=>c.agent).map(c=>[c.agent,c]));
+      const candidates = [...work.values()].filter(row=>{
+        const choice = eligible.get(row.agentId);
+        return choice && (!row.origin || row.origin==='job') && row.tool===choice.tool && row.model===choice.model;
+      });
+      return ranking(candidates).flatMap(row=> row.rank && row.rank <= 3 && row.kind !== 'general' && row.accepted > row.reverted ?
+        [{agent:row.agentId,kind:row.kind,accepted:row.accepted,reviewed:row.accepted+row.reverted,rank:row.rank}] : []);
+    },
     report, act,
   };
 }
@@ -278,7 +294,7 @@ function findConflicts(rows: Iterable<Work>) {
     const recent = group.sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 200);
     for (const [i, a] of recent.entries()) for (let j = i + 1; j < recent.length && conflicts.length < 40; j++) {
       const b = recent[j];
-      if (a.agentId === b.agentId || a.parent === b.id || b.parent === a.id) continue;
+      if (a.parent === b.id || b.parent === a.id) continue;
       if ((terminal(a) && a.updated < (b.started ?? b.created)) || (terminal(b) && b.updated < (a.started ?? a.created))) continue;
       const paths = [...b.paths.keys(), ...(b.claims ?? [])];
       const path = [...a.paths.keys(), ...(a.claims ?? [])].find(p => paths.some(q => overlappingPath(p, q)));
@@ -289,7 +305,7 @@ function findConflicts(rows: Iterable<Work>) {
 }
 
 function ranking(rows: Iterable<Work>) {
-  type Entry = { agent: string; tool: string; model: string; kind: string; total: number; completed: number; failed: number;
+  type Entry = { agent: string; agentId: string; tool: string; model: string; kind: string; total: number; completed: number; failed: number;
     cancelled: number; accepted: number; reverted: number; runtime: number; retries: number; rank: number | null; score: number };
   const groups = new Map<string, Entry>();
   for (const row of rows) {
@@ -298,7 +314,7 @@ function ranking(rows: Iterable<Work>) {
       const key = JSON.stringify([row.origin === 'crew' ? row.agent : row.agentId, row.tool, model, kind]);
     let r = groups.get(key);
     if (!r) {
-      r = { agent: row.agent, tool: row.tool, model, kind, total: 0, completed: 0, failed: 0, cancelled: 0, accepted: 0,
+      r = { agent: row.agent, agentId: row.agentId, tool: row.tool, model, kind, total: 0, completed: 0, failed: 0, cancelled: 0, accepted: 0,
         reverted: 0, runtime: 0, retries: 0, rank: null, score: 0 };
       groups.set(key, r);
     }

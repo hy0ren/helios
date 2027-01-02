@@ -70,8 +70,8 @@ export async function profile(scopes: string[], scratch: string | null, protecte
  (allow file-read* ${os.map(path => `(subpath ${quote(path)})`).join(' ')} (literal "/"))
  (allow signal (target same-sandbox))
  (allow file-read-metadata ${[...ancestors].map(path => `(literal ${quote(path)})`).join(' ')})
- (allow file-read* ${restrictedExecutable ? '' : 'file-write* '}${locations.map(path => `(subpath ${quote(path)})`).join(' ')})
- ${restrictedExecutable && writable ? `(allow file-write* ${writable.roots.map(path => `(subpath ${quote(path)})`).join(' ')} ${(writable.paths ?? []).map(path => `(literal ${quote(path)})`).join(' ')})` : ''}
+ (allow file-read* ${restrictedExecutable || writable ? '' : 'file-write* '}${locations.map(path => `(subpath ${quote(path)})`).join(' ')})
+ ${writable ? `(allow file-write* ${writable.roots.map(path => `(subpath ${quote(path)})`).join(' ')} ${(writable.paths ?? []).map(path => `(literal ${quote(path)})`).join(' ')})` : ''}
  ${runtime.paths.length ? `(allow file-read* ${runtime.paths.map(path => `(literal ${quote(path)})`).join(' ')})` : ''}
  (allow file-write* (literal "/dev/null"))
  (allow file-read-metadata (subpath "/opt/homebrew/opt") (literal "/opt") (literal "/opt/homebrew") (literal "/opt/homebrew/Cellar"))
@@ -85,7 +85,7 @@ export async function profile(scopes: string[], scratch: string | null, protecte
 // `settled` is false once it was stopped or never started. Callers build the profile and check scopes.
 export function runSandboxed({ args, cwd, env, input, signal, timeoutMs, limit }: {
  args: string[]; cwd: string; env: Record<string, string>; input?: string; signal: AbortSignal; timeoutMs: number; limit: number;
-}): Promise<{ ok: boolean; output: string; settled: boolean }> {
+}): Promise<{ ok: boolean; output: string; settled: boolean; exitCode?: number }> {
  return new Promise(done => {
   let output = '', truncated = false, finished = false, stopped = '';
   let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -108,15 +108,16 @@ export function runSandboxed({ args, cwd, env, input, signal, timeoutMs, limit }
   child.stdout!.on('data', append); child.stderr!.on('data', append);
   child.stdin?.on('error', () => {});
   child.stdin?.end(input);
-  const finish = (ok: boolean, error?: string) => {
+  const finish = (code: number | null, error?: string) => {
    if (finished) return;
    finished = true;
    clearTimeout(timer); signal.removeEventListener('abort', abort);
    if (!stopped && killTimer) clearTimeout(killTimer);
    const suffix = (truncated ? '\n[output truncated]' : '') + (stopped ? '\n' + stopped : '') + (error ? '\n' + error : '');
-   done({ ok: ok && !stopped, output: (output + suffix).slice(0, 30000), settled: !stopped && !error });
+   done({ ok: code === 0 && !stopped, output: (output + suffix).slice(0, 30000), settled: !stopped && !error,
+    ...(!stopped && !error && code !== null ? {exitCode:code} : {}) });
   };
-  child.on('error', error => finish(false, 'Sandbox startup failed: ' + error.message));
-  child.on('close', code => finish(code === 0));
+  child.on('error', error => finish(null, 'Sandbox startup failed: ' + error.message));
+  child.on('close', code => finish(code));
  });
 }

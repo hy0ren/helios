@@ -135,3 +135,19 @@ test('concurrent voice settings changes keep both edits', async t => {
   await Promise.all([speech.saveSettings({ voice: 'am_adam' }), speech.saveSettings({ speed: 1.2 })]);
   assert.deepEqual(await speech.settings(), { voice: 'am_adam', speed: 1.2, wakeWord: false, wakeThreshold: 0.5 });
 });
+
+test('diagnostics probe configured loopback services without sending content or following redirects', async t=>{
+  const seen: string[] = [];
+  const server = createServer((req,res)=>{
+    seen.push(req.method+' '+req.url);
+    res.writeHead(302,{location:'/unexpected'}).end();
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const url = 'http://127.0.0.1:'+(server.address() as {port:number}).port;
+  const speech = createSpeech({vault:{} as Vault,sttUrl:url,ttsUrl:url,ffmpegPath:process.execPath});
+  assert.deepEqual(await speech.diagnostics!(),{input:true,output:true,converter:true});
+  assert.deepEqual(seen,['HEAD /']);
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  assert.deepEqual(await speech.diagnostics!(),{input:false,output:false,converter:true});
+});

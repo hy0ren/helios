@@ -226,6 +226,7 @@ test('the app page is gzipped for browsers that accept it and answers 304 when u
     assert.equal(zipped.headers['vary'], 'accept-encoding');
     assert.equal((await import('node:zlib')).gunzipSync(zipped.body).toString(), page);
     assert.match(String(zipped.headers['content-security-policy']), /default-src 'self'/);
+    assert.equal((await raw({ 'accept-encoding': 'gzip;q=0' })).headers['content-encoding'], undefined);
     const plain = await raw({});
     assert.equal(plain.headers['content-encoding'], undefined);
     assert.equal(plain.body.toString(), page);
@@ -452,4 +453,62 @@ test('an update may restart Helios only when nothing is working, and only the de
   chatting = true; assert.equal(await ready(), false, 'a chat is answering'); chatting = false;
   assert.equal(await ready(), true);
   assert.equal((await fetch(srv.url + '/api/update-readiness', { headers: { cookie: mac.cookie, 'x-helios-session': mac.session } })).status, 403);
+});
+
+test('meeting audio needs a session and consent and only reaches local speech', async t => {
+  const calls: string[] = [];
+  const speech = { async stt(bytes: Buffer) { calls.push(bytes.toString()); return 'Take notes'; } } as Deps['speech'];
+  const {srv,mac,dir} = await setup(undefined,{speech});
+  t.after(async()=>{ await srv.close(); await rm(dir,{recursive:true,force:true}); });
+  const send = (consent: string, token = mac.session, mime = 'audio/wav') => new Promise<[number,string]>((resolve,reject) => {
+    request(new URL('/api/meetings/transcribe',srv.url),{method:'POST',headers:{
+      host:mac.host,origin:mac.origin,cookie:mac.cookie,'x-helios-session':token,'content-type':mime,'recording-consent':consent
+    }},res=>{
+      let text = '';
+      res.on('data',d=>{ text += d; });
+      res.on('end',()=>resolve([res.statusCode!,text]));
+    }).on('error',reject).end('fixture');
+  });
+  assert.ok([401,403].includes((await send('participants','invalid'))[0]));
+  assert.equal((await send(''))[0],403);
+  assert.equal((await send('participants',mac.session,'text/plain'))[0],415);
+  const [status, body] = await send('participants');
+  assert.equal(status,200);
+  assert.deepEqual(JSON.parse(body),{text:'Take notes'});
+  assert.deepEqual(calls,['fixture']);
+});
+
+test('update reservation drains writes and rechecks work before accepting a native restart', async t=>{
+  let restarts=0, active=0, holding=false;
+  const agentControl = { report:async()=>({counts:{active,blocked:0}}) } as unknown as Deps['agentControl'];
+  const {srv,dir,mac}=await setup(undefined,{agentControl,restart:()=>{restarts++;},holdSchedules:on=>{holding=on;}},true);
+  t.after(async()=>{await srv.close();await rm(dir,{recursive:true,force:true});});
+  const send=(marker:string,path='/api/update-readiness',method='POST')=>new Promise<number>((ok,bad)=>{
+    request({socketPath:join(dir,'brain.sock'),path,method,headers:{host:'localhost','x-helios-control':marker}},res=>{
+      res.resume();res.on('end',()=>ok(res.statusCode!));
+    }).on('error',bad).end();
+  });
+  assert.equal(await send('update-restart','/api/restart'),409);
+  assert.equal(await send(''),403);
+  assert.equal(await send('reserve-update'),200);
+  assert.ok(holding);
+  assert.equal(await send('reserve-update'),409);
+  assert.equal(await send('','/api/missions'),503);
+  assert.equal(await send('','/','GET'),503);
+  assert.equal(await send('','/api/health','GET'),200);
+  assert.equal((await fetch(srv.url+'/api/update-readiness',{method:'POST',headers:{
+    origin:srv.url,cookie:mac.cookie,'x-helios-session':mac.session,'x-helios-control':'release-update'}})).status,403);
+  active=1;
+  assert.equal(await send('update-restart','/api/restart'),409);
+  assert.equal(restarts,0);
+  assert.equal(await send('release-update'),200);
+  assert.ok(!holding);
+  assert.equal(await send('','/','GET'),200);
+  assert.equal(await send('reserve-update'),409);
+  assert.ok(!holding);
+  active=0;
+  assert.equal(await send('reserve-update'),200);
+  assert.equal(await send('update-restart','/api/restart'),202);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(restarts,1);
 });

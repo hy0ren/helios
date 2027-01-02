@@ -69,11 +69,14 @@
     es.addEventListener('data', (e) => {
       let type; try { type = JSON.parse(e.data).type; } catch { return; }
       H.emit('source', { type });   /* sections with their own API (Comms) refetch on their type */
-      if (type === 'events' || type === 'notes') queueRefresh(type);
-      else if (TYPES.includes(type)) H.data.load(type, brain);
+      if (TYPES.includes(type)) queueRefresh(type);
     });
   }
-  async function poll() {
+  let healthRequest;
+  function poll() {
+    return healthRequest ||= checkHealth().finally(() => { healthRequest = null; });
+  }
+  async function checkHealth() {
     try { const j = await get('/api/health', AbortSignal.timeout(4000)); healthOk = true; internet = j.internet !== false; H.conn.health = j; H.emit('health', j); }
     catch { healthOk = false; }
     if (es.readyState === EventSource.CLOSED && healthOk) connect();   /* a non-200 answer stops EventSource retrying */
@@ -182,6 +185,14 @@
     TYPES.forEach(t => H.data.replace(t, []));   /* never show a fixture as live data, even if a load fails */
     const booted = () => { if (H.booting) { H.booting = false; if (H.current.section) H.rerender(); } };
     reload().then(booted); setTimeout(booted, 6000);   /* a hung request must not hold the whole app on a skeleton */
-    connect(); poll(); setInterval(poll, 5000);
+    connect(); poll();
+    // Keep the event stream alive, but let background tabs sleep between visits.
+    let timer;
+    function visibility() {
+      clearInterval(timer);
+      if (!document.hidden) { poll(); timer = setInterval(poll, 5000); }
+    }
+    document.addEventListener('visibilitychange', visibility);
+    visibility();
   });
 })();

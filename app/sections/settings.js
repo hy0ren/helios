@@ -166,16 +166,19 @@
     let next;
     try {
       const [report, mac] = await Promise.all([H.call('GET', '/api/releases'), window.heliosDesktop?.releaseInfo?.()]);
-      next = H.releaseChanges(report).length || mac?.canUpdate ? 'Update available' : 'No updates waiting';
+      next = H.releaseChanges(report,mac).length || mac?.canUpdate ? 'Update available' : 'No updates waiting';
     } catch { next = 'Could not check for updates'; }
     updates = next;
     const out = el.querySelector('[data-update-state]');
     if (out && out.textContent !== next) out.textContent = next;
   }
   function aboutRows(hl) {
-    return h.lrow('Releases and updates', (hl.build?.number ? 'Release #'+hl.build.number+'. ' : hl.build ? 'Development after release #'+hl.build.latest+'. ' : '')+'<span data-update-state role="status">'+updates+'</span>',
+    const identity = hl.build?.number ? 'Release #'+hl.build.number : hl.build ? 'Development after release #'+hl.build.latest : 'Check versions on this Mac';
+    return h.lrow('Releases and updates', esc(identity) + '. <span data-update-state role="status">'+updates+'</span>',
       h.button('About Helios',{size:'sm',attrs:'data-set-act="releases"'})) +
       h.lrow('Helios version', '', `<span class="num">${esc(hl.version || 'Unknown')}</span>`) +
+      h.lrow('Build identity', 'Running brain source', esc(hl.build?.source?.slice(0,12) || 'Unknown')) +
+      h.lrow('Source revision', '', esc(hl.build?.revision?.slice(0,12) || 'Unknown')) +
       h.lrow('Running since', '', hl.brainStartedAt ? esc(new Date(hl.brainStartedAt).toLocaleString()) : 'Unknown') +
       h.lrow('Data location', 'Plain files you can open in Obsidian any time.', '~/Helios/Vault');
   }
@@ -201,6 +204,7 @@
     return ['Helios diagnostics',
       line('Helios version', hl.version || 'unknown'),
       line('Release', hl.build?.number || 'development'),
+      line('Build identity', hl.build?.source || 'unknown'),
       line('Source', hl.build?.revision?.slice(0,12) || 'unknown'),
       line('Uncommitted changes', hl.build?.dirty ?? 'unknown'),
       line('UI build', H.build?.components?.ui?.slice(0,12) || 'unknown'),
@@ -401,7 +405,7 @@
       if (e.key !== 'Escape' || !e.target.matches('[data-settings-search]') || !query) return;
       e.preventDefault(); e.stopPropagation(); query = ''; search.value = ''; body.innerHTML = content(key); sync();
     };
-    const click = (e) => {
+    const click = async (e) => {
       if (e.target.closest('[data-settings-close]')) { H.closeSettings(); return; }
       const item = e.target.closest('.set-nav-item, a[href="#/settings/memory"]');
       if (item && query) { query = ''; if (item.getAttribute('href') === '#/settings/' + key) { e.preventDefault(); H.rerender(); } return; }
@@ -431,6 +435,20 @@
       else if (b.dataset.setAct === 'retry') { b.disabled = true; b.textContent = 'Loading…'; loadAll(); }
       else if (b.dataset.setAct === 'releases') { H.closeSettings(); H.navigate('command','about'); }
       else if (b.dataset.setAct === 'diagnostics') copyDiagnostics();
+      else if (b.dataset.setAct === 'probe') {
+        const result = el.querySelector('[data-probe-status]');
+        b.disabled = true;
+        result.textContent = 'Checking local services…';
+        try {
+          const {speech,models} = await H.call('GET','/api/diagnostics/local');
+          const status = ok => ok ? 'reachable' : 'unreachable';
+          result.textContent = [speech ? 'Speech input ' + status(speech.input) + ', output ' + status(speech.output) + '.' : 'Speech unavailable.',
+            speech?.converter ? 'Audio converter available.' : 'Check the ffmpeg installation.',
+            models.loaded + ' of ' + models.total + ' local models loaded, ' + models.unavailable + ' unavailable.',
+            'A connection check does not test audio quality.'].join(' ');
+        } catch { result.textContent = 'Could not check services. Reconnect to the brain and retry.'; }
+        finally { b.disabled = false; }
+      }
       else if (b.dataset.setAct === 'instructions') saveInstructions(b);
       else if (b.dataset.setAct === 'connectors') H.navigate('connectors', 'linked');
       else if (b.dataset.setAct === 'devices-out') confirmSignOutAll();
@@ -468,6 +486,10 @@
     appearance: { title: 'Appearance', body: () =>
       h.group('Display', h.lrow('Theme', 'Choose a palette, or let Auto follow the clock.', themes()) +
         h.lrow('Density', 'Adjust spacing in lists and sections.', seg('density', window.HeliosTheme.densities, window.HeliosTheme.getDensity(), 'Density')) + motionRow()) +
+      h.group('Floating Helios button',
+        h.lrow('Keep button on left', 'Moves aside for controls.', preferenceSwitch('orbLeft','Keep button on left')) +
+        h.lrow('Smaller orb', 'Keeps the same touch target.', preferenceSwitch('orbSmall','Smaller orb')) +
+        h.lrow('Hide floating button', 'The toolbar still opens Helios.', preferenceSwitch('orbHidden','Hide floating button'))) +
       h.group('Diffs and pull requests',
         h.lrow('Colorblind-friendly diff colors', 'Use blue for additions and orange for removals.',
           preferenceSwitch('gitColorblindDiff','Colorblind-friendly diff colors')) +
@@ -508,7 +530,8 @@
     studio: { title: 'Studio', body: () => {
       const hl = S.health, status = hl ? statusRows(hl) : '';
       return (hl ? h.group('About Helios', aboutRows(hl), { actions: h.button('Copy diagnostics', { variant: 'ghost', size: 'sm', attrs: 'data-set-act="diagnostics"' }) }) : h.group('About Helios', offline())) +
-        (status ? h.group('This Mac', status) : '');
+        (status ? h.group('This Mac', status + h.lrow('Speech and local models','<span role="status" data-probe-status>No audio or text is sent.</span>',
+          h.button('Check services',{size:'sm',attrs:'data-set-act="probe"'}))) : '');
     } },
   };
   function view(key) {

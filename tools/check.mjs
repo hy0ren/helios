@@ -36,6 +36,7 @@ if (!fast) {
   }
 }
 check('npm', 'run', 'typecheck');
+check('npm', 'run', 'lint');
 check('npm', 'run', 'build:app');
 check('npm', 'test');
 check('bash', 'app/check.sh', 'app/dist/index.html', '#/command/overview?mock=1');

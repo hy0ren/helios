@@ -5,7 +5,7 @@ import type { MapFixes } from './map-fixes.ts';
 
 export type Reason = 'linked' | 'cited' | 'added' | 'mentions';
 export interface NoteLink { kind: 'linked' | 'cited'; target: string; wiki: boolean }   // as written; resolved in buildMap
-export interface MapNode { path: string; title: string; kind: 'project' | 'person' | 'chat' | 'note'; id?: string }
+export interface MapNode { path: string; title: string; kind: 'project' | 'person' | 'chat' | 'note'; id?: string; record?: 'Event' | 'Mission' | 'Decision' | 'Meeting' }
 export interface MapView { nodes: MapNode[]; links: [from: number, to: number, why: Reason][]; hidden: [number, number][] }   // numbers index into nodes
 
 const KIND = { projects: 'project', people: 'person', chats: 'chat' } as const;

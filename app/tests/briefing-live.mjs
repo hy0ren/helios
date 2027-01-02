@@ -148,6 +148,7 @@ try {
   await page.route('**/api/approvals', route => route.fulfill({ json: [{ id:'pending', by:'Researcher', action:'install', detail:'Library helper' }] }));
   let failDaily = true;
   await page.route('**/api/notes?folder=Briefings/Daily', r => failDaily ? r.fulfill({ status: 503, json: { error: 'Fixture daily unavailable' } }) : r.continue());
+  await page.clock.setFixedTime(new Date(`${fixtureDay(0)}T12:00:00`));
   await page.evaluate(() => Helios.navigate('briefing', 'today'));
   const main = page.locator('#main-scroll');
   await main.getByText(/Fixture daily unavailable/).waitFor();

@@ -166,10 +166,15 @@ export async function harnessHttp(harness:Harness|undefined,path:string,req:Inco
       return json(res,status,{error:message});
     }
   }
-  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|send-next-queued|rewind|context-reset|context|compact|git|pull|folder|files|fork|side-chat|stashes|checkpoints|title|organization|cancel-queued|edit-queued|move-queued|resume-queue|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
+  const route=/^\/api\/harness\/sessions(?:\/(chat-[0-9a-f-]{36})(?:\/(messages|steer|steer-queued|send-next-queued|rewind|context-reset|context|compact|git|pull|folder|files|fork|side-chat|stashes|checkpoints|checks|title|organization|cancel-queued|edit-queued|move-queued|resume-queue|interrupt|events|config|permissions|worktree-setup)(?:\/([^/]+))?)?)?$/.exec(path);
   if(!route)return json(res,404,{error:'Not found'});
   const [,id,action,pid]=route;
   try{
+    if(action==='checks'&&!pid){
+      if(req.method==='GET')return json(res,200,{checks:await harness.projectChecks(id)});
+      if(req.method==='POST')return json(res,202,await harness.startProjectCheck(id,await body(req,8192)));
+      return json(res,405,{error:'Method not allowed'});
+    }
     if(action==='git' && (req.method!=='GET'||pid) && new URL(req.url!,'http://x').searchParams.has('repository'))throw Error('Additional repository review is read-only');
     if(action==='worktree-setup'&&!pid){
       if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});

@@ -1,6 +1,6 @@
 # Design review
 
-This review uses a temporary empty vault and a virtual passkey. It does not inspect personal data. The screenshot sweep covers registered live pages; it is not a substitute for reviewing populated pages, every dialog, or physical devices.
+The page sweep uses a temporary vault and a virtual passkey. Separate feature suites populate records, open dialogs and navigate by keyboard. No personal data is needed.
 
 ## Changes
 
@@ -10,19 +10,38 @@ This review uses a temporary empty vault and a virtual passkey. It does not insp
 - Let Calendar controls and Agent City building controls wrap at narrow widths, and prevent building illustrations from forcing horizontal overflow. Made the main scroll region keyboard reachable, including after closing Settings.
 - Expanded the visual audit to eight viewport sizes and made it close the Helios drawer before capturing smaller viewports. It checks list-density persistence, theme persistence, the sidebar shortcut from the scroll region, horizontal overflow, and automated axe rules on each registered page.
 
+
+- Kept a single Add action when a social circle is empty. Kept About version information aligned with the page heading without another boxed display.
+- Adjusted Apollo's text colors for attention and destructive actions. The former white label on hover blue measured 3.11 to 1 after the shared brightness filter. The new hover color passes 4.5 to 1 in all four palettes.
+- Reduced loading placeholders to three opacity pulses. Shared reduced-motion rules also cover pseudo-elements. Busy controls and voice feedback retain a visible state.
+- The floating button tries the other corner and two higher rows when a control occupies its position. It yields when no tested position fits. Appearance controls let the owner choose the left side or hide it.
+
 ## Evidence
 
-The earlier sweep captured 105 pages at 320, 390, 430, 768, 844 landscape, 1024, 1440 and 1920 pixels in `/tmp/helios-next/before-all` and `/tmp/helios-next/after`. A subsequent fixture run captured 108 pages, including the new About page, under `/tmp/helios-next/current3`. Screenshots are temporary diagnostic artifacts, not a durable image archive. The 320px About page was separately captured with the drawer closed in `/tmp/helios-next/about`; its version details wrap and its update-check button remains visible. Appearance at 390px shows five distinct previews and all density controls without clipping (`/tmp/helios-next/current3/390-settings-appearance.png`).
+The baseline covered 105 live pages. The integrated sweep covered 113 pages
+at each of 320, 390, 430, 768, 844 landscape, 1024, 1440 and 1920 pixels.
+Each width includes three additional palette captures of Recommended.
+The audit checks horizontal overflow, prototype data, accessible names,
+contrast and other axe rules. The six saved pixel references cover the
+Recommended row in Helios, Apollo and Luna at 390 and 1440 pixels.
 
-The earlier sweep found Calendar overflow at 320px, Agent City building overflow at 320px and 844px, and a keyboard focus issue on empty Career pages. The fixes above address those causes. The 320px building and Calendar pages and the 844px building layout need to remain in the regression sweep because their available content width is smaller than the viewport.
+Inspection of phone and desktop contact sheets identified duplicate social
+actions. Earlier runs revealed Calendar and Agent City overflow, missing
+names during timeline initialization, a Career focus issue and low contrast
+on the About action while checking. These cases are covered by the route
+audit and feature tests. The keyboard check waits for the desktop sidebar
+label after the viewport changes from phone width. The favorites test waits
+for the destination page before using the button shared by both pages.
 
-## Limits and follow-up
+The motion review covered the shell, feedback, loaders, voice, calendar,
+weather, chat and working-agent loops. The navigation fixture checks frame
+intervals, transition cleanup and zoom at 125%. The longer soak exercises
+the reduced-motion path that previously kept old canvases alive. See
+[measurements](upgrade/performance.md) and the [review guide](upgrade/verification.md).
 
-- A screenshot set and automated axe scan do not establish accessibility compliance. Screen-reader behavior, browser zoom, all interaction states, real phone and tablet hardware, and populated data need manual review.
-- The sweep captures registered pages, not every menu, dialog, loading state, or combination of theme and density. Theme contrast is sampled on the Connectors recommendation page, not every component. There is no completed comprehensive audit of every animation or measured animation performance.
-- Dashboard layout customization, navigation favorites, command palette, and companion work are tracked separately from this review.
-- This review does not certify the release workflow or real update installation.
+## Limits
 
-## Verification results
-
-The extended sweep completed 108 registered pages at each of eight viewport sizes with the drawer closed on smaller screens. It found no horizontal overflow and one intermittent contrast finding: at 1440px, the About page's update-check button was measured at 4.11:1 while a check was in progress. A separate focused About run passed; the full sweep still exits nonzero and this finding needs investigation. Its record is `/tmp/helios-next/current3/issues.json`. A focused run of Calendar, Career and Agent City at 320px and 844px passed, including keyboard and reduced-motion checks. The `calendar.mjs`, `settings-live.mjs`, `ui-sdk.mjs`, `desktop/companion.test.mjs`, and `desktop/test.mjs` suites passed. The wider project verification belongs to the integration pass.
+The full sweep checks the default palette. Alternate palettes and populated
+states have targeted coverage. Browser fixtures do not certify every
+combination of focus, density, theme, data and device. Review VoiceOver,
+battery use, actual touch targets and voice hardware on the intended devices.

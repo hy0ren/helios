@@ -147,6 +147,9 @@ try {
   const omlxDialog = page.getByRole('dialog', { name: 'Add oMLX model' });
   assert.equal(await omlxDialog.getByLabel('oMLX address').inputValue(), 'http://127.0.0.1:8000');
   await omlxDialog.getByLabel('oMLX address').fill(baseUrl);
+  await page.evaluate(() => Helios.rerender());
+  assert.equal(await omlxDialog.count(), 1, 'a page repaint keeps the oMLX dialog open');
+  assert.equal(await omlxDialog.getByLabel('oMLX address').inputValue(), baseUrl);
   await omlxDialog.getByRole('button', { name: 'Find models' }).click();
   const modelSelect = omlxDialog.getByRole('combobox', { name: 'Model', exact: true });
   await modelSelect.waitFor();

@@ -44,7 +44,7 @@
   --line:#1E2430; --hair:var(--line); --line-2:#2C3445; --tick:#3F4A5E; --tick-hi:#6D7A90;
   --ink:#F5F7FA; --ink-2:#B2BDCB; --ink-3:#909DB0;
   --ember:#FF8A1F; --ember-hi:#FFB15C; --ember-wash:rgba(255,138,31,.12); --ember-line:rgba(255,138,31,.36);
-  --arc:#2F71E4; --arc-hi:#74A8FF; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.16);
+  --arc:#2F71E4; --arc-press:#2157BA; --arc-hi:#74A8FF; --arc-ink:#FFFFFF; --arc-wash:rgba(47,113,228,.16);
   --go:#3DDC97; --stop:#FF5C5C;
   --r-sharp:2px; --r-ctl:6px; --r-display:2px; --r-group:10px; --r-float:12px; --r-pill:999px;  /* corners by role: DESIGN.md 1 */
   --ui:'Barlow',system-ui,-apple-system,sans-serif; --num:'Barlow Semi Condensed','Barlow',system-ui,sans-serif;
@@ -355,7 +355,7 @@ html.electron .lights{visibility:hidden}  /* native traffic lights sit here */
 .btn.sm{height:24px;padding:0 8px;font-size:var(--t-xs)}
 .btn.lg{height:32px;padding:0 14px;font-size:var(--t-md)}
 .btn-primary{background:var(--arc);border-color:var(--arc);color:var(--arc-ink)}
-.btn-primary:hover{background:#4281EE;border-color:#4281EE;color:#FFFFFF}
+.btn-primary:hover{background:var(--arc-press);border-color:var(--arc-press);color:var(--arc-ink)}
 .btn-arc{background:var(--arc-wash);color:var(--arc-hi)}  /* "ask Helios" actions */
 .btn-arc:hover{background:color-mix(in srgb,var(--arc) 24%,transparent)}
 .btn-ghost,.btn-icon{border-color:transparent;background:transparent;color:var(--ink-2)}

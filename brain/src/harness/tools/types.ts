@@ -7,9 +7,10 @@ export interface ToolContext extends ScopeContext {
  beforeIO?: () => void | Promise<void>;
  // The running turn (set by the dispatcher, never by a model): the task tool starts subagents from it.
  harness?: unknown;
+ readOnlyCheckout?: true;
 }
 export type ToolFileChange = {path:string;diff?:string;status?:'A'|'D';observed?:true|'provider'|'provider-worktree'};
-export interface ToolResult { ok: boolean; output: string; diff?: string; changes?: ToolFileChange[]; touched?: string[]; sensitivity?: Sensitivity; sources?: unknown[]; session?: string }
+export interface ToolResult { ok: boolean; output: string; exitCode?: number; diff?: string; changes?: ToolFileChange[]; touched?: string[]; sensitivity?: Sensitivity; sources?: unknown[]; session?: string }
 export interface Tool {
  name: string; description: string; schema: Record<string, unknown>; risk: 'read' | 'write' | 'exec';
  // An outward MCP tool (send, publish, install): it asks Daniel in Helios itself, so the dispatcher doesn't ask in the terminal.

@@ -1,6 +1,6 @@
 /* Main-window and phone voice share one capture and playback queue. */
 (function () {
-  const H = Helios;
+  const H = globalThis.Helios;
   let generation = 0, stream, recorder, context, input, meter, playbackMeter, timer, abort, sources = [], tail = 0, ended = false;
   let lastSpeech = 0, speechSince = 0, started = 0, chunks = [], message = '', holding = false;
   let turn, pointer, reading, micLevel = 0, heardNothing = false, thought = '';   /* thought: the reasoning so far this turn; the overlay shows its last line */

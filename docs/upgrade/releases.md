@@ -1,6 +1,6 @@
 # Helios releases and local updates
 
-Helios 1.0.0, release #1, records the pre-upgrade checkout at 43a6515. This is a historical baseline. The working tree targets 1.1.0. It stays a development build until Daniel explicitly promotes it.
+Helios 1.0.0, release #1, records the pre-upgrade checkout at 43a6515. This is a historical baseline. The working tree targets 1.2.0. It stays a development build until Daniel explicitly promotes it.
 
 ## Check versions
 

@@ -15,7 +15,7 @@
     mount(el) {
       const status = el.querySelector('[data-night-status]'), root = el.querySelector('[data-meet-body]'), id = H.query.meeting;
       if (!H.live) { status.textContent = 'Connect to the brain to prepare meetings.'; return; }
-      let data, missions = [], proposal = null, gone = false, dirty = false;
+      let stopAudio, data, missions = [], proposal = null, gone = false, dirty = false;
       const say = text => { if (!gone) status.textContent = text; };
       const today = () => new Date().toLocaleDateString('en-CA');
 
@@ -51,9 +51,10 @@
           list('Related notes', b.notes.map((n, i) => h.lrow(esc(n.title), esc(n.path), button('note', 'Read', { attrs: ` data-i="${i}" aria-label="Read ${esc(n.title)}"` })))) +
           ([b.people, b.decisions, b.open, b.before, b.notes].some(x => x.length) ? '' : '<p class="set-empty">Nothing in your records mentions this meeting yet.</p>') +
           `<form class="night-form"><label>Agenda<textarea class="input" name="agenda" maxlength="10000" rows="5">${esc(m.agenda)}</textarea></label>
-            <label>Notes<textarea class="input" name="notes" maxlength="50000" rows="10" placeholder="Decision: …&#10;Action: … by 2027-01-08">${esc(m.notes)}</textarea></label>
+            <div data-mic></div><label>Notes<textarea class="input" name="notes" maxlength="50000" rows="10" placeholder="Decision: …&#10;Action: … by 2027-01-08">${esc(m.notes)}</textarea></label>
             <div class="night-patch"><button class="btn btn-primary" type="submit">Save</button>${button('remove', 'Move to trash')}</div></form><div data-meet-outcomes></div>`;
         const form = root.querySelector('form');
+        stopAudio = H.meetingAudio(form.querySelector('[data-mic]'), form.elements.notes);
         form.oninput = () => { dirty = true; };
         form.onsubmit = e => { e.preventDefault(); void save(); };
         root.onclick = e => { const x = e.target.closest('[data-meet]'); if (x && !x.disabled) void act(x); };
@@ -101,7 +102,7 @@
       })();
       const warn = e => { if (dirty) e.preventDefault(); };
       addEventListener('beforeunload', warn);
-      return () => { if (dirty) void save(); gone = true; removeEventListener('beforeunload', warn); };
+      return () => { stopAudio?.(); if (dirty) void save(); gone = true; removeEventListener('beforeunload', warn); };
     }
   } });
 })();

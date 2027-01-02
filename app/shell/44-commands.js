@@ -67,6 +67,7 @@
   };
   add('palette','Command palette','Navigation',() => H.search.open('> '),{key: mod === 'Meta' ? 'Shift+Meta+KeyP' : 'Control+Shift+KeyP'});
   add('search','Search Helios','Navigation',() => H.search.open(),{key: mod+'+KeyK'});
+  add('continuity','Continue on another device','Navigation',() => H.continuity.open(),{when:()=>H.live && !!H.continuity});
   add('settings','Open Settings','Navigation',() => H.openSettings(),{key: mod+'+Comma'});
   add('back','Go back','Navigation',click('tb-back'),{key: mod+'+BracketLeft'});
   add('forward','Go forward','Navigation',click('tb-fwd'),{key: mod+'+BracketRight'});

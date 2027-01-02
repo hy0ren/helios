@@ -17,11 +17,12 @@ export const bashTool = tool('bash', 'exec', {
  try {
   const scopes = await roots(ctx);
   const protectedPaths = await protectedRoots(ctx);
-  const config = await profile(scopes, scratch, protectedPaths, undefined, await protection(ctx));
+  const config = await profile(scopes, scratch, protectedPaths, undefined, await protection(ctx), undefined,
+   ctx.readOnlyCheckout ? {roots:[scratch]} : undefined);
   const uploads = (ctx.harness as HarnessContext | undefined)?.prepareProjectUploads;
   const uploadDir = join(scratch, 'project-uploads');
   await uploads?.(uploadDir);
-  const {writes,commit,observe} = await validateCommand(input.command, ctx, true);
+  const {writes,commit,observe} = await validateCommand(input.command, ctx, !ctx.readOnlyCheckout);
   const changesAfter = writes.size ? await shellChanges(writes, scopes, {...ctx,protectedPaths}) : undefined;
   const commitAfter = commit ? await captureShellCommit({...ctx,cwd:commit.repository,dirs:[],protectedPaths},ctx.signal,commit.operation).catch(()=>undefined) : undefined;
   const observations = observe ? await Promise.all(scopes.slice(0,4).map(async cwd=>({

@@ -82,6 +82,6 @@
 
 @media(prefers-reduced-motion:reduce){
   :root{--motion-fast:0ms;--motion-ui:0ms;--motion-panel:0ms}
-  *,*::before,*::after{animation-delay:0s!important;transition-delay:0s!important}
+  *,*::before,*::after{animation-delay:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-delay:0s!important;transition-duration:0s!important}
   .btn:active:not(:disabled){transform:none}
 }

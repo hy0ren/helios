@@ -112,6 +112,9 @@ test('sensitivityFor: own, override, default, fallback', async () => {
   assert.equal(await v.sensitivityFor('Pillars/Financial/x.md'), 'local');
   assert.equal(await v.sensitivityFor('Calendar/2026/x.md'), 'summary');
   assert.equal(await v.sensitivityFor('Other/x.md'), 'cloud');
+  for (const dir of ['Missions','Meetings','Scenarios','Intelligence','Decisions','Monitoring','Continuity']) {
+    assert.equal(await v.sensitivityFor('System/'+dir+'/x.md'),'local',dir);
+  }
   await mkdir(join(v.root, 'System'), { recursive: true });
   await writeFile(join(v.root, 'System/Sensitivity.md'), `---\nid: s\ntype: s\nfolders:\n  Calendar: local\n  Projects/Secret: local\n---\n`);
   assert.equal(await v.sensitivityFor('Calendar/x.md'), 'local');

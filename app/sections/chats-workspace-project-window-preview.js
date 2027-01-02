@@ -3,7 +3,7 @@
   'use strict';
   const H = window.Helios, wsp = H?._wsp;
   if (!H || !H.workspace || !wsp) return;
-  const { esc, el, findBar, refresh } = wsp;
+  const { esc, el, findBar } = wsp;
   const recordingType = ['video/webm;codecs=vp8','video/webm'].find(type=>globalThis.MediaRecorder?.isTypeSupported(type));
   const maxRecordingMs = 30_000, maxRecordingBytes = 8 * 1024 * 1024;
 

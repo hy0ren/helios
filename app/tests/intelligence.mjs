@@ -21,6 +21,9 @@ const day = new Date(); day.setDate(day.getDate() + 1); const tomorrow = [day.ge
 await mkdir(join(work, 'vault/Helios/Calendar'), { recursive: true });
 for (const [id, title, s, e] of [['ev-lab', 'Lab review', 840, 900], ['ev-dentist', 'Dentist', 870, 930]]) await writeFile(join(work, 'vault/Helios/Calendar', id + '.md'),
   `---\nid: ${id}\ntype: event\ndate: ${tomorrow}\ntitle: ${title}\ncal: work\ns: ${s}\ne: ${e}\nallDay: false\ncreated: "2026-10-24T09:00:00Z"\nupdated: "2026-10-24T09:00:00Z"\nsource: {kind: user, ref: fixture}\nsensitivity: local\n---\n`);
+const weeklyStart = new Date(day); weeklyStart.setDate(weeklyStart.getDate() - 28);
+const weeklyDate = [weeklyStart.getFullYear(), weeklyStart.getMonth() + 1, weeklyStart.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+await writeFile(join(work, 'vault/Helios/Calendar/weekly.md'), `---\nid: weekly\ntype: event\ndate: ${weeklyDate}\ntitle: Weekly planning\ncal: personal\ns: 600\ne: 660\nallDay: false\nrepeat: weekly\nsource: {kind: user, ref: fixture}\nsensitivity: local\n---\n`);
 const brain = spawn(process.execPath, [join(repo, 'brain/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
@@ -48,6 +51,9 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.evaluate(() => { delete document.documentElement.dataset.theme; });
   }
 
+  await call('POST', '/api/projects', {name:'Attention fixture'});
+  await page.waitForFunction(() => Helios.call('GET','/api/projects').then(rows => rows.some(p => p.name === 'Attention fixture')));
+
   // Alerts: a real overlap, snoozed, brought back and dismissed; the rules are kept.
   await go('briefing', 'alerts');
   const alert = main.getByRole('article', { name: 'Lab review and Dentist overlap tomorrow' }), status = main.locator('.alert-work [data-night-status]');
@@ -55,12 +61,41 @@ try {
   await alert.getByRole('button', { name: 'Snooze a day' }).press('Enter'); await status.getByText('Alert snoozed.').waitFor(); assert.equal(await alert.count(), 0);
   await main.getByText('Earlier alerts (1)').click(); await main.getByRole('button', { name: /^Bring back/ }).press('Enter'); await alert.waitFor();
   await main.getByText('Choose what to watch').click();
+  const routine = main.getByRole('switch', { name: 'Recurring calendar preparation' });
+  assert.equal(await routine.getAttribute('aria-checked'), 'false');
+  await routine.press('Space'); await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => a.settings.kinds.routine));
+  const prep = main.getByRole('article', {name: 'Prepare for Weekly planning tomorrow'});
+  await prep.getByText(/does not confirm attendance/).waitFor();
+  assert.equal(await prep.getByRole('link', {name: /Open:/}).getAttribute('href'), '#/briefing/calendar');
+  await routine.press('Space'); await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => !a.settings.kinds.routine));
+  assert.equal(await main.getByRole('switch', { name: 'Failed watch checks' }).getAttribute('aria-checked'), 'true');
   const overlaps = main.getByRole('switch', { name: 'Overlapping events' }); await overlaps.press('Space'); await alert.waitFor({ state: 'detached' });
   assert.equal((await call('GET', '/api/attention')).settings.kinds.conflict, false); await overlaps.press('Space'); await alert.waitFor();
+  const projectChoice = main.getByRole('checkbox', {name:'Attention fixture'});
+  await projectChoice.uncheck(); await page.waitForFunction(() => Helios.call('GET','/api/attention').then(a => Array.isArray(a.settings.projectIds) && !a.settings.projectIds.includes('p-attention-fixture')));
+  await main.getByRole('button',{name:'Watch all projects'}).click(); await page.waitForFunction(() => Helios.call('GET','/api/attention').then(a => a.settings.projectIds === null));
+  assert.equal(await projectChoice.isChecked(),true);
+  await main.getByText('Notification rules').click();
+  const jobRules = main.getByRole('group',{name:'Failed agent jobs'});
+  await jobRules.getByLabel('Priority').selectOption('all');
+  await page.waitForFunction(() => Helios.call('GET','/api/attention').then(a => a.settings.notificationRules.job.priority === 'all'));
+  await jobRules.getByLabel('Cooldown in hours').fill('12'); await jobRules.getByLabel('Cooldown in hours').press('Tab');
+  await page.waitForFunction(() => Helios.call('GET','/api/attention').then(a => a.settings.notificationRules.job.cooldownHours === 12));
+  await main.getByText('Notification rules').click();
+  const conflictsDays = main.getByRole('spinbutton',{name:'Days to check for conflicts'}); await conflictsDays.fill('5'); await conflictsDays.press('Tab');
+  await page.waitForFunction(() => Helios.call('GET','/api/attention').then(a => a.settings.conflictDays === 5));
+  const services = main.getByRole('switch', { name: 'Failed scheduled services' });
+  assert.equal(await services.getAttribute('aria-checked'), 'false');
+  await services.press('Space'); await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => a.settings.kinds.service));
+  const backupHours = main.getByRole('spinbutton', {name:'Hours since a successful backup'});
+  await backupHours.fill('12'); await backupHours.press('Tab');
+  await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => a.settings.backupHours === 12));
   const days = main.getByRole('spinbutton', { name: 'Days before a deadline' }); await days.fill('5'); await days.press('Tab');
   await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => a.settings.deadlineDays === 5));
   await main.getByRole('combobox', { name: 'Quiet from' }).selectOption('21'); await page.waitForFunction(() => Helios.call('GET', '/api/attention').then(a => a.settings.quietFrom === 21));
+  await main.getByText('Notification rules').click();
   await sweep('.alert-work', 'alerts');
+  await main.getByText('Notification rules').click();
   await alert.getByRole('button', { name: 'Dismiss' }).click(); await status.getByText('Alert dismissed.').waitFor(); await main.getByText('Nothing needs you right now.').waitFor();
 
   // Memory: an end date, a repeat, a switch that stops one being used, and "Still right".
@@ -80,6 +115,8 @@ try {
   await call('POST', '/api/missions', { action: 'decision', id: plan.id, revision: plan.revision, text: 'Use Postgres', reason: 'Backups are simpler' });
   const search = page.locator('.global-search'), results = search.getByRole('option');
   await page.evaluate(() => Helios.search.open('why did I choose postgres')); await results.filter({ hasText: 'Use Postgres' }).getByText(/Backups are simpler .* Matched decision/).waitFor();
+  await search.getByLabel('Search everything or type a command').fill('Show decisions about databases');
+  await results.filter({hasText:'Use Postgres'}).getByText(/Related concept in decision/).waitFor();
   await search.getByLabel('Search everything or type a command').fill('store'); await results.filter({ hasText: 'Matched title' }).first().waitFor();
   await search.getByLabel('Show').selectOption('Decisions'); await page.waitForFunction(() => [...document.querySelectorAll('.global-search [role=option] .search-type')].every(n => n.textContent === 'Decision'));
   await search.getByLabel('Changed').selectOption('Past week'); await results.filter({ hasText: 'Use Postgres' }).waitFor();
@@ -114,7 +151,19 @@ try {
   // Today: the brain's note is fixture text; what changed counts real work, and "Mark as seen" starts it again.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route('**/api/notes?folder=Briefings/Daily', route => route.fulfill({ json: [{ id: 'briefing-x', path: 'Briefings/Daily/x.md', date: new Date().toLocaleDateString('en-CA'), headline: 'A quiet day', body: 'Nothing urgent.' }] }));
+  await page.route('**/api/briefing/commitments', route => route.fulfill({json:{items:[{title:'Undated fixture',due:'',source:'Fixture',path:'Fixture.md'},{title:'Overdue fixture',due:'2000-01-01',source:'Fixture',path:'Fixture.md'}],unavailable:[]}}));
   await go('briefing', 'today'); const changes = main.locator('#briefing-changes');
+  // The live priorities label follows the local clock across the three briefing periods.
+  await main.locator('#briefing-priorities').getByText('Overdue fixture').waitFor();
+  const ordered = await main.locator('#briefing-priorities').innerText();
+  assert(ordered.indexOf('Overdue fixture') < ordered.indexOf('Undated fixture'), 'overdue work precedes undated work');
+  await page.evaluate(() => { window.RealDate = Date; });
+  for (const [hour, label] of [[9, 'Priorities'], [14, 'This afternoon'], [19, 'Tonight and tomorrow']]) {
+    await page.evaluate(hour => { const Original = window.RealDate; const fixed = new Original(); fixed.setHours(hour, 0, 0, 0); window.Date = class extends Original { constructor(...args) { super(...(args.length ? args : [fixed.getTime()])); } static now() { return fixed.getTime(); } }; Helios.rerender(); }, hour);
+    await main.locator('#briefing-priorities').getByText(label, {exact:true}).waitFor();
+  }
+  await page.evaluate(() => { window.Date = window.RealDate; delete window.RealDate; });
+
   await changes.getByText('Use Postgres — Backups are simpler').waitFor(); await changes.getByText(/1 decision.*in the past day\./).waitFor();
   await changes.getByRole('button', { name: 'Mark as seen' }).click(); await changes.getByText('Nothing new.').waitFor();
   await main.getByText('Choose sections').click(); await main.getByLabel('Markets', { exact: true }).uncheck();
@@ -124,8 +173,9 @@ try {
   assert.deepEqual(await page.evaluate(() => axe.run('#briefing-changes, .br-sections', { runOnly: ['wcag2a', 'wcag2aa'] }).then(r => r.violations.map(v => v.id))), []);
 
   // Timeline: only this mission, compared with the time before.
-  await go('command', 'timeline'); const mission = main.locator('.history-view [name=mission]'); await mission.locator('option', { hasText: 'Launch the store' }).waitFor({ state: 'attached' });
-  await mission.selectOption({ label: 'Launch the store' }); await main.getByLabel('Since').fill(`${new Date(Date.now() - 864e5).toLocaleDateString('en-CA')}T00:00`); await main.getByRole('button', { name: 'Search', exact: true }).click();
+  await go('command', 'timeline'); await main.locator('ui-select[name=mission] ui-select-item', { hasText: 'Launch the store' }).waitFor({ state: 'attached' });
+  await main.getByRole('combobox', { name: 'Mission', exact: true }).click();
+  await main.getByRole('option', { name: 'Launch the store', exact: true }).click(); await main.getByLabel('Since').fill(`${new Date(Date.now() - 864e5).toLocaleDateString('en-CA')}T00:00`); await main.getByRole('button', { name: 'Search', exact: true }).click();
   await main.getByText(/decision 1 \(was 0\)/).waitFor(); await main.getByText('Showing 2 of 2 events.').waitFor();
   await sweep('.history-view', 'timeline');
 

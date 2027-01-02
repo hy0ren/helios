@@ -292,3 +292,17 @@ test('a job added with no catch-up waits for its next time', async t => {
   scheduler.add({ id: 'new', when: 'daily 05:30', catchUp: false, run: async () => { runs++; } });
   await scheduler.idle(); assert.equal(runs, 0); assert.equal(scheduler.nextRun('new'), new Date(2026, 9, 28, 5, 30).toISOString());
 });
+
+test('holding schedules for an update defers a due job without losing or repeating it', async t=>{
+  const {scheduler,clock}=await fixture(t);
+  let runs=0;
+  scheduler.add({id:'held',when:'daily 05:30',run:async()=>{runs++;}});
+  scheduler.start(); await scheduler.idle();
+  scheduler.hold(true);
+  await clock.advance(31*60000,scheduler);
+  assert.equal(runs,0);
+  scheduler.hold(false); await scheduler.idle();
+  assert.equal(runs,1);
+  await clock.advance(60000,scheduler);
+  assert.equal(runs,1);
+});

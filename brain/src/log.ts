@@ -28,6 +28,8 @@ export interface HeliosEvent {
     started?: true; attempt?: number; interrupted?: true;
     passed?: number; failed?: number;
     toolSteps?: number;
+    usage?: { input:number; output:number; costUsd?:number };
+    routeReason?: string;
     limit?: 'runtime' | 'steps' | 'repeats';
   };
 }

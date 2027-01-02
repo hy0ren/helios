@@ -128,6 +128,8 @@ export class Index {
     return { text: this.#db.prepare('INSERT INTO notes_fts(path,title,body) VALUES (?,?,?)'), link: this.#db.prepare('INSERT INTO note_links VALUES (?,?,?,?)') };
   }
   #insertNote(note: Note, insert: { text: StatementSync; link: StatementSync }): void {
+    // Only the memory service knows whether an entry is paused, expired or scoped to a project.
+    if (/^system\/memory\//i.test(note.path)) return;
     insert.text.run(note.path, noteTitle(note), note.body);
     for (const l of linksIn(note)) insert.link.run(note.path, l.kind, l.target, Number(l.wiki));
   }

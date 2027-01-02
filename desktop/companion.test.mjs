@@ -51,6 +51,16 @@ try{
  await companion.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true})));
  await companion.locator('#launcher').waitFor({state:'visible'});
  assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.expanded()),false);
+ await app.evaluate(()=>globalThis.__heliosCompanion.configure({position:'bottom-right',size:'large'}));
+ const bounds=await app.evaluate(({screen})=>({window:globalThis.__heliosCompanion.window.getBounds(),area:screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea}));
+ assert.equal(bounds.window.width,60);assert.equal(bounds.window.height,60);
+ assert.equal(bounds.window.x,bounds.area.x+bounds.area.width-64);assert.equal(bounds.window.y,bounds.area.y+bounds.area.height-64);
+ await app.evaluate(()=>globalThis.__heliosCompanion.configure({enabled:false}));
+ assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.window.isVisible()),false);
+ assert.deepEqual(JSON.parse(await readFile(join(work,'ud','companion-preferences.json'),'utf8')),{enabled:false,position:'bottom-right',size:'large'});
+ await app.evaluate(()=>globalThis.__heliosCompanion.configure({enabled:true,position:'top',size:'medium'}));
+ assert.equal(await app.evaluate(()=>globalThis.__heliosCompanion.window.isVisible()),true);
+ assert.match(await companion.locator('#launcher').getAttribute('aria-label'),/Ask Helios/);
  if(process.platform==='darwin')assert.equal(await app.evaluate(({app})=>app.dock.isVisible()),false,'Collapsing the companion keeps the test app out of the Dock');
  await app.evaluate(()=>globalThis.__heliosCompanion.open());await companion.locator('#message').waitFor({state:'visible'});assert.equal(await companion.locator('#message').inputValue(),'Unsaved draft');
  // Native capabilities remain inaccessible to child frames, including same-origin frames.
@@ -97,6 +107,7 @@ try{
  // A microphone failure is displayed without invoking a real device/permission prompt.
  await companion.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw Error('Fixture microphone denied');};});
  await companion.locator('#mic').click();await companion.getByRole('status').filter({hasText:'Fixture microphone denied'}).waitFor();
+ assert.equal(await companion.locator('body').getAttribute('data-state'),'error');
  assert.equal(await companion.locator('#mic').getAttribute('aria-pressed'),'false');
  assert.equal(await companion.locator('#mic').isDisabled(),false);
 

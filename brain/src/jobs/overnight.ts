@@ -6,11 +6,14 @@ import { createQueue } from '../queue.ts';
 import type { JobEnd, Runner } from './runner.ts';
 import type { Agents } from '../agents.ts';
 import type { Teams } from '../harness/teams.ts';
+import { selectedModel } from './launch.ts';
 import type { TeamRuns } from './team-run.ts';
 
-type Choice = { agent?:string; team?:string; label:string; tool:string; fingerprint:string };
+type Choice = { agent?:string; team?:string; label:string; tool:string; model?:string; fingerprint:string };
+type Review = {agent:string;kind:string;accepted:number;reviewed:number;rank:number};
+type Recommend = (choices:Pick<Choice,'agent'|'tool'|'model'>[]) => Promise<Review[]>;
 type Item = Choice & {
-  id:string; task:string; project?:string; at:string; updatedAt:string;
+  id:string; task:string; deadlineAt?:string; project?:string; at:string; updatedAt:string;
   state:'queued'|'running'|'starting'|'done'|'failed'|'cancelled';
   jobId?:string; result?:string; detail?:string; reviewed?:boolean; linked?:true; hidden?:true;
 };
@@ -21,6 +24,7 @@ const fingerprint = (value:unknown) => createHash('sha256').update(JSON.stringif
 
 export async function overnightQueue(d:{
   dataDir:string; now:()=>number; choices:()=>Promise<Choice[]>;
+  recommend?:Recommend;
   start:(item:Item)=>Promise<string>; cancel:(jobId:string)=>Promise<boolean>;
 }) {
   const path = join(d.dataDir,'overnight.json');
@@ -51,8 +55,14 @@ export async function overnightQueue(d:{
   return {
     list,
     linked:()=>items.filter(i=>i.linked).map(publicItem),
-    choices:async()=> (await d.choices()).map(publicChoice),
-    add:(input:unknown, link?:{id:string})=>serial(async()=>{
+    choices:async()=> {
+      const choices = (await d.choices()).map(publicChoice);
+      const recommendations = await d.recommend?.(choices).catch(()=>[]) ?? [];
+      return choices.map(choice => ({...choice,...(choice.agent && recommendations.length ? {
+        recommendations: recommendations.filter(row=>row.agent===choice.agent).map(({agent:_,...review})=>review)
+      } : {})}));
+    },
+    add:(input:unknown, link?:{id:string;deadlineAt?:string;maxCostUsd?:number})=>serial(async()=>{
       if (!input || typeof input!=='object' || Array.isArray(input) ||
           Object.keys(input).some(k=>!['at','task','agent','team','project'].includes(k))) throw Error('Invalid overnight task');
       const { at, task, agent, team, project } = input as Record<string,unknown>;
@@ -60,11 +70,14 @@ export async function overnightQueue(d:{
           Date.parse(at)<=d.now()||Date.parse(at)>d.now()+31*86400000) throw Error('Give a task and a future time within 31 days');
       if (team!==undefined ? typeof project!=='string'||!project.startsWith('/')||project.length>4096||/[\r\n\0]/.test(project) : project!==undefined)
         throw Error('A team needs an absolute project folder');
+      if (link?.maxCostUsd!==undefined) throw Error('Cannot enforce a cost limit for this provider');
+      if (link?.deadlineAt!==undefined && (!Number.isFinite(Date.parse(link.deadlineAt)) || Date.parse(link.deadlineAt)<=Date.parse(at)))
+        throw Error('Schedule the task before its deadline');
       const choice = (await d.choices()).find(c=>c.agent===agent&&c.team===team);
       if (!choice) throw Error('Choose an available agent or team');
       if (link && (!/^[0-9a-f-]{36}$/.test(link.id)||items.some(i=>i.id===link.id))) throw Error('Assignment already exists');
       if (items.filter(active).length>=12) throw Error('Twelve tasks are already scheduled or running');
-      const item:Item = { ...choice, id:link?.id??randomUUID(), ...(link ? {linked:true} : {}), task:task.trim(), at:new Date(at).toISOString(), updatedAt:stamp(),
+      const item:Item = { ...choice, id:link?.id??randomUUID(), ...(link ? {linked:true,deadlineAt:link.deadlineAt} : {}), task:task.trim(), at:new Date(at).toISOString(), updatedAt:stamp(),
         ...(typeof project==='string'?{project}:{}),state:'queued' };
       await save([item,...items]);
       return publicItem(item);
@@ -83,6 +96,11 @@ export async function overnightQueue(d:{
       else throw Error('This task has changed. Refresh to continue.');
     }),
     tick:()=>serial(async()=>{
+      for (const item of items) {
+        if (!active(item) || !item.deadlineAt || Date.parse(item.deadlineAt)>d.now()) continue;
+        if (item.jobId && !await d.cancel(item.jobId)) continue;
+        await update(item.id,{state:'cancelled',detail:'Mission deadline reached.'});
+      }
       const due=items.filter(i=>i.state==='queued'&&Date.parse(i.at)<=d.now()).sort((a,b)=>a.at.localeCompare(b.at));
       for (const item of due) {
         if (items.filter(i=>i.state==='running').length>=2) break;
@@ -94,6 +112,9 @@ export async function overnightQueue(d:{
         try {
           const same=(await d.choices()).some(c=>c.agent===item.agent&&c.team===item.team&&c.fingerprint===item.fingerprint);
           if (!same) { await update(item.id,{state:'failed',detail:'Assignment changed or paused. Review before scheduling again.'}); continue; }
+          if (item.deadlineAt && Date.parse(item.deadlineAt)<=d.now()) {
+            await update(item.id,{state:'cancelled',detail:'Mission deadline reached.'}); continue;
+          }
           jobId=await d.start(item);
         } catch {
           await update(item.id,{state:'failed',detail:'Could not start. Check the assignment, folder and Jobs.'}); continue;
@@ -123,11 +144,14 @@ export async function overnightQueue(d:{
 }
 export type Overnight = Awaited<ReturnType<typeof overnightQueue>>;
 
-export async function createOvernight(dataDir:string, runner:Runner, agents:Agents, teams:Teams, teamRuns?:TeamRuns) {
-  const queue = await overnightQueue({ dataDir, now:Date.now, cancel:runner.cancelJob,
+export async function createOvernight(dataDir:string, runner:Runner, agents:Agents, teams:Teams, teamRuns?:TeamRuns, control?:{recommend:Recommend}) {
+  const queue = await overnightQueue({ dataDir, now:Date.now, cancel:runner.cancelJob, recommend:control?.recommend,
     async choices() {
       await agents.load();
-      const choices:Choice[] = agents.list().filter(a=>!a.paused).map(a=>({agent:a.id,label:a.n,tool:a.tool,fingerprint:fingerprint(a)}));
+      const choices:Choice[] = agents.list().filter(a=>!a.paused).map(a=>{
+        const tool = a.grp==='always' && a.tool!=='local-coder' ? 'local-general' : a.tool;
+        return {agent:a.id,label:a.n,tool,model:selectedModel(a,tool),fingerprint:fingerprint(a)};
+      });
       if (teamRuns) for (const t of await teams.list()) if (!('error' in t)) choices.push({
         team:t.name,label:t.name+' team',tool:t.orchestrator.model,fingerprint:fingerprint(t),
       });

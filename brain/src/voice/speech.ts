@@ -1,3 +1,4 @@
+import { access, constants } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import type { Vault } from '../vault.ts';
 import { createQueue } from '../queue.ts';
@@ -6,6 +7,7 @@ import { readBounded } from '../read-bounded.ts';
 export interface VoiceSettings { voice: string; speed: number; wakeWord: boolean; wakeThreshold: number }
 export interface SpeechOptions { signal?: AbortSignal }
 export interface Speech {
+  diagnostics?(): Promise<{input:boolean;output:boolean;converter:boolean}>;
   stt(audio: Buffer, mime: string, options?: SpeechOptions): Promise<string>;
   tts(text: string, options?: SpeechOptions): Promise<Buffer>;
   settings(): Promise<VoiceSettings>;
@@ -60,6 +62,15 @@ export function createSpeech(config: SpeechConfig): Speech {
     };
   }
   return {
+    async diagnostics() {
+      // A response proves reachability only. Never send a sample, token or transcript.
+      const reach = (url: URL) => fetch(url,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(1500)})
+        .then(() => true, () => false);
+      const mic = reach(sttUrl);
+      const [input,output,converter] = await Promise.all([mic,sttUrl.href===ttsUrl.href ? mic : reach(ttsUrl),
+        access(config.ffmpegPath ?? '/opt/homebrew/bin/ffmpeg', constants.X_OK).then(()=>true,()=>false)]);
+      return {input,output,converter};
+    },
     settings,
     async saveSettings(patch) {
       const keys = Object.keys(patch);

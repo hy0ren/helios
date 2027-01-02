@@ -212,3 +212,12 @@ behind). Your folder is never written. Questions and risky steps arrive as "Need
 phone; `helios jobs` lists runs and `helios attach <job-id>` follows one. When it ends, the changes are a patch in
 `~/Library/Application Support/Helios/team-runs/`, and the notice gives the `git apply` command. After updating Helios,
 refresh the agents' MCP copy (it gained `delegate`): `bash ops/install.sh --mcp /Users/Shared/Helios/mcp`.
+
+### Floating companion
+
+The Helios menu-bar icon has a **Floating companion** submenu. Choose a screen
+corner or top centre, a size, or turn off the resting companion. **Ask Helios**
+can still open it when the resting companion is off; closing it hides it again.
+The companion's close control minimizes the conversation to the orb, and Hide
+orb removes it until restored from the menu bar. These device-local choices are
+stored in Electron's user-data directory as `companion-preferences.json`.

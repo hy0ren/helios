@@ -1056,7 +1056,9 @@
 
   /* Live Command pages use protected APIs; the original renderers remain the mock prototype. */
   const decimalGB = value => Number.isFinite(value) ? Number(value.toFixed(2)) + ' GB' : 'Unknown';
-  function addOmlx(signal) {
+  let omlxDialog;
+  function addOmlx() {
+    const abort = new AbortController(), signal = abort.signal;
     const input = (name, label, attrs) => `<ui-field class="field"><ui-field-label class="field-label">${label}</ui-field-label><ui-input><input class="input" name="${name}" ${attrs}></ui-input></ui-field>`;
     const select = (name, label, options, attrs = '') => `<ui-select class="field" name="${name}" ${attrs}><ui-select-label class="field-label">${label}</ui-select-label>` +
       '<ui-select-trigger><button class="input" type="button"><ui-select-value></ui-select-value></button></ui-select-trigger>' +
@@ -1071,6 +1073,7 @@
         select('role', 'Role', '<ui-select-item value="general">General</ui-select-item><ui-select-item value="coder">Coder</ui-select-item>', 'default-value="general"') +
         input('ctx', 'Context size', 'type="number" min="1" step="1" required placeholder="Tokens"') + '</div>',
       init(dialog) {
+        dialog.addEventListener('close', () => abort.abort(), { once: true });
         const base = dialog.querySelector('[name="baseUrl"]'), find = dialog.querySelector('[data-discover]'),
           model = dialog.querySelector('[name="modelId"]'), ctx = dialog.querySelector('[name="ctx"]'),
           details = dialog.querySelector('.omlx-details'), status = dialog.querySelector('.omlx-status'), submit = dialog.querySelector('[type="submit"]');
@@ -1133,7 +1136,13 @@
       `<div class="u-col"><p role="alert" class="mdl-alert">${esc(S.modelError || '')}</p>${h.group('On this Mac', body, { sub: rows?.some(m => m.runtime !== 'omlx') ? 'llama.cpp memory values are estimates' : '' })}</div>`;
   }
   function liveModelsMount(el) {
-    let alive = true, refreshing = false, gen = 0, dialog, shown = liveModelsRender(); const abort = new AbortController();
+    let alive = true, refreshing = false, gen = 0, shown = liveModelsRender(); const abort = new AbortController();
+    function watchDialog(dialog) {
+      dialog.addEventListener('close', () => {
+        if (document.activeElement === document.body) el.querySelector('[data-add-omlx]')?.focus({ preventScroll: true });
+        refresh();
+      }, { once: true, signal: abort.signal });
+    }
     function paint() {
       const focused = document.activeElement;
       const action = focused?.matches('[data-model-action]') ? `[data-model-action][data-id="${CSS.escape(focused.dataset.id)}"]` :
@@ -1142,23 +1151,25 @@
       if (action && !focused.isConnected) el.querySelector(action)?.focus({ preventScroll: true });
     }
     async function refresh() {
-      if (!alive || refreshing || S.modelBusy || dialog?.open) return;
+      if (!alive || refreshing || S.modelBusy || omlxDialog?.open) return;
       refreshing = true; const mine = gen;
       try {
         const rows = await H.call('GET', '/api/models', undefined, undefined, abort.signal);
-        if (!alive || S.modelBusy || mine !== gen || dialog?.open) return;
+        if (!alive || S.modelBusy || mine !== gen || omlxDialog?.open) return;
         S.liveModels = rows;
         if (liveModelsRender() !== shown) paint();
       }
-      catch (e) { if (alive && !dialog?.open) { S.modelError = e.message; paint(); } }
+      catch (e) { if (alive && !omlxDialog?.open) { S.modelError = e.message; paint(); } }
       finally { refreshing = false; }
     }
     el.addEventListener('click', async e => {
       if (S.modelBusy) return;
       if (e.target.closest('[data-add-omlx]')) {
         gen++;
-        dialog = addOmlx(abort.signal);
-        dialog.addEventListener('close', refresh, { once: true });
+        omlxDialog = addOmlx();
+        const dialog = omlxDialog;
+        dialog.addEventListener('close', () => { if (omlxDialog === dialog) omlxDialog = undefined; }, { once: true });
+        watchDialog(dialog);
         return;
       }
       const button = e.target.closest('[data-model-action]'); if (!button) return;
@@ -1168,8 +1179,12 @@
       catch (e) { if (alive) S.modelError = e.message; }
       finally { S.modelBusy = false; if (alive) { paint(); refresh(); } }
     });
+    if (omlxDialog?.open) watchDialog(omlxDialog);
     refresh(); const timer = setInterval(refresh, 5000);
-    return () => { alive = false; abort.abort(); clearInterval(timer); if (dialog?.open) dialog.close(); };
+    return () => {
+      alive = false; abort.abort(); clearInterval(timer);
+      if (omlxDialog?.open && (H.current.section !== 'command' || H.current.page !== 'models')) omlxDialog.close();
+    };
   }
   function liveKnowledgeRender() {
     return h.pageHead('Offline knowledge', 'Search installed libraries on the Mac, and add more below.') +

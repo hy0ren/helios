@@ -497,8 +497,6 @@
   /* Access model: every account connects through Plaid's read-only products (Balance, Transactions,
      Investments, Liabilities). Nothing here pays, transfers, trades or changes a bank setting. */
   const SYNC = '9:41 AM';
-  const access = (what) => `<span class="wm-quiet" tabindex="0"${ai(`Read-only via Plaid\n${what}, last synced ${SYNC}. Helios can see balances, transactions, holdings and bills. It can't pay, transfer, trade or change anything at your bank.`, null, 'What can Helios see?|What can’t it do?')}>` +
-    `Read-only via Plaid, ${what}, synced ${SYNC}</span>`;
   const plaidFoot = (txt) => `<span class="wm-pf">${h.icon('eye', 's14')}<span>${txt}</span></span>`;
   /* a "Remind me" button that turns into a confirmed state; Helios only reminds, the bank's own app pays */
   const remindBtn = (id, when, label, variant) => S().remind && S().remind[id]
@@ -871,7 +869,7 @@
   }
   const TPL = 'Copy a template from Pillars/Professional/Templates into';
   const inDays = (n) => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
-  const dmd = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}`; };
+  const dmd = (d) => { const [, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}`; };
   function proPage(title, body) {
     const v = pro();
     if (PRO.err) return h.pageHead(title, `Couldn’t load this page: ${esc(PRO.err)}`);

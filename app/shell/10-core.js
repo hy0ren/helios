@@ -4,7 +4,7 @@
   'use strict';
   const H = window.Helios = window.Helios || {};
   if (/Electron\//.test(navigator.userAgent)) document.documentElement.classList.add('electron');
-  const record = (m) => (window.__heliosRecord ? __heliosRecord(m) : console.error(m));
+  const record = (m) => (window.__heliosRecord ? window.__heliosRecord(m) : console.error(m));
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
@@ -315,7 +315,7 @@
       { id: 'inbox', label: 'Notifications', icon: 'bell' },
       { id: 'log', label: 'Activity log', icon: 'history' },
       { id: 'missions', label: 'Mission control', icon: 'reticle' },
-      { id: 'timeline', label: 'Timeline', icon: 'activity' },
+      { id: 'timeline', label: 'Time Machine', icon: 'activity' },
       { id: 'trash', label: 'Trash', icon: 'trash' },
       { id: 'usage', label: 'Usage', icon: 'chart' },
       { id: 'about', label: 'About Helios', icon: 'book' }

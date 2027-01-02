@@ -1,0 +1,29 @@
+.continuity-dialog .continuity-content {
+  width:min(29rem,calc(100vw - 24px));
+  max-height:calc(100dvh - 24px);
+  padding:12px;
+  overflow:auto;
+  display:grid;
+  gap:10px;
+  border-radius:var(--r-float);
+  background:var(--display);
+  border:1px solid var(--line-2);
+  color:var(--ink);
+}
+.continuity-dialog .continuity-content[hidden] { display:none }
+.continuity-content h2,.continuity-content p { margin:0 }
+.continuity-content ui-dialog-description,.continuity-content [data-ho-info] { color:var(--ink-2) }
+.continuity-content details {
+  border:1px solid var(--line);
+  border-radius:max(0px,calc(var(--r-float) - 12px));
+  padding:8px;
+}
+.continuity-content summary { cursor:pointer }
+.continuity-content pre { white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:12rem }
+.continuity-status:empty { display:none }
+.continuity-actions { display:flex;flex-wrap:wrap;gap:8px }
+.continuity-actions .btn { border-radius:max(0px,calc(var(--r-float) - 12px)) }
+@media (max-width:639px) {
+  .continuity-actions > :not([hidden]) { width:100% }
+  .continuity-actions button { width:100%;min-height:44px }
+}

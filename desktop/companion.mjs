@@ -1,6 +1,8 @@
 import { BrowserWindow, globalShortcut, ipcMain, screen, Menu, Tray, nativeImage } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { foreground, capture } from './context.mjs';
 import { transcribe } from './dictation.mjs';
 const ORIGIN = 'helios://app', ROOT = ORIGIN + '/__companion/';
@@ -23,22 +25,44 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   app.on('before-quit',()=>{quitting=true;});
   let window, view = 'orb', selection = {}, target = null, contextError = '', shortcut = false, tray, transcribing = false, capturing = false;
   let opening, ready = false, dictateOnLoad = false;
+  const defaults = { enabled: true, position: 'top', size: 'medium' };
+  const preferencesPath = join(app.getPath('userData'), 'companion-preferences.json');
+  let preferences = { ...defaults };
+  try {
+    const saved = JSON.parse(readFileSync(preferencesPath, 'utf8'));
+    if (typeof saved.enabled === 'boolean') preferences.enabled = saved.enabled;
+    if (['top', 'top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(saved.position)) preferences.position = saved.position;
+    if (['small', 'medium', 'large'].includes(saved.size)) preferences.size = saved.size;
+  } catch {}
+  function configure(patch) {
+    preferences = { ...preferences, ...patch };
+    if (preferencesPath) {
+      try { const tmp = preferencesPath + '.tmp'; writeFileSync(tmp, JSON.stringify(preferences), { mode: 0o600 }); renameSync(tmp, preferencesPath); }
+      catch (error) { console.error('Could not save companion preferences:', error.message); }
+    }
+    if (!preferences.enabled) hide();
+    else if (preferences.enabled && view === 'hidden' && !invisible?.on) collapse();
+    else position();
+    trayMenu();
+  }
   // While Helios is hidden from screen sharing: no resting orb, and keys that show, move and ask without a click.
   let offset = {x:0,y:0}, through = false, missingKeys = [];
-  if(invisible?.on)view='hidden';
+  if(invisible?.on || !preferences.enabled)view='hidden';
   const expanded = () => view === 'expanded';
   const trusted = event => owned.has(BrowserWindow.fromWebContents(event.sender)) && event.senderFrame === event.sender.mainFrame &&
     (event.senderFrame.url.split('#')[0] === ORIGIN+'/' || event.senderFrame.url === ROOT+'index.html');
   const onlyCompanion = event => trusted(event) && event.sender === window?.webContents && event.senderFrame.url === ROOT+'index.html';
-  const state = () => ({selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError, invisible:!!invisible?.on, through, missingKeys});
+  const state = () => ({preferences: {...preferences}, selection, target: target ? {app:target.app,title:target.title} : null, expanded:expanded(), shortcut, contextError, invisible:!!invisible?.on, through, missingKeys});
   const isHttpUrl = u => { try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && !!x.hostname; } catch { return false; } };
   function position() {
     if (!window || window.isDestroyed()) return;
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    // Top centre, hanging just under the menu bar and notch like an island.
-    const width = expanded() ? Math.min(440, area.width) : 48, height = expanded() ? Math.min(460,area.height) : 48;
+    const orbSize = {small: 40, medium: 48, large: 60}[preferences.size];
+    const width = expanded() ? Math.min(440, area.width) : Math.min(orbSize, area.width), height = expanded() ? Math.min(460,area.height) : Math.min(orbSize, area.height);
     const move = expanded() ? offset : {x:0,y:0}, within=(value,min,max)=>Math.round(Math.max(min,Math.min(max,value)));
-    window.setBounds({x:within(area.x+(area.width-width)/2+move.x,area.x,area.x+area.width-width),y:within(area.y+4+move.y,area.y,area.y+area.height-height),width,height});
+    const x = preferences.position.endsWith('left') ? area.x + 4 : preferences.position.endsWith('right') ? area.x + area.width - width - 4 : area.x + (area.width-width)/2;
+    const y = preferences.position.startsWith('bottom') ? area.y + area.height - height - 4 : area.y + 4;
+    window.setBounds({x:within(x+move.x,area.x,area.x+area.width-width),y:within(y+move.y,area.y,area.y+area.height-height),width,height});
   }
   function emit(dictate = false, ask = false) {
     if(window.isDestroyed())return;
@@ -66,7 +90,7 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     } finally { if(opening===intent)opening=null; }
   }
   function passThrough(value) { through=value;if(!window.isDestroyed())window.setIgnoreMouseEvents(value); }
-  function collapse() { if(invisible?.on)return hide();passThrough(false);opening=null;view='orb';position();window.showInactive();emit(); }
+  function collapse() { if(invisible?.on || !preferences.enabled)return hide();passThrough(false);opening=null;view='orb';position();window.showInactive();emit(); }
   function peek() { return expanded() ? hide() : open(false,false,{quiet:true}); }
   function nudge(x, y) {
     if(!expanded())return;
@@ -145,7 +169,12 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
     if(on){if(!expanded())hide();else emit();}
     else {offset={x:0,y:0};passThrough(false);if(expanded()){position();emit();}else collapse();}
   });
-  const trayMenu = () => tray?.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},...(invisible?.on?[]:[{label:'Show orb',click:collapse},{label:'Hide orb',click:hide}]),{label:'Open Helios',click:showMain},
+  const trayMenu = () => tray?.setContextMenu(Menu.buildFromTemplate([{label:'Ask Helios',click:()=>open()},
+    {label:'Floating companion',submenu:[
+      {label:'Show companion',type:'checkbox',checked:preferences.enabled,click:item=>configure({enabled:item.checked})},
+      {label:'Position',submenu:[['top','Top centre'],['top-left','Top left'],['top-right','Top right'],['bottom-left','Bottom left'],['bottom-right','Bottom right']].map(([value,label])=>({label,type:'radio',checked:preferences.position===value,click:()=>configure({position:value})}))},
+      {label:'Size',submenu:[['small','Small'],['medium','Medium'],['large','Large']].map(([value,label])=>({label,type:'radio',checked:preferences.size===value,click:()=>configure({size:value})}))}
+    ]},...(invisible?.on?[]:[{label:'Show orb',click:collapse},{label:'Hide orb',click:hide}]),{label:'Open Helios',click:showMain},
     {type:'separator'},{label:'Hide from screen sharing',type:'checkbox',checked:!!invisible?.on,click:item=>invisible?.set(item.checked)},{type:'separator'},...restartActions,{type:'separator'},{label:'Quit Helios',click:()=>app.quit()}]));
   if(!test) {
     globalShortcut.register(CHORD+'I',()=>invisible?.toggle());holdKeys();
@@ -158,5 +187,5 @@ export function createCompanion({ app, owned, getMain, external, test = false, r
   }
   screen.on('display-metrics-changed',position);screen.on('display-removed',position);
   app.on('will-quit',()=>{globalShortcut.unregisterAll();tray?.destroy();});
-  return {window,open,collapse,hide,activateVoice,expanded,peek,nudge,invisible};
+  return {window,open,collapse,hide,activateVoice,expanded,peek,nudge,invisible,...(test ? {configure,state} : {})};
 }

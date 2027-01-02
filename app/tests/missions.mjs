@@ -70,6 +70,10 @@ try {
   await button('Create mission',dialog).click();
   await main.getByRole('heading',{name:'Launch the handbook',exact:true}).waitFor();
   await page.waitForURL(/mission=[0-9a-f-]{36}/);
+  await button('Edit budget').click();
+  await dialog.getByLabel('Maximum assignments').fill('3');
+  await button('Save budget',dialog).click();
+  await main.getByText('0 assignments of 3 allowed').waitFor();
   const selected=page.url();
   await main.getByRole('tab',{name:'List',exact:true}).waitFor();
   await main.getByRole('tab',{name:'List',exact:true}).focus();

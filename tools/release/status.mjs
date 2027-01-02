@@ -38,7 +38,7 @@ export async function releaseStatus(running,root=repository,appDir=join(root,'ap
   ]);
   const pending=[];
   for (const [name,stamp] of [['brain',running],['ui',ui]]) {
-    if(stamp?.components?.[name]!==available.components[name] || stamp?.components?.shared!==available.components.shared) pending.push(name);
+    if((available.number && stamp?.number!==available.number) || stamp?.components?.[name]!==available.components[name] || stamp?.components?.shared!==available.components.shared) pending.push(name);
   }
   const helpers=await Promise.all(crates.map(name=>helper(root,name,available.components[name])));
   return {running,ui,available,pending,helpers,releases:releases.reverse()};

@@ -131,6 +131,16 @@ try {
       await page.evaluate(([s,p]) => Helios.navigate(s,p), route);
       await page.waitForFunction(([s,p]) => !Helios.booting && Helios.current.section === s && Helios.current.page === p, route);
       await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+      // Capture the loaded view so an empty placeholder cannot pass an accessibility check.
+      const ready = {
+        'command/about':'[data-build-label] strong',
+        'command/missions':'[data-ms-root] > *',
+        'command/timeline':'[data-history-status]:not(:empty)',
+        'agents/control':'[data-ac-counts] > *',
+        'briefing/meetings':'[data-meet-body] form',
+        'briefing/scenarios':'[data-plan-form] input'
+      }[route.join('/')];
+      if (ready) await page.locator(ready).first().waitFor({state:'visible'});
       if (route.join('/') === 'briefing/overnight') await page.locator('.night-form [data-schedule-task]:enabled').waitFor();
       if (route.join('/') === 'command/overview') {
         // The route can be ready before the responsive dial has settled after resize.

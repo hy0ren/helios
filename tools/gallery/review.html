@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:">
+<title>Helios · Design review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080a0e;color:#f2f4f7;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}
+header,main{padding:clamp(16px,3vw,42px)}header{border-bottom:1px solid #303642;background:#101319}h1{margin:0;font-size:clamp(22px,3vw,36px);letter-spacing:-.035em}h1 span{color:#ffaf74}
+p,figcaption,label{color:#b9c6d7}p{margin:5px 0 18px}nav{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+label{display:grid;gap:4px;font-size:13px;min-width:0;max-width:100%}button,input,select{font:inherit;font-size:15px;color:white;background:#1e2430;border:1px solid #394354;border-radius:8px;padding:8px 12px;min-height:44px;max-width:100%}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{background:#28405b;border-color:#7dbfff}
+:focus-visible{outline:3px solid #93ceff;outline-offset:3px}
+main{display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr));padding-top:20px}
+figure{margin:0;min-width:0;text-align:center}img{max-width:100%;max-height:75vh;vertical-align:top;box-shadow:0 8px 28px #0005;border-radius:12px}figcaption{margin-bottom:12px}a{display:inline-block;max-width:100%}#message{margin:12px 0 0}button:disabled{opacity:.55}
+</style>
+<header>
+<h1><span>Helios</span> · Design review</h1>
+<p>Local test data · Select a page and viewport. Search for “example” to see populated views. Select a capture to open it at full size.</p>
+<nav aria-label="Review">
+<label>Find a page<input id="query" type="search" placeholder="Try example or calendar"></label>
+<label>Page<select id="page"></select></label>
+<label>Viewport<select id="width"></select></label>
+<button id="back" aria-label="Previous page">←</button><button id="next" aria-label="Next page">→</button>
+<button id="compare" aria-pressed="true">Compare</button>
+</nav>
+<p id="message" role="status"></p>
+</header>
+<main></main>
+<script>
+const captures = /* CAPTURES */;
+const $ = id => document.getElementById(id), page=$('page'), width=$('width'), compare=$('compare');
+const pretty = s => s.replace(/[-_]+/g,' ').replace(/^\w/,c=>c.toUpperCase());
+function draw() {
+  const main=document.querySelector('main');
+  main.replaceChildren();
+  const pair=captures[page.value]?.[width.value];
+  $('message').textContent=pair ? (page.selectedIndex+1)+' of '+page.length+' · '+pretty(page.value)+(page.value.startsWith('example-')?' · Populated fixture':pair.before?'':' · New page') : 'No matches';
+  if(!pair)return;
+  for(const side of ['before','after']) {
+    if (!pair[side] || side==='before' && compare.getAttribute('aria-pressed')==='false') continue;
+    const figure=document.createElement('figure'),label=document.createElement('figcaption'),link=document.createElement('a'),img=new Image();
+    label.textContent=pretty(side)+' · '+width.value+' px';
+    link.href=img.src=pair[side];link.target='_blank';link.rel='noopener';
+    img.alt=pretty(page.value)+' · '+label.textContent;
+    link.append(img);figure.append(label,link);main.append(figure);
+  }
+}
+function sizes(){
+  const old=width.value||'1440';
+  width.replaceChildren(...Object.entries(captures[page.value]||{}).filter(([,v])=>v.after).map(([w])=>new Option(w+' px'+(w==='844'?' landscape':''),w)));
+  if([...width.options].some(o=>o.value===old)) width.value=old;
+  draw();
+}
+function filter(){
+  const old=page.value||'command-overview', q=$('query').value.trim().toLowerCase();
+  const keys=Object.keys(captures).sort().filter(k=>pretty(k).toLowerCase().includes(q));
+  page.replaceChildren(...keys.map(k=>new Option(pretty(k),k)));
+  if(keys.includes(old))page.value=old;
+  for(const el of [page,width,$('back'),$('next')])el.disabled=!keys.length;
+  sizes();
+}
+$('query').oninput=filter;page.onchange=sizes;width.onchange=draw;
+compare.onclick=()=>{compare.setAttribute('aria-pressed',compare.getAttribute('aria-pressed')!=='true');draw()};
+for(const [id,step] of [['back',-1],['next',1]])$(id).onclick=()=>{page.selectedIndex=(page.selectedIndex+step+page.length)%page.length;sizes()};
+filter();
+</script>
+</html>

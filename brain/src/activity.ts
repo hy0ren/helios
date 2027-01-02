@@ -4,7 +4,11 @@ import { inferredTaskKind } from './harness/propose.ts';
 import type { HeliosEvent } from './log.ts';
 import type { Mission } from './missions.ts';
 
-type Row = { at:string; kind:string; title:string; source:string; href:string; jobId?:string; outcome?:string; feedback?:string; mission?:string };
+export type ActivityRow = {
+  at:string; kind:string; title:string; source:string; href:string;
+  jobId?:string; outcome?:string; feedback?:string; mission?:string; missions?:string[];
+  projects?:string[]; agent?:string; session?:string; reason?:string;
+};
 type Note = { id?:string; name?:string; title?:string; updatedAt?:string; messages?:unknown[] };
 type Session = { id:string; title:string; cwd:string; updatedAt:string; changes:{path:string;at:string}[] };
 type Agent = { agent:string; name:string; done:number; failed:number; retries:number; seconds:number; accepted:number; reverted:number;
@@ -16,19 +20,20 @@ function taskHistory(stats:Agent,kind:string,tool:string,model?:string) {
   return stats.byTask[taskKey(kind,tool,model)]??={done:0,failed:0};
 }
 
-export function searchActivity(rows:Row[], query:string) {
+export function searchActivity(rows:ActivityRow[], query:string) {
   const terms = query.trim().toLowerCase().replace(/\?$/,'').replace(/\bwhile i was away$/,'')
     .replace(/^what (?:has )?changed\b(?: (?:in|on|for) )?/,'')
+    .replace(/^why (?:did|do) (?:we|i) (?:(?:choose|use|pick|decide on) )?/,'')
     .split(/\s+/).filter(Boolean);
   return rows.filter(row=>{
-    const text=[row.kind,row.title,row.source,row.outcome,row.feedback].join(' ').toLowerCase();
+    const text=[row.kind,row.title,row.source,row.outcome,row.feedback,row.reason,...(row.projects??[])].join(' ').toLowerCase();
     return terms.every(t=>text.includes(t));
   });
 }
 
-export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note[], sessions:Session[], missions:Pick<Mission,'id'|'title'|'history'|'decisions'>[]=[]) {
-  const rows:Row[]=[], agents=new Map<string,Agent>();
-  const jobs=new Map<string,{row:Row; start:number; finished:boolean; tool?:string; model?:string; stats:Agent; files:Map<string,string>}>();
+export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note[], sessions:Session[], missions:(Pick<Mission,'id'|'title'|'history'|'decisions'> & Partial<Pick<Mission,'links'>>)[]=[]) {
+  const rows:ActivityRow[]=[], agents=new Map<string,Agent>();
+  const jobs=new Map<string,{row:ActivityRow; start:number; finished:boolean; tool?:string; model?:string; stats:Agent; files:Map<string,string>}>();
   const feedback=new Map<string,HeliosEvent>();
   for (const e of events) {
     if (e.type==='job.review' && e.jobId) { feedback.set(e.jobId,e); continue; }
@@ -37,7 +42,7 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
       if (typeof kind!=='string') continue;
       const link=e.link, href=Array.isArray(link) && link.length===2 && link.every(s=>typeof s==='string'&&/^[a-z\d_-]+$/i.test(s)) ?
         '#/'+(link[0]==='Chat'?'chats':link[0])+'/'+link[1] : e.type==='approval'?'#/briefing/jobs':e.type==='notify'?'#/command/inbox':'#/command/log';
-      rows.push({kind,at:e.at,title:e.title,source:e.by||e.agent||e.team||'Helios',href,outcome:e.outcome});
+      rows.push({kind,at:e.at,title:e.title,source:e.by||e.agent||e.team||'Helios',href,outcome:e.outcome,agent:e.agent,projects:e.proj?[e.proj]:undefined});
       continue;
     }
     const id=e.jobId!, agent=e.agent||'unknown';
@@ -46,12 +51,13 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
       const stats:Agent=agents.get(agent)??{agent,name:e.by||agent,done:0,failed:0,retries:0,seconds:0,accepted:0,reverted:0,
         tools:Object.create(null),models:Object.create(null),issues:Object.create(null),byTask:Object.create(null)};
       agents.set(agent,stats);
-      const row={at:e.at,kind:'Job',title:e.title,source:[stats.name,e.proj].filter(Boolean).join(' / '),href:e.link?.[1]==='overnight'?'#/briefing/overnight':'#/command/log?job='+id,jobId:id};
+      const row:ActivityRow={agent,projects:e.proj?[e.proj]:undefined,at:e.at,kind:'Job',title:e.title,source:[stats.name,e.proj].filter(Boolean).join(' / '),href:e.link?.[1]==='overnight'?'#/briefing/overnight':'#/command/log?job='+id,jobId:id};
       job={row,start:Date.parse(e.at),finished:false,stats,files:new Map()};
       jobs.set(id,job);
       rows.push(row);
     }
     const {stats,row}=job;
+    if(e.proj&&!row.projects?.includes(e.proj)) row.projects=[...(row.projects??[]),e.proj];
     if (job.finished && e.outcome==='run') { stats.retries++; job.start=Date.parse(e.at); job.finished=false; job.tool=job.model=undefined; }
     if (job.finished) continue;
     if (typeof e.tool==='string') job.tool=e.tool;
@@ -89,20 +95,21 @@ export function activityReport(events:HeliosEvent[], chats:Note[], projects:Note
       row.feedback=verdict.review+(verdict.detail?' — '+verdict.detail:'');
       if (verdict.detail) stats.issues[verdict.detail]=(stats.issues[verdict.detail]||0)+1;
     }
-    for (const [path,at] of files) rows.push({at,kind:'File',title:path,source:row.source+' / '+row.title,href:row.href});
+    for (const [path,at] of files) rows.push({at,kind:'File',title:path,source:row.source+' / '+row.title,href:row.href,projects:row.projects,agent:row.agent});
   }
   const windows=new Set(sessions.map(s=>s.id));
   for (const [notes,kind,route] of [[chats,'Chat','chats'],[projects,'Project','projects']] as const) {
     for (const n of notes) if(n.id && !windows.has(n.id) && n.updatedAt && Number.isFinite(Date.parse(n.updatedAt)))
-      rows.push({at:n.updatedAt,kind,title:n.name||n.title||n.id,source:kind,href:'#/'+route+'/'+encodeURIComponent(n.id)});
+      rows.push({at:n.updatedAt,kind,title:n.name||n.title||n.id,source:kind,projects:kind==='Project'?[n.id]:undefined,href:'#/'+route+'/'+encodeURIComponent(n.id)});
   }
   for(const s of sessions) {
     const href='#/chats/'+encodeURIComponent(s.id), source=basename(s.cwd);
-    rows.push({kind:'Chat',title:s.title,at:s.updatedAt,source,href});
-    for(const file of s.changes) rows.push({kind:'File',title:file.path,at:file.at,source:source+' / '+s.title,href});
+    const ref={projects:source?[source]:undefined,session:s.id};
+    rows.push({...ref,kind:'Chat',title:s.title,at:s.updatedAt,source,href});
+    for(const file of s.changes) rows.push({...ref,kind:'File',title:file.path,at:file.at,source:source+' / '+s.title,href});
   }
   for(const m of missions) {
-    const base={source:m.title,href:'#/command/missions?mission='+encodeURIComponent(m.id),mission:m.id};
+    const base={source:m.title,href:'#/command/missions?mission='+encodeURIComponent(m.id),mission:m.id,projects:m.links?.filter(l=>l.type==='project').map(l=>l.ref)};
     for(const h of m.history) if(!/^(Recorded|Revised) a (recorded )?decision\.$/.test(h.text)) rows.push({...base,kind:'Mission',title:h.text,at:h.at});
     for(const c of m.decisions) rows.push({...base,kind:'Decision',title:`${c.text} — ${c.reason}`,at:c.at,...(m.decisions.some(x=>x.supersedes===c.id)?{outcome:'replaced later'}:{})});
   }

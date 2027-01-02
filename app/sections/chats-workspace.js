@@ -295,7 +295,7 @@
     ];
   };
   function openOverviewMenu(w, anchor) {
-    const p = w.pane, esc = H.h.esc;
+    const p = w.pane;
     const subs = p.getSubs?.() || [];
     const jobs = H.data.list('jobs') || [];
     const subItems = () => [
@@ -369,7 +369,7 @@
     }
   }
   function openActionsMenu(w, anchor) {
-    const k = key(w.leaf), p = w.pane, esc = H.h.esc;
+    const k = key(w.leaf), p = w.pane;
     const splitItems = () => [
       { label: 'Back', logo: MENU_IC.back, run: () => setTimeout(() => openActionsMenu(w, anchor), 0) },
       { sep: true },
@@ -1485,6 +1485,42 @@
     focusKey = saved && wins.has(saved.focus) ? saved.focus : key(leaves(tree)[0]);
   }
 
+  function handoffPane(w) {
+    if (!w || !['chat','project'].includes(w.leaf.kind)) return false;
+    if (w.leaf.id && !conversationId.test(w.leaf.id)) return false;
+    if (w.leaf.kind === 'project' && w.pane.takesLocal?.()) return false;
+    const saved = w.pane.save?.();
+    return w.pane.level?.() === 'cloud' && !saved?.localOnly && !saved?.local && !/^Local /.test(saved?.model || '');
+  }
+
+  function captureHandoff() {
+    const w = wins.get(focusKey);
+    if (!handoffPane(w)) return null;
+    const {draft} = w.pane.save?.() || {};
+    const log = w.pane.node.querySelector('.ws-log');
+    return {section:'chats',page:pageOf(w.leaf),position:H.continuity.position(log),...(draft ? {draft} : {})};
+  }
+
+  function resumeHandoff(target, addDraft) {
+    const {page,draft,position} = target;
+    if (page === 'start') open({kind:'chat',id:''});
+    const w = wins.get(focusKey);
+    if (!w || pageOf(w.leaf) !== page || !handoffPane(w)) {
+      H.toast('This conversation is unavailable for handoff.');
+      return;
+    }
+    if (draft && addDraft && w.pane.appendDraft) {
+      const current = w.pane.save?.()?.draft || '';
+      const alreadyAdded = current === draft || current.endsWith('\n\n'+draft);
+      if (!alreadyAdded) {
+        const addition = current ? '\n\n'+draft : draft;
+        if (current.length + addition.length > 12000) H.toast('The saved draft is too long to add to this draft.');
+        else w.pane.appendDraft(addition,false);
+      }
+    }
+    H.continuity.restorePosition(w.pane.node.querySelector('.ws-log'),position,true);
+  }
+
   /* ---------- the Chats view ---------- */
   const view = {
     live: true,
@@ -1554,6 +1590,7 @@
   let lastFocus = null, restoring = false;
 
   H.workspace = {
+    captureHandoff, resumeHandoff,
     prepareRestart: () => ![...wins.values()].some(w => w.leaf.kind === 'invisible') && flush(),
     register(kind, factory, owns) { factories.set(kind, factory); if (owns) owners.push({ kind, owns }); },
     open, close, newTab, copyConversationLink, openConversationLink, copyPromptLink,

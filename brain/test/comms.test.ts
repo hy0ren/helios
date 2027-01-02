@@ -280,3 +280,64 @@ test('an archived channel’s name can be used again; agents reach the new one b
   assert.deepEqual((await comms.agentRead(ctx('job-x', agent), { channel: 'drops' })).messages.map((m: any) => m.text), ['new']);
   assert.deepEqual((await comms.messages('drops')).map((m: any) => m.text), ['old']);
 });
+
+test('Helios DM routes only Daniel’s text and preserves sensitivity', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'comms-helios-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const calls: unknown[] = [], runner = fakeRunner();
+  const comms = createComms({ vault, agents: { list: () => [], get: () => undefined, load: async () => {} } as never, runner: runner as never,
+    helios: async (text: string, channel: string, local: boolean) => { calls.push([text, channel, local]); return 'Hello from Helios'; } } as never);
+  assert.ok((await comms.overview()).channels.some(c => c.id === 'dm-helios'));
+  assert.ok((await comms.overview()).agents.some(a => a.id === 'duet' && !('ready' in a && a.ready)));
+  await assert.rejects(comms.post('dm-duet', { text: 'Hello' }), /not connected/i);
+  assert.deepEqual(await comms.messages('dm-duet'), []);
+  await comms.post('dm-helios', { text: 'Plan this' }); await comms.idle();
+  assert.deepEqual(calls, [['Plan this', 'dm-helios', true]]);
+  assert.deepEqual((await comms.messages('dm-helios')).map(m => [m.from, m.text]), [['daniel', 'Plan this'], ['helios', 'Hello from Helios']]);
+  await comms.agentPost(ctx('job-1', def('scout', 'Scout')), { channel: 'dm-helios', text: '@helios do this' }); await comms.idle();
+  assert.equal(calls.length, 1);
+});
+
+test('Helios serializes turns and separates project context', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'comms-scopes-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const calls: any[] = []; let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const comms = createComms({ vault, agents: { list: () => [], get: () => undefined, load: async () => {} } as never, runner: fakeRunner() as never,
+    helios: async (text, _channel, _local, context) => { calls.push({ text, context }); if (text === 'first') await gate; return 'answer'; } });
+  await comms.post('dm-helios', { text: 'first', scope: 'project:a' });
+  await comms.post('dm-helios', { text: 'second', scope: 'project:a' });
+  await new Promise(r => setTimeout(r, 10)); assert.equal(calls.length, 1);
+  release(); await comms.idle();
+  assert.equal(calls[1].context.previousOwnerText, 'first');
+  await comms.post('dm-helios', { text: 'other', scope: 'project:b' }); await comms.idle();
+  assert.equal(calls[2].context.previousOwnerText, undefined);
+  assert.deepEqual(calls[2].context.history, []);
+  await assert.rejects(comms.post('general', { text: 'x', scope: 'project:a' }), /scope/);
+});
+
+test('Helios reminders stay local and never enter conversation context', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'comms-reminder-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const contexts: any[] = [];
+  const comms = createComms({ vault, agents: { list: () => [], get: () => undefined, load: async () => {} } as never, runner: fakeRunner() as never,
+    helios: async (_text, _channel, _local, context) => { contexts.push(context); return 'answer'; } });
+  await comms.remind({ text: 'Review the plan' });
+  const reminder = (await comms.messages('dm-helios'))[0];
+  assert.deepEqual([reminder.from, reminder.level, reminder.text], ['helios', 'local', 'Review the plan']);
+  await comms.post('dm-helios', { text: 'hello' }); await comms.idle();
+  assert.deepEqual(contexts[0].history, []);
+  await assert.rejects(comms.remind({ text: 'x', thread: 'bad' }), /thread/);
+});
+
+test('Helios excludes deleted, memory-derived and other-scope replies from history', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'comms-context-')), vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
+  const contexts: any[] = [];
+  const comms = createComms({ vault, agents: { list: () => [], get: () => undefined, load: async () => {} } as never, runner: fakeRunner() as never,
+    helios: async (text, _channel, _local, context) => { contexts.push(context); return text === 'private memory' ? 'Recall\n\nMemory supplied · item' : 'reply'; } });
+  const gone = await comms.post('dm-helios', { text: 'deleted', scope: 'project:a' }); await comms.idle();
+  await comms.deleteMessage('dm-helios', gone.id);
+  await comms.post('dm-helios', { text: 'private memory', scope: 'project:a' }); await comms.idle();
+  await comms.post('dm-helios', { text: 'correct Topic: fixed', scope: 'project:a' }); await comms.idle();
+  await comms.post('dm-helios', { text: 'other project', scope: 'project:b' }); await comms.idle();
+  await comms.post('dm-helios', { text: 'next', scope: 'project:a' }); await comms.idle();
+  const history = JSON.stringify(contexts.at(-1));
+  assert.doesNotMatch(history, /deleted|Recall|correct Topic|other project/);
+});

@@ -2,10 +2,21 @@ import assert from 'node:assert/strict';
 import { fixture } from './support/fixture.mjs';
 
 await fixture(async ({page,origin,main})=>{
-  for(const path of ['releases','agent-control','missions']){
+  for(const path of ['releases','agent-control','missions','decisions','continuity','meetings/transcribe']){
     const res=await fetch(origin+'/api/'+path);
     assert.equal(res.status,401,path+' requires a session');
   }
+  const changes=await page.evaluate(()=>{
+    const build=Helios.build;
+    const report={pending:[],ui:build,available:build};
+    const desktop={installed:build,running:build};
+    const outdated={...build,components:{...build.components,desktop:'old'}};
+    return [Helios.releaseChanges(report,{...desktop,canUpdate:true,candidate:build}),
+      Helios.releaseChanges(report,{...desktop,canUpdate:true,candidate:{...build,artifact:'b'},installed:{...build,artifact:'a'}}),
+      Helios.releaseChanges(report,{...desktop,running:outdated}),
+      Helios.releaseChanges(report,{...desktop,installed:outdated})];
+  });
+  assert.deepEqual(changes,[[],['prepared'],['restart desktop'],['rebuild desktop']]);
   await page.evaluate(()=>Helios.navigate('command','about'));
   await main.getByRole('heading',{name:'About Helios',exact:true}).waitFor();
   await main.getByText('Release #1',{exact:false}).first().waitFor();
@@ -16,8 +27,25 @@ await fixture(async ({page,origin,main})=>{
   await main.getByText('No releases match.').waitFor();
   const toggle=main.getByRole('switch',{name:'Automatic update checks'});
   await toggle.press('Space');
+  await page.evaluate(()=>{
+    const panel=Helios.panel;
+    panel.open();
+    document.querySelector('#hp-input').value='First unsent draft';
+    panel.tabs.open('Second tab');
+    document.querySelector('#hp-input').value='Second unsent draft';
+    if(!panel.prepareRestart()) throw Error('Panel could not prepare for restart');
+  });
   await page.reload();
   await main.getByRole('switch',{name:'Automatic update checks',checked:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>{
+    const input=document.querySelector('#hp-input'), second=input.value;
+    Helios.panel.tabs.prev();
+    return [second,input.value,Helios.panel.tabs.list().length,sessionStorage.getItem('helios.panelRestart')];
+  }),['Second unsent draft','First unsent draft',2,null]);
+  assert(await page.evaluate(()=>{
+    Helios.panel.ask('',{title:'Attached',context:'Sensitive context'});
+    return !Helios.panel.prepareRestart() && !sessionStorage.getItem('helios.panelRestart');
+  }));
   await main.getByRole('button',{name:'Check for updates',exact:true}).press('Enter');
   await main.getByText('Running brain',{exact:true}).waitFor();
   assert.equal(await main.getByRole('button',{name:'Update and restart'}).count(),0);
@@ -48,7 +76,8 @@ await fixture(async ({page,origin,main})=>{
   await open();
   const row=(title,state)=>main.locator('.lrow').filter({has:page.getByText(title,{exact:true})}).filter({hasText:state}).waitFor();
   await main.getByText('Updates available on this Mac.').waitFor();
-  for(const [title,state] of [['Running brain','Restart brain'],['Installed desktop','Rebuild'],['Running desktop','Restart'],['Prepared update','Helios '],['CLI source','Helios '],['This interface','Helios '],
+  const version = await page.evaluate(() => Helios.build.version);
+  for(const [title,state] of [['Running brain','Restart brain'],['Installed desktop','Rebuild'],['Running desktop','Restart'],['Prepared update',version],['CLI source',version],['This interface',version],
     ['file-search','Rebuild'],['folder-index','Changed'],['activity-filter','Not installed']]) await row(title,state);
   const install=main.getByRole('button',{name:'Update and restart'}), says=main.locator('[data-release-status]'), calls=()=>page.evaluate(()=>window.updateCalls);
   await page.evaluate(()=>{ window.realPrepare=Helios.workspace.prepareRestart; Helios.workspace.prepareRestart=()=>false; });

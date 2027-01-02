@@ -206,6 +206,11 @@
 .ws-git-files{max-height:min(48vh,420px);overflow:auto;padding:4px 0}
 .ws-git-files summary{cursor:pointer;padding:4px 0;overflow-wrap:anywhere;color:var(--ink)}
 .ws-git-files pre{overflow:auto;max-height:200px;padding:8px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
+.ws-project-checks{margin-block:8px;overflow-wrap:anywhere}
+.ws-project-checks>summary{cursor:pointer;padding-block:4px}
+.ws-project-checks ui-field-description{font-size:var(--t-xs);color:var(--ink-2)}
+.ws-project-checks [data-check-list]>details{border-top:1px solid var(--line)}
+.ws-project-checks [data-check-list]>details>details{margin-inline-start:12px}
 .ws-revision-file{overflow:auto;max-height:min(52vh,480px);padding:10px;background:var(--bezel);border-radius:var(--r-ctl);font-size:var(--t-xs)}
 .ws-split-diff{display:grid;grid-template-columns:repeat(2,minmax(144px,1fr));align-content:start;direction:ltr}
 .ws-split-diff::before,.ws-split-diff::after{grid-row:1;padding:4px 8px;background:var(--raised);color:var(--ink-2);font:600 var(--t-xs)/1.4 var(--ui)}

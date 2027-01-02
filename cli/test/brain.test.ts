@@ -27,9 +27,14 @@ async function fixture() {
   const vault = new Vault(join(dir, 'Helios')); await vault.ensureLayout();
   const log = new EventLog(vault), index = new Index(join(dir, 'index.db')), caps = new Caps(dir);
   caps.hit('claude', '2099-01-01T00:00:00Z');
+  const running = {version:'1.0.0',number:1,latest:1,source:'a'.repeat(64),components:{brain:'old'},revision:null,dirty:null,builtAt:'2026-12-01T00:00:00Z'};
+  const available = {...running,version:'1.1.0',number:null,source:'b'.repeat(64),components:{brain:'current'}};
+  await vault.write('Briefings/Daily/2026-12-01.md',{id:'briefing-test',type:'briefing',title:'Morning briefing',sensitivity:'local',source:{kind:'service',ref:'herald'}},
+    '# Today\n\nPrivate morning summary.\n\u001b]52;c;ZmFrZQ==\u0007');
   let input: unknown;
   const srv = await startServer({
     config: { vault: dir, root: join(dir, 'Helios'), port: 0, dataDir: dir, owner: '', hosts: [], socket },
+    releases:async()=>({running,ui:running,available,pending:['brain'],helpers:[{name:'folder-index',state:'current'}],releases:[]}),
     vault, log, index, caps, appDir, policy: createPolicy(log), probe: async () => true,
     models: { status: () => [{ id: 'local-general', name: 'Fixture general', role: 'general', loaded: true, port: 4111, memGB: 1, sizeGB: 1 }], load: async () => {}, unload: async () => {}, close: async () => {} } as any,
     chat: { async *stream(req) { input = req; yield { event: 'text', data: { t: 'Hello ' } }; yield { event: 'text', data: { t: 'Daniel' } }; yield { event: 'done', data: {} }; }, close: async () => {} } as any,
@@ -49,6 +54,46 @@ test('status and ask use the real brain socket from any cwd; caps remain TCP pro
     assert.equal((await createBrain({ socket: f.socket }).post('/api/models/local-general/load', {}))[0].loaded, true);
     assert.deepEqual(f.input(), { text: 'Hi', choice: 'Auto', effort: 'Medium', context: [] });
     assert.deepEqual(await createBrain({ socket: f.socket }).get('/api/caps'), { claude: { capped: true, resetsAt: '2099-01-01T00:00:00.000Z' }, codex: { capped: false, resetsAt: null } });
+  } finally { await f.close(); }
+});
+
+test('missions, updates and briefing read the owner’s Brain and fail closed for writes and unauthenticated TCP', async () => {
+  const f = await fixture();
+  try {
+    const cli = createBrain({socket:f.socket});
+    const {mission} = await cli.post('/api/missions',{action:'create',title:'Prepare the launch',plan:true});
+    const list = await run(f.socket,['missions']);
+    assert.equal(list.code,0,list.err);
+    assert.match(list.out,/Prepare the launch/);
+    assert.ok(list.out.includes(mission.id));
+    const detail = await run(f.socket,['missions',mission.id]);
+    assert.equal(detail.code,0,detail.err);
+    assert.match(detail.out,/Work plan/);
+    for (const [action, status] of [['pause','paused'],['resume','active'],['cancel','cancelled']]) {
+      const changed = await run(f.socket,['missions',action,mission.id]);
+      assert.equal(changed.code,0,changed.err);
+      assert.equal((await cli.get('/api/missions')).missions[0].status,status);
+    }
+    const updates = await run(f.socket,['updates']);
+    assert.equal(updates.code,0,updates.err);
+    assert.match(updates.out,/Brain: Helios 1\.0\.0/);
+    assert.match(updates.out,/Available: Helios 1\.1\.0/);
+    assert.match(updates.out,/Build: a{12}/);
+    assert.match(updates.out,/Build: b{12}/);
+    assert.match(updates.out,/Pending: brain/);
+    const brief = await run(f.socket,['briefing']);
+    assert.equal(brief.code,0,brief.err);
+    assert.match(brief.out,/Private morning summary/);
+    assert.doesNotMatch(brief.out,/\x1b|ZmFrZQ|\x07/);
+    for (const args of [['updates','install'],['missions','--create'],['briefing','--send']]) {
+      const rejected = await run(f.socket,args);
+      assert.equal(rejected.code,1);
+      assert.match(rejected.err,/Usage:/);
+    }
+    assert.equal((await cli.get('/api/missions')).missions.length,1);
+    for (const path of ['/api/missions','/api/releases','/api/notes?folder=Briefings/Daily','/api/briefing/commitments']) {
+      assert.equal((await fetch(f.srv.url+path)).status,401);
+    }
   } finally { await f.close(); }
 });
 
